@@ -232,6 +232,9 @@
   .hero-scrim { background: linear-gradient(180deg, rgba(4,16,52,.55) 0%, rgba(5,22,74,.8) 100%); }
   .hero-offer { display: none; }
   .hero-dots { bottom: 14px; }
+  .hero-plain-cta { bottom: 46px; }
+  .hero-plain-cta .btn { padding: 9px 16px; font-size: 12px; }
+  .hero-plain-cta .btn svg { width: 14px; height: 14px; }
   .cat-strip { grid-template-columns: repeat(3, 1fr); gap: 10px; }
   .aff-picks { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .aff-pick-thumb { height: 128px; }

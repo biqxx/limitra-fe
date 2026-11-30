@@ -88,11 +88,13 @@
 
 @media (max-width: 860px) {
   .benefits-grid { grid-template-columns: repeat(2, 1fr); }
+  .careers-perks { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 600px) {
   .careers-hero { padding: 40px 0 40px; }
   .careers-hero h1 { font-size: 28px !important; }
   .benefits-grid { grid-template-columns: 1fr; }
+  .careers-perks { grid-template-columns: 1fr; margin-top: 0; }
   .careers-toolbar { flex-direction: column; align-items: stretch; }
   .careers-selects { display: grid; grid-template-columns: 1fr 1fr; }
   .careers-selects .dd { width: 100% !important; }

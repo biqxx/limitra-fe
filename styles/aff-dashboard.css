@@ -131,7 +131,7 @@
 .aff-code-preview .muted { font-family: var(--font-display); font-weight: 700; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; display: block; margin-bottom: 4px; }
 .aff-code-preview b { font-family: var(--font-display); color: var(--accent); }
 /* pager */
-.aff-pager { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 16px; }
+.aff-pager { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 16px; flex-wrap: wrap; }
 .aff-pg { min-width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--surface); border: 1.5px solid var(--border); font-family: var(--font-display); font-weight: 700; font-size: 14px; color: var(--text-muted); display: grid; place-items: center; }
 .aff-pg:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .aff-pg.on { background: var(--primary); border-color: var(--primary); color: #fff; }

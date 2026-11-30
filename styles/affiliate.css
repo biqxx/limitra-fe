@@ -200,4 +200,9 @@
      further at phone widths — let it wrap normally there instead of
      risking horizontal overflow. */
   .aff-hero-nowrap { white-space: normal; }
+  /* .aff-stats was stuck at 2 columns down to the smallest phones (unlike
+     its sibling .aff-hero-stats, which already drops to 1 column here) —
+     cramped icon+text pairs at ~150px each. */
+  .aff-stats { grid-template-columns: 1fr; gap: 14px; }
+  .aff-stat:not(:last-child) { border-right: none; }
 }

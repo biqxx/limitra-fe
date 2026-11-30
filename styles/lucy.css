@@ -132,6 +132,7 @@ body:has(.scrim.on) .lucy-fab { opacity: 0; pointer-events: none; visibility: hi
   body:has(.search-modal-overlay) .lucy-fab,
   body:has(.scrim.on) .lucy-fab { opacity: 0; pointer-events: none; visibility: hidden; }
   .lucy-fab.open { width: 50px; padding: 0; }
+}
 @media (max-width: 600px) {
   .lucy-panel, .lucy-panel.expanded { bottom: 78px; right: 8px; left: 8px; width: auto; max-width: none; height: calc(100vh - 150px); }
   .lucy-expand-btn { display: none; }
