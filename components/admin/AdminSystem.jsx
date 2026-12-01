@@ -3,7 +3,7 @@
    legacy/admin-sections.jsx. `window.admToast` calls replaced with `useAdminToast()`. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
-import { adminRolesApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
+import { adminRolesApi, adminUsersApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
@@ -588,7 +588,10 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
   const [selectedPerms, setSelectedPerms] = useState(() => new Set((role?.permissions || []).map(permKey)));
   const [members, setMembers] = useState([]);
   const [loadingMembers, setLoadingMembers] = useState(!isNew);
-  const [memberUserId, setMemberUserId] = useState('');
+  const [memberQuery, setMemberQuery] = useState('');
+  const [userMatches, setUserMatches] = useState([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [permQuery, setPermQuery] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -600,6 +603,29 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
       .finally(() => { if (active) setLoadingMembers(false); });
     return () => { active = false; };
   }, [isNew, role?.id]);
+
+  useEffect(() => {
+    if (isNew) return;
+    const q = memberQuery.trim();
+    if (q.length < 2) {
+      setUserMatches([]);
+      setSearchingUsers(false);
+      return;
+    }
+    let active = true;
+    setSearchingUsers(true);
+    const timer = setTimeout(() => {
+      adminUsersApi.list({ q, per_page: 8 })
+        .then(res => {
+          if (!active) return;
+          const memberIds = new Set(members.map(m => m.id));
+          setUserMatches(asList(res).filter(u => u && !memberIds.has(u.id)));
+        })
+        .catch(() => { if (active) setUserMatches([]); })
+        .finally(() => { if (active) setSearchingUsers(false); });
+    }, 220);
+    return () => { active = false; clearTimeout(timer); };
+  }, [isNew, memberQuery, members]);
 
   const togglePerm = (key) => {
     setSelectedPerms(prev => {
@@ -636,11 +662,13 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
     }
   };
 
-  const addMember = async () => {
-    if (!memberUserId.trim() || isNew) return;
+  const addMember = async (emailOverride) => {
+    const email = (typeof emailOverride === 'string' ? emailOverride : memberQuery).trim();
+    if (!email || isNew) return;
     try {
-      await adminRolesApi.addMember(role.id, { user_id: Number(memberUserId) });
-      setMemberUserId('');
+      await adminRolesApi.addMember(role.id, { email });
+      setMemberQuery('');
+      setUserMatches([]);
       const res = await adminRolesApi.members(role.id);
       setMembers(asList(res));
       await onSaved();
@@ -649,6 +677,16 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
       addToast(messageFrom(error));
     }
   };
+
+  const filteredPermissions = useMemo(() => {
+    const q = permQuery.trim().toLowerCase();
+    if (!q) return permissionsList;
+    return permissionsList.filter(p => {
+      const key = permKey(p).toLowerCase();
+      const label = String(p?.label || '').toLowerCase();
+      return key.includes(q) || label.includes(q);
+    });
+  }, [permissionsList, permQuery]);
 
   const removeMember = async (userId) => {
     try {
@@ -681,20 +719,39 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
 
           {!isNew && (
             <div className="adm-field">
-              <div className="row between" style={{ marginBottom: 8 }}>
+              <div className="row between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
                 <span>Members ({members.length})</span>
-                <div className="row" style={{ gap: 6 }}>
-                  <input
-                    type="number"
-                    min="1"
-                    value={memberUserId}
-                    onChange={e => setMemberUserId(e.target.value)}
-                    placeholder="User ID"
-                    style={{ width: 96, padding: '6px 8px', fontSize: 12.5 }}
-                  />
-                  <button type="button" className="adm-btn ghost" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={addMember}>
-                    <Icon name="plus" size={13} /> Assign
-                  </button>
+                <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 320 }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <input
+                      type="email"
+                      value={memberQuery}
+                      onChange={e => setMemberQuery(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMember(); } }}
+                      placeholder="Search user by email…"
+                      style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: 12.5 }}
+                    />
+                    <button type="button" className="adm-btn ghost" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={() => addMember()} disabled={!memberQuery.trim()}>
+                      <Icon name="plus" size={13} /> Assign
+                    </button>
+                  </div>
+                  {(searchingUsers || userMatches.length > 0) && memberQuery.trim().length >= 2 && (
+                    <div style={{ position: 'absolute', left: 0, right: 0, top: 'calc(100% + 4px)', zIndex: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: '0 10px 28px rgba(0,0,0,.16)', maxHeight: 220, overflowY: 'auto' }}>
+                      {searchingUsers ? (
+                        <div className="muted" style={{ padding: '8px 12px', fontSize: 12 }}>Searching users…</div>
+                      ) : userMatches.map(u => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => addMember(u.email)}
+                          style={{ width: '100%', textAlign: 'left', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, background: 'transparent', border: 0, borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
+                        >
+                          <b style={{ fontSize: 12.5 }}>{u.email}</b>
+                          <small className="muted">{u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || `User #${u.id}`}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
               {loadingMembers ? <small className="muted">Loading members…</small>
@@ -714,9 +771,20 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
           )}
 
           <div className="adm-field">
-            <span>Permissions ({selectedPerms.size})</span>
+            <div className="row between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+              <span>Permissions ({selectedPerms.size})</span>
+              <input
+                type="search"
+                value={permQuery}
+                onChange={e => setPermQuery(e.target.value)}
+                placeholder="Search permissions…"
+                style={{ flex: '1 1 200px', maxWidth: 260, padding: '6px 10px', fontSize: 12.5 }}
+              />
+            </div>
             <div className="role-perms">
-              {permissionsList.map(p => {
+              {filteredPermissions.length === 0 ? (
+                <div className="muted" style={{ padding: '12px 6px', fontSize: 12.5 }}>No permissions match &ldquo;{permQuery}&rdquo;.</div>
+              ) : filteredPermissions.map(p => {
                 const key = permKey(p);
                 const on = selectedPerms.has(key);
                 return (

@@ -118,7 +118,7 @@ function HeroSidePanel({ tile }) {
       <b className="hero-tile-title">{tile.title}</b>
       <span className="hero-tile-cta">{tile.cta} <Icon name="arrowr" size={14} /></span>
       <span className={'hero-tile-art' + (tile.img ? ' has-img' : '')} aria-hidden="true">
-        {tile.img ? <img src={tile.img} alt="" /> : <span className="ph-label">{tile.ph}</span>}
+        {tile.img ? <img src={tile.img} alt="" /> : null}
       </span>
     </button>);
 
@@ -131,9 +131,9 @@ const HERO_TILES = [
 { eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot', img: '/assets/img/hero-cosmetics.jpg' }];
 
 
-export function HeroGrid({ cards = DEFAULT_HOME_CARDS }) {
-  const trendingCard = cards?.trending || DEFAULT_HOME_CARDS.trending;
-  const saveBigCard = cards?.saveBig || DEFAULT_HOME_CARDS.saveBig;
+export function HeroGrid({ cards }) {
+  const trendingCard = cards ? (cards.trending || DEFAULT_HOME_CARDS.trending) : { ...DEFAULT_HOME_CARDS.trending, img: '' };
+  const saveBigCard = cards ? (cards.saveBig || DEFAULT_HOME_CARDS.saveBig) : { ...DEFAULT_HOME_CARDS.saveBig, img: '' };
   return (
     <div className="hero-grid hero-grid-2">
       <HeroCarousel />
@@ -415,10 +415,10 @@ export function ImageShowcase() {
   );
 }
 
-function PromoBanners({ cards = DEFAULT_HOME_CARDS }) {
+function PromoBanners({ cards }) {
   const { go } = useStore();
-  const newSeason = cards?.newSeason || DEFAULT_HOME_CARDS.newSeason;
-  const workAndPlay = cards?.workAndPlay || DEFAULT_HOME_CARDS.workAndPlay;
+  const newSeason = cards ? (cards.newSeason || DEFAULT_HOME_CARDS.newSeason) : { ...DEFAULT_HOME_CARDS.newSeason, img: '' };
+  const workAndPlay = cards ? (cards.workAndPlay || DEFAULT_HOME_CARDS.workAndPlay) : { ...DEFAULT_HOME_CARDS.workAndPlay, img: '' };
   return (
     <section className="sec" style={{ paddingTop: 8 }}>
       <div className="wrap promo-2">
@@ -429,7 +429,7 @@ function PromoBanners({ cards = DEFAULT_HOME_CARDS }) {
             <p>{newSeason.body}</p>
             <span className="promo-link">{newSeason.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><img src={newSeason.img} alt={newSeason.title || 'New season'} /></div>
+          <div className="promo-ph">{newSeason.img ? <img src={newSeason.img} alt={newSeason.title || 'New season'} /> : null}</div>
         </div>
         <div className="promo-card orange reveal" onClick={() => go(workAndPlay.route || 'shop', workAndPlay.param || 'computing')}>
           <div>
@@ -438,7 +438,7 @@ function PromoBanners({ cards = DEFAULT_HOME_CARDS }) {
             <p>{workAndPlay.body}</p>
             <span className="promo-link">{workAndPlay.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><img src={workAndPlay.img} alt={workAndPlay.title || 'Work and play'} /></div>
+          <div className="promo-ph">{workAndPlay.img ? <img src={workAndPlay.img} alt={workAndPlay.title || 'Work and play'} /> : null}</div>
         </div>
       </div>
     </section>);
@@ -484,13 +484,18 @@ function WhyLimitra() {
 export function HomePage() {
   useReveal();
   useStore();
-  const [homeCards, setHomeCards] = useState(DEFAULT_HOME_CARDS);
+  const [homeCards, setHomeCards] = useState(null);
   useEffect(() => {
     let active = true;
     contentApi.home().catch(() => {});
-    contentApi.page(HOME_CARDS_CONTENT_SLUG).then((entry) => {
-      if (active && entry) setHomeCards(parseHomeCards(entry));
-    }).catch(() => {});
+    contentApi.page(HOME_CARDS_CONTENT_SLUG)
+      .then((entry) => {
+        if (!active) return;
+        setHomeCards(entry ? parseHomeCards(entry) : DEFAULT_HOME_CARDS);
+      })
+      .catch(() => {
+        if (active) setHomeCards(DEFAULT_HOME_CARDS);
+      });
     return () => { active = false; };
   }, []);
   const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
