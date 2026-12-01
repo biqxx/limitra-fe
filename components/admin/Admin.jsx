@@ -18,6 +18,7 @@
 
 export { AdminOverview, AdminAnalytics } from './AdminOverview';
 export { AdminProducts, AdminOrders, AdminCoupons, AdminInventory } from './AdminCatalog';
+export { AdminDeals } from './AdminDeals';
 export { AdminCategories } from './AdminCategories';
 export { AdminDelivery } from './AdminDelivery';
 export { AdminReturns } from './AdminReturns';

@@ -6,7 +6,9 @@ import { useStore } from '@/components/store/StoreProvider';
 import { ProductCard, Thumb, REAL_IMG, Stars, Price, Breadcrumbs, EmptyState } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { CAT_ICON, subSlugify, getSubcatIndex } from '@/components/chrome/Chrome';
-import { PRODUCTS, CATEGORIES, SUBCATS, naira, byCat } from '@/lib/data';
+import { PRODUCTS, CATEGORIES, SUBCATS, naira, byCat, byId } from '@/lib/data';
+import { contentApi } from '@/lib/api/endpoints';
+import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, parseDeals } from '@/lib/dealsContent';
 
 const SORTS = [['relevance', 'Most relevant'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['rating', 'Top rated'], ['new', 'Newest']];
 
@@ -208,41 +210,69 @@ export function ListCard({ product }) {
 }
 
 export function ShopPage({ cat, sub }) {
-  // Subscribes this component to StoreProvider's context so it re-renders once
-  // the async catalog load (StoreProvider.loadCatalog) populates PRODUCTS —
-  // without this, `base` below is computed once on first render, when the
-  // catalog is still empty, and never recomputes again even after it loads,
-  // since nothing else here triggers a re-render of THIS component (ShopShell,
-  // its child, calls useStore() too, but re-rendering it doesn't re-run the
-  // `base` computation that lives up here in its parent).
-  useStore();
+  const { go } = useStore();
   const isDeals = cat === 'deals';
   const isNew = cat === 'new';
   const isTrending = cat === 'trending';
   const isAll = cat === 'all' || !cat;
   const meta = CATEGORIES.find(c => c.slug === cat);
-  // 'fashion' used to be a virtual rollup with no real backend category of its
-  // own (hardcoded here as "mens + womens combined"), back when PRODUCTS was
-  // empty and that was just an assumption baked into the legacy mock data. The
-  // real catalog now has an actual top-level "fashion" category, separate from
-  // "mens"/"womens" — treating it as a normal category (byCat below) instead
-  // of special-casing it is what actually shows its real products now.
-  let base = isDeals ? PRODUCTS.filter(p => p.off > 0) : isNew ? PRODUCTS.filter(p => (p.badges || []).includes('new')) : isTrending ? PRODUCTS.filter(p => p.bestseller) : isAll ? PRODUCTS : byCat(cat);
+  const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
 
-  // Matches on the real subcategory's name (StoreProvider's product mapper
-  // sets `subcategoryName` from the API's nested subcategory object) — a
-  // known subcategory with zero matching products should show zero results,
-  // not silently fall back to the parent category's full list, so this
-  // doesn't try a fuzzy/keyword match as a second-chance fallback.
-  const subInfo = sub ? getSubcatIndex()[cat + '/' + sub] : null;
+  useEffect(() => {
+    if (!isDeals) return;
+    let active = true;
+    contentApi.page(DEALS_CONTENT_SLUG)
+      .then(entry => { if (active && entry) setDealsConfig(parseDeals(entry)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isDeals]);
+
+  const activeDeals = useMemo(() => dealsConfig.filter(d => d.active !== false), [dealsConfig]);
+  const selectedDeal = isDeals && sub ? activeDeals.find(d => d.slug === sub || d.id === sub) : null;
+
+  let base;
+  if (isDeals) {
+    if (selectedDeal) {
+      base = selectedDeal.productIds.map(id => byId(id)).filter(Boolean);
+    } else {
+      const seen = new Set();
+      const merged = [];
+      activeDeals.forEach(d => {
+        (d.productIds || []).forEach(id => {
+          const p = byId(id);
+          if (p && !seen.has(p.id)) { seen.add(p.id); merged.push(p); }
+        });
+      });
+      PRODUCTS.filter(p => p.off > 0 || p.discountActive || (p.was && p.was > p.price)).forEach(p => {
+        if (!seen.has(p.id)) { seen.add(p.id); merged.push(p); }
+      });
+      base = merged;
+    }
+  } else {
+    base = isNew ? PRODUCTS.filter(p => (p.badges || []).includes('new')) : isTrending ? PRODUCTS.filter(p => p.bestseller) : isAll ? PRODUCTS : byCat(cat);
+  }
+
+  const subInfo = !isDeals && sub ? getSubcatIndex()[cat + '/' + sub] : null;
   if (subInfo) base = base.filter(p => p.subcategoryName === subInfo.label);
 
-  const title = subInfo ? subInfo.label : isDeals ? 'Flash Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isAll ? 'All Products' : (meta?.name || 'Shop');
-  const eyebrow = subInfo ? ((meta?.name) || 'Category') : isDeals ? 'Limited time' : isNew ? 'Just landed' : isTrending ? 'Best sellers' : meta ? 'Category' : 'Catalog';
+  const title = selectedDeal ? selectedDeal.title : subInfo ? subInfo.label : isDeals ? 'Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isAll ? 'All Products' : (meta?.name || 'Shop');
+  const eyebrow = selectedDeal ? (selectedDeal.eyebrow || 'Deals & Offers') : subInfo ? ((meta?.name) || 'Category') : isDeals ? 'Limited time' : isNew ? 'Just landed' : isTrending ? 'Best sellers' : meta ? 'Category' : 'Catalog';
 
   return (
     <>
       {meta && !subInfo && <CategoryBanner meta={meta} />}
+      {isDeals && activeDeals.length > 0 && (
+        <div className="wrap" style={{ paddingTop: 22 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button className={'chip' + (!selectedDeal ? ' on' : '')} onClick={() => go('shop', 'deals')}>All Deals</button>
+            {activeDeals.map(d => (
+              <button key={d.id} className={'chip' + (selectedDeal?.id === d.id ? ' on' : '')} onClick={() => go('shop', `deals/${d.slug}`)}>
+                {d.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <ShopShell baseList={base} title={title} eyebrow={eyebrow} crumbLabel={title} />
     </>
   );

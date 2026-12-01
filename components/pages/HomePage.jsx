@@ -9,8 +9,9 @@ import { SocialMark } from '@/components/ui/SocialMark';
 import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo } from '@/components/video/Video';
 import { contentApi } from '@/lib/api/endpoints';
-import { PRODUCTS, CATEGORIES, naira } from '@/lib/data';
+import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
+import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, parseDeals } from '@/lib/dealsContent';
 
 export function Countdown({ hours = 8 }) {
   const [t, setT] = useState(hours * 3600 + 1423);
@@ -286,9 +287,13 @@ function CategoryStrip() {
 
 }
 
-function FlashDeals() {
+function FlashDeals({ dealsConfig = DEFAULT_DEALS }) {
   const { go } = useStore();
-  const deals = PRODUCTS.filter((p) => p.off > 0).slice(0, 6);
+  const flashDeal = (dealsConfig || []).find((d) => d.id === 'flash-sales' || d.slug === 'flash-sales');
+  if (flashDeal && flashDeal.active === false) return null;
+  const curated = (flashDeal?.productIds || []).map((id) => byId(id)).filter(Boolean);
+  const discounted = PRODUCTS.filter((p) => p.off > 0 || p.discountActive || (p.was && p.was > p.price));
+  const deals = (curated.length > 0 ? curated : discounted.length > 0 ? discounted : PRODUCTS).slice(0, 6);
   if (deals.length === 0) return null;
   return (
     <section className="sec">
@@ -485,6 +490,7 @@ export function HomePage() {
   useReveal();
   useStore();
   const [homeCards, setHomeCards] = useState(null);
+  const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
   useEffect(() => {
     let active = true;
     contentApi.home().catch(() => {});
@@ -496,6 +502,11 @@ export function HomePage() {
       .catch(() => {
         if (active) setHomeCards(DEFAULT_HOME_CARDS);
       });
+    contentApi.page(DEALS_CONTENT_SLUG)
+      .then((entry) => {
+        if (active && entry) setDealsConfig(parseDeals(entry));
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, []);
   const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
@@ -504,7 +515,7 @@ export function HomePage() {
     <div className="page-fade">
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} /></div>
       <AffiliatePicks />
-      <FlashDeals />
+      <FlashDeals dealsConfig={dealsConfig} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />
       <ProductRow eyebrow="Just landed" title="New arrivals" items={arrivals} cat="new" />
