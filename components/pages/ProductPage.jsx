@@ -250,7 +250,11 @@ export function ProductPage({ id }) {
     setSelected(defaults);
     setQty(1);
     setTab('desc');
-  }, [id, product?.id]);
+    // `product.variants` only arrives once the async productsApi.get(id) detail
+    // fetch resolves (see mapProductDetails) — product?.id is unchanged when that
+    // happens, so it must be its own dependency or the real variants never get a
+    // default selection and every swatch/chip shows as unselected until clicked.
+  }, [id, product?.id, product?.variants?.length]);
 
   if (!product && (catalogLoading || detailLoading)) {
     return (
