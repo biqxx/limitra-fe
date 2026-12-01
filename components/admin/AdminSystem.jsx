@@ -143,36 +143,14 @@ export function AdminCMS() {
     });
   };
 
-  const uploadHeroMedia = async (idx, file) => {
-    if (!file) return;
-    setUploadingSlideIdx(idx);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('folder', 'hero');
-      fd.append('title', `Hero Slide ${idx + 1}`);
-      const res = await adminContentApi.uploadMedia(fd);
-      const uploadedUrl = res?.url || res?.data?.url || (res?.path ? `/storage/${res.path}` : '');
-      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
-      const isVid = /^video\//i.test(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
-      updateHeroSlide(idx, isVid ? { mediaType: 'video', video: uploadedUrl } : { mediaType: 'image', img: uploadedUrl });
-      addToast(isVid ? 'Video uploaded' : 'Image uploaded');
-      await load();
-    } catch (e) {
-      addToast(messageFrom(e));
-    } finally {
-      setUploadingSlideIdx(null);
-    }
-  };
-
-  const saveHeroSlides = async () => {
+  const saveHeroSlides = async (slidesToSave = heroSlides) => {
     setHeroSaving(true);
     try {
       const payload = {
         title: 'Homepage Hero Carousel',
         slug: HERO_CONTENT_SLUG,
         status: 'published',
-        body: JSON.stringify(heroSlides),
+        body: JSON.stringify(slidesToSave),
         change_summary: 'Updated homepage hero slides',
       };
       let id = heroEntryId;
@@ -193,39 +171,47 @@ export function AdminCMS() {
     }
   };
 
+  const uploadHeroMedia = async (idx, file) => {
+    if (!file) return;
+    setUploadingSlideIdx(idx);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'hero');
+      fd.append('title', `Hero Slide ${idx + 1}`);
+      const res = await adminContentApi.uploadMedia(fd);
+      const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+      const uploadedUrl = rawUrl.replace(/\/storage\//, '/media/');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const isVid = /^video\//i.test(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
+      const patch = isVid ? { mediaType: 'video', video: uploadedUrl } : { mediaType: 'image', img: uploadedUrl };
+      const nextSlides = heroSlides.map((s, i) => (i === idx ? normalizeHeroSlide({ ...s, ...patch }) : s));
+      setHeroSlides(nextSlides);
+      if (canManageCms) {
+        await saveHeroSlides(nextSlides);
+      } else {
+        addToast(isVid ? 'Video uploaded' : 'Image uploaded');
+        await load();
+      }
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingSlideIdx(null);
+    }
+  };
+
   const updateHomeCard = (key, patch) => {
     setHomeCards(prev => ({ ...prev, [key]: { ...(prev[key] || DEFAULT_HOME_CARDS[key]), ...patch } }));
   };
 
-  const uploadHomeCardImage = async (key, file) => {
-    if (!file) return;
-    setUploadingCardKey(key);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('folder', 'home-cards');
-      fd.append('title', `Home Card ${key}`);
-      const res = await adminContentApi.uploadMedia(fd);
-      const uploadedUrl = res?.url || res?.data?.url || (res?.path ? `/storage/${res.path}` : '');
-      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
-      updateHomeCard(key, { img: uploadedUrl });
-      addToast('Card image uploaded');
-      await load();
-    } catch (e) {
-      addToast(messageFrom(e));
-    } finally {
-      setUploadingCardKey(null);
-    }
-  };
-
-  const saveHomeCards = async () => {
+  const saveHomeCards = async (cardsToSave = homeCards) => {
     setHomeCardsSaving(true);
     try {
       const payload = {
         title: 'Homepage Feature Cards',
         slug: HOME_CARDS_CONTENT_SLUG,
         status: 'published',
-        body: JSON.stringify(homeCards),
+        body: JSON.stringify(cardsToSave),
         change_summary: 'Updated homepage feature cards',
       };
       let id = homeCardsEntryId;
@@ -246,6 +232,33 @@ export function AdminCMS() {
     }
   };
 
+  const uploadHomeCardImage = async (key, file) => {
+    if (!file) return;
+    setUploadingCardKey(key);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'home-cards');
+      fd.append('title', `Home Card ${key}`);
+      const res = await adminContentApi.uploadMedia(fd);
+      const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+      const uploadedUrl = rawUrl.replace(/\/storage\//, '/media/');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const nextCards = { ...homeCards, [key]: { ...(homeCards[key] || DEFAULT_HOME_CARDS[key]), img: uploadedUrl } };
+      setHomeCards(nextCards);
+      if (canManageCms) {
+        await saveHomeCards(nextCards);
+      } else {
+        addToast('Card image uploaded');
+        await load();
+      }
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingCardKey(null);
+    }
+  };
+
   const HOME_CARD_META = [
     { key: 'trending', label: 'Hero Side · Trending Card', hasBody: false },
     { key: 'saveBig', label: 'Hero Side · Save Big Card', hasBody: false },
@@ -260,11 +273,11 @@ export function AdminCMS() {
         {tab === 'hero' && canManageCms && (
           <>
             <button className="adm-btn ghost" onClick={() => setHeroSlides(prev => [...prev, normalizeHeroSlide({ mediaType: 'image', img: '/assets/img/hero-fashion.jpg', eyebrow: 'New Campaign', title: ['Featured', 'Collection', '.'], body: 'Shop the latest curated arrivals.', primary: ['Shop Now', 'shop', 'all'], secondary: ['', 'shop', 'all', ''] })])}><Icon name="plus" size={15} /> Add slide</button>
-            <button className="adm-btn primary" onClick={saveHeroSlides} disabled={heroSaving || heroSlides.length === 0}>{heroSaving ? 'Saving…' : 'Save & Publish Hero'}</button>
+            <button className="adm-btn primary" onClick={() => saveHeroSlides()} disabled={heroSaving || heroSlides.length === 0}>{heroSaving ? 'Saving…' : 'Save & Publish Hero'}</button>
           </>
         )}
         {tab === 'cards' && canManageCms && (
-          <button className="adm-btn primary" onClick={saveHomeCards} disabled={homeCardsSaving}>{homeCardsSaving ? 'Saving…' : 'Save & Publish Home Cards'}</button>
+          <button className="adm-btn primary" onClick={() => saveHomeCards()} disabled={homeCardsSaving}>{homeCardsSaving ? 'Saving…' : 'Save & Publish Home Cards'}</button>
         )}
         {tab === 'content' && canManageCms && (
           <button className="adm-btn primary" onClick={() => setDraft({ kind: 'content', key: '', title: '', type: 'page', body: '' })}><Icon name="plus" size={15} /> New entry</button>
