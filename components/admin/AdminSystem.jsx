@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { adminRolesApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
-import { DEFAULT_HERO_SLIDES, HERO_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides } from '@/lib/heroSlides';
+import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
@@ -36,6 +36,10 @@ export function AdminCMS() {
   const [heroEntryId, setHeroEntryId] = useState(null);
   const [heroSaving, setHeroSaving] = useState(false);
   const [uploadingSlideIdx, setUploadingSlideIdx] = useState(null);
+  const [homeCards, setHomeCards] = useState(DEFAULT_HOME_CARDS);
+  const [homeCardsEntryId, setHomeCardsEntryId] = useState(null);
+  const [homeCardsSaving, setHomeCardsSaving] = useState(false);
+  const [uploadingCardKey, setUploadingCardKey] = useState(null);
 
   const openRevisions = async (kind, item) => {
     try {
@@ -75,6 +79,11 @@ export function AdminCMS() {
       if (heroEntry) {
         setHeroEntryId(heroEntry.id);
         setHeroSlides(parseHeroSlides(heroEntry));
+      }
+      const cardsEntry = list.find(e => e.slug === HOME_CARDS_CONTENT_SLUG || e.key === HOME_CARDS_CONTENT_SLUG);
+      if (cardsEntry) {
+        setHomeCardsEntryId(cardsEntry.id);
+        setHomeCards(parseHomeCards(cardsEntry));
       }
     }
     if (bRes.status === 'fulfilled') setPosts(asList(bRes.value));
@@ -184,15 +193,78 @@ export function AdminCMS() {
     }
   };
 
+  const updateHomeCard = (key, patch) => {
+    setHomeCards(prev => ({ ...prev, [key]: { ...(prev[key] || DEFAULT_HOME_CARDS[key]), ...patch } }));
+  };
+
+  const uploadHomeCardImage = async (key, file) => {
+    if (!file) return;
+    setUploadingCardKey(key);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'home-cards');
+      fd.append('title', `Home Card ${key}`);
+      const res = await adminContentApi.uploadMedia(fd);
+      const uploadedUrl = res?.url || res?.data?.url || (res?.path ? `/storage/${res.path}` : '');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      updateHomeCard(key, { img: uploadedUrl });
+      addToast('Card image uploaded');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingCardKey(null);
+    }
+  };
+
+  const saveHomeCards = async () => {
+    setHomeCardsSaving(true);
+    try {
+      const payload = {
+        title: 'Homepage Feature Cards',
+        slug: HOME_CARDS_CONTENT_SLUG,
+        status: 'published',
+        body: JSON.stringify(homeCards),
+        change_summary: 'Updated homepage feature cards',
+      };
+      let id = homeCardsEntryId;
+      if (id) {
+        await adminContentApi.update(id, payload);
+      } else {
+        const created = await adminContentApi.create(payload);
+        id = created?.id ?? created?.data?.id ?? null;
+        if (id) setHomeCardsEntryId(id);
+      }
+      if (id) await adminContentApi.publish(id).catch(() => {});
+      addToast('Home cards saved & published');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setHomeCardsSaving(false);
+    }
+  };
+
+  const HOME_CARD_META = [
+    { key: 'trending', label: 'Hero Side · Trending Card', hasBody: false },
+    { key: 'saveBig', label: 'Hero Side · Save Big Card', hasBody: false },
+    { key: 'newSeason', label: 'Promo Banner · New Season Card', hasBody: true },
+    { key: 'workAndPlay', label: 'Promo Banner · Work & Play Card', hasBody: true },
+  ];
+
   return (
     <>
-      <AdmHead title="Content & CMS" sub="Manage homepage hero media & copy, content blocks, blog posts, media library, and newsletter subscribers.">
+      <AdmHead title="Content & CMS" sub="Manage homepage hero media & copy, home cards, content blocks, blog posts, media library, and newsletter subscribers.">
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
         {tab === 'hero' && canManageCms && (
           <>
             <button className="adm-btn ghost" onClick={() => setHeroSlides(prev => [...prev, normalizeHeroSlide({ mediaType: 'image', img: '/assets/img/hero-fashion.jpg', eyebrow: 'New Campaign', title: ['Featured', 'Collection', '.'], body: 'Shop the latest curated arrivals.', primary: ['Shop Now', 'shop', 'all'], secondary: ['', 'shop', 'all', ''] })])}><Icon name="plus" size={15} /> Add slide</button>
             <button className="adm-btn primary" onClick={saveHeroSlides} disabled={heroSaving || heroSlides.length === 0}>{heroSaving ? 'Saving…' : 'Save & Publish Hero'}</button>
           </>
+        )}
+        {tab === 'cards' && canManageCms && (
+          <button className="adm-btn primary" onClick={saveHomeCards} disabled={homeCardsSaving}>{homeCardsSaving ? 'Saving…' : 'Save & Publish Home Cards'}</button>
         )}
         {tab === 'content' && canManageCms && (
           <button className="adm-btn primary" onClick={() => setDraft({ kind: 'content', key: '', title: '', type: 'page', body: '' })}><Icon name="plus" size={15} /> New entry</button>
@@ -204,11 +276,12 @@ export function AdminCMS() {
 
       <div className="adm-filters" style={{ flexWrap: 'wrap', gap: 8 }}>
         {canReadCms && <button className={'adm-chip' + (tab === 'hero' ? ' on' : '')} onClick={() => setTab('hero')}>Hero Section ({heroSlides.length})</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'cards' ? ' on' : '')} onClick={() => setTab('cards')}>Home Cards (4)</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'content' ? ' on' : '')} onClick={() => setTab('content')}>Content ({entries.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'blog' ? ' on' : '')} onClick={() => setTab('blog')}>Blog posts ({posts.length})</button>}
         {canReadMedia && <button className={'adm-chip' + (tab === 'media' ? ' on' : '')} onClick={() => setTab('media')}>Media ({media.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'newsletter' ? ' on' : '')} onClick={() => setTab('newsletter')}>Newsletter ({subscribers.length})</button>}
-        {tab !== 'hero' && (
+        {tab !== 'hero' && tab !== 'cards' && (
           <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
             <Icon name="search" size={15} className="muted" />
             <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
@@ -303,6 +376,47 @@ export function AdminCMS() {
               </div>
             </div>
           ))}
+        </div>
+      ) : tab === 'cards' ? (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {HOME_CARD_META.map(({ key, label, hasBody }) => {
+            const c = homeCards[key] || DEFAULT_HOME_CARDS[key];
+            return (
+              <div className="panel" key={key} style={{ padding: 18 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+                  <b>{label}</b>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 200px) 1fr', gap: 16, alignItems: 'start' }}>
+                  <div>
+                    <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '1/1', background: '#0b1224', marginBottom: 10 }}>
+                      {c.img ? <img src={c.img} alt={c.title || label} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+                    </div>
+                    {canManageMedia && (
+                      <label className="adm-btn ghost" style={{ width: '100%', justifyContent: 'center', cursor: 'pointer' }}>
+                        <Icon name="download" size={14} /> {uploadingCardKey === key ? 'Uploading…' : 'Upload Image'}
+                        <input type="file" accept="image/*" style={{ display: 'none' }} disabled={uploadingCardKey === key} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadHomeCardImage(key, f); }} />
+                      </label>
+                    )}
+                  </div>
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    <label className="adm-field"><span>Image URL</span><input value={c.img || ''} onChange={e => updateHomeCard(key, { img: e.target.value })} /></label>
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>Eyebrow</span><input value={c.eyebrow || ''} onChange={e => updateHomeCard(key, { eyebrow: e.target.value })} /></label>
+                      <label className="adm-field"><span>Title</span><input value={c.title || ''} onChange={e => updateHomeCard(key, { title: e.target.value })} /></label>
+                    </div>
+                    {hasBody && (
+                      <label className="adm-field"><span>Subtitle / Body</span><textarea rows={2} value={c.body || ''} onChange={e => updateHomeCard(key, { body: e.target.value })} /></label>
+                    )}
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>CTA Label</span><input value={c.cta || ''} onChange={e => updateHomeCard(key, { cta: e.target.value })} /></label>
+                      <label className="adm-field"><span>Route</span><input value={c.route || ''} onChange={e => updateHomeCard(key, { route: e.target.value })} /></label>
+                      <label className="adm-field"><span>Param</span><input value={c.param ?? ''} onChange={e => updateHomeCard(key, { param: e.target.value })} /></label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
       <div className="panel" style={{ padding: 0 }}>

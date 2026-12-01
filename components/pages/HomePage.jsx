@@ -10,7 +10,7 @@ import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo } from '@/components/video/Video';
 import { contentApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira } from '@/lib/data';
-import { DEFAULT_HERO_SLIDES, HERO_CONTENT_SLUG, isVideoSlide, parseHeroSlides } from '@/lib/heroSlides';
+import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 
 export function Countdown({ hours = 8 }) {
   const [t, setT] = useState(hours * 3600 + 1423);
@@ -131,13 +131,15 @@ const HERO_TILES = [
 { eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot', img: '/assets/img/hero-cosmetics.jpg' }];
 
 
-export function HeroGrid() {
+export function HeroGrid({ cards = DEFAULT_HOME_CARDS }) {
+  const trendingCard = cards?.trending || DEFAULT_HOME_CARDS.trending;
+  const saveBigCard = cards?.saveBig || DEFAULT_HOME_CARDS.saveBig;
   return (
     <div className="hero-grid hero-grid-2">
       <HeroCarousel />
       <div className="hero-grid-col">
-        <HeroSidePanel tile={HERO_TILES[2]} />
-        <HeroSidePanel tile={HERO_TILES[3]} />
+        <HeroSidePanel tile={trendingCard} />
+        <HeroSidePanel tile={saveBigCard} />
       </div>
     </div>);
 
@@ -413,28 +415,30 @@ export function ImageShowcase() {
   );
 }
 
-function PromoBanners() {
+function PromoBanners({ cards = DEFAULT_HOME_CARDS }) {
   const { go } = useStore();
+  const newSeason = cards?.newSeason || DEFAULT_HOME_CARDS.newSeason;
+  const workAndPlay = cards?.workAndPlay || DEFAULT_HOME_CARDS.workAndPlay;
   return (
     <section className="sec" style={{ paddingTop: 8 }}>
       <div className="wrap promo-2">
-        <div className="promo-card navy reveal" onClick={() => go('shop', 'electronics')}>
+        <div className="promo-card navy reveal" onClick={() => go(newSeason.route || 'shop', newSeason.param || 'electronics')}>
           <div>
-            <span className="eyebrow" style={{ color: 'var(--orange-soft)' }}>New season</span>
-            <h3>Sound that<br />moves you</h3>
-            <p>Premium ANC headphones & earbuds from ₦64,000</p>
-            <span className="promo-link">Shop audio <Icon name="arrowr" size={15} /></span>
+            <span className="eyebrow" style={{ color: 'var(--orange-soft)' }}>{newSeason.eyebrow}</span>
+            <h3>{newSeason.title}</h3>
+            <p>{newSeason.body}</p>
+            <span className="promo-link">{newSeason.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><img src="/assets/img/hero-audio.jpg" alt="Headphones and audio" /></div>
+          <div className="promo-ph"><img src={newSeason.img} alt={newSeason.title || 'New season'} /></div>
         </div>
-        <div className="promo-card orange reveal" onClick={() => go('shop', 'computing')}>
+        <div className="promo-card orange reveal" onClick={() => go(workAndPlay.route || 'shop', workAndPlay.param || 'computing')}>
           <div>
-            <span className="eyebrow" style={{ color: '#fff', opacity: .85 }}>Work & play</span>
-            <h3>Power up your<br />setup</h3>
-            <p>Laptops, monitors & desktops with student deals</p>
-            <span className="promo-link">Shop computing <Icon name="arrowr" size={15} /></span>
+            <span className="eyebrow" style={{ color: '#fff', opacity: .85 }}>{workAndPlay.eyebrow}</span>
+            <h3>{workAndPlay.title}</h3>
+            <p>{workAndPlay.body}</p>
+            <span className="promo-link">{workAndPlay.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><img src="/assets/img/hero-tech.jpg" alt="Laptops and computing" /></div>
+          <div className="promo-ph"><img src={workAndPlay.img} alt={workAndPlay.title || 'Work and play'} /></div>
         </div>
       </div>
     </section>);
@@ -480,18 +484,24 @@ function WhyLimitra() {
 export function HomePage() {
   useReveal();
   useStore();
+  const [homeCards, setHomeCards] = useState(DEFAULT_HOME_CARDS);
   useEffect(() => {
+    let active = true;
     contentApi.home().catch(() => {});
+    contentApi.page(HOME_CARDS_CONTENT_SLUG).then((entry) => {
+      if (active && entry) setHomeCards(parseHomeCards(entry));
+    }).catch(() => {});
+    return () => { active = false; };
   }, []);
   const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
   const arrivals = PRODUCTS.filter((p) => p.badges.includes('new')).concat(PRODUCTS.slice(0, 5)).slice(0, 5);
   return (
     <div className="page-fade">
-      <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid /></div>
+      <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} /></div>
       <AffiliatePicks />
       <FlashDeals />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
-      <PromoBanners />
+      <PromoBanners cards={homeCards} />
       <ProductRow eyebrow="Just landed" title="New arrivals" items={arrivals} cat="new" />
       <ImageShowcase />
       <FeaturedVideo />
