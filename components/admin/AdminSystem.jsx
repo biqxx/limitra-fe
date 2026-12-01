@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { adminRolesApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
+import { DEFAULT_HERO_SLIDES, HERO_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides } from '@/lib/heroSlides';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
@@ -21,7 +22,7 @@ export function AdminCMS() {
   const canManageMedia = hasPermission(user, 'media.manage');
 
   const addToast = useAdminToast();
-  const [tab, setTab] = useState(canReadCms ? 'content' : 'media');
+  const [tab, setTab] = useState(canReadCms ? 'hero' : 'media');
   const [entries, setEntries] = useState([]);
   const [posts, setPosts] = useState([]);
   const [media, setMedia] = useState([]);
@@ -31,6 +32,10 @@ export function AdminCMS() {
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [revisions, setRevisions] = useState(null);
+  const [heroSlides, setHeroSlides] = useState(DEFAULT_HERO_SLIDES);
+  const [heroEntryId, setHeroEntryId] = useState(null);
+  const [heroSaving, setHeroSaving] = useState(false);
+  const [uploadingSlideIdx, setUploadingSlideIdx] = useState(null);
 
   const openRevisions = async (kind, item) => {
     try {
@@ -63,7 +68,15 @@ export function AdminCMS() {
       canReadMedia ? adminContentApi.media({ per_page: 100 }) : Promise.resolve([]),
       canReadCms ? adminContentApi.newsletter({ per_page: 100 }) : Promise.resolve([]),
     ]);
-    if (cRes.status === 'fulfilled') setEntries(asList(cRes.value));
+    if (cRes.status === 'fulfilled') {
+      const list = asList(cRes.value);
+      setEntries(list);
+      const heroEntry = list.find(e => e.slug === HERO_CONTENT_SLUG || e.key === HERO_CONTENT_SLUG);
+      if (heroEntry) {
+        setHeroEntryId(heroEntry.id);
+        setHeroSlides(parseHeroSlides(heroEntry));
+      }
+    }
     if (bRes.status === 'fulfilled') setPosts(asList(bRes.value));
     if (mRes.status === 'fulfilled') setMedia(asList(mRes.value));
     if (nRes.status === 'fulfilled') setSubscribers(asList(nRes.value));
@@ -87,7 +100,7 @@ export function AdminCMS() {
     setSaving(true);
     try {
       if (draft.kind === 'content') {
-        const body = { key: draft.key.trim(), title: draft.title.trim(), type: draft.type || 'page', body: draft.body };
+        const body = { slug: draft.key.trim() || undefined, title: draft.title.trim(), type: draft.type || 'page', body: draft.body };
         if (draft.id) await adminContentApi.update(draft.id, body);
         else await adminContentApi.create(body);
         addToast(draft.id ? 'Content updated' : 'Content created');
@@ -106,10 +119,81 @@ export function AdminCMS() {
     }
   };
 
+  const updateHeroSlide = (idx, patch) => {
+    setHeroSlides(prev => prev.map((s, i) => (i === idx ? normalizeHeroSlide({ ...s, ...patch }) : s)));
+  };
+
+  const moveHeroSlide = (idx, dir) => {
+    const nextIdx = idx + dir;
+    setHeroSlides(prev => {
+      if (nextIdx < 0 || nextIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const uploadHeroMedia = async (idx, file) => {
+    if (!file) return;
+    setUploadingSlideIdx(idx);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'hero');
+      fd.append('title', `Hero Slide ${idx + 1}`);
+      const res = await adminContentApi.uploadMedia(fd);
+      const uploadedUrl = res?.url || res?.data?.url || (res?.path ? `/storage/${res.path}` : '');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const isVid = /^video\//i.test(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
+      updateHeroSlide(idx, isVid ? { mediaType: 'video', video: uploadedUrl } : { mediaType: 'image', img: uploadedUrl });
+      addToast(isVid ? 'Video uploaded' : 'Image uploaded');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingSlideIdx(null);
+    }
+  };
+
+  const saveHeroSlides = async () => {
+    setHeroSaving(true);
+    try {
+      const payload = {
+        title: 'Homepage Hero Carousel',
+        slug: HERO_CONTENT_SLUG,
+        status: 'published',
+        body: JSON.stringify(heroSlides),
+        change_summary: 'Updated homepage hero slides',
+      };
+      let id = heroEntryId;
+      if (id) {
+        await adminContentApi.update(id, payload);
+      } else {
+        const created = await adminContentApi.create(payload);
+        id = created?.id ?? created?.data?.id ?? null;
+        if (id) setHeroEntryId(id);
+      }
+      if (id) await adminContentApi.publish(id).catch(() => {});
+      addToast('Hero section saved & published');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setHeroSaving(false);
+    }
+  };
+
   return (
     <>
-      <AdmHead title="Content & CMS" sub="Manage content blocks, blog posts, media library, and newsletter subscribers.">
+      <AdmHead title="Content & CMS" sub="Manage homepage hero media & copy, content blocks, blog posts, media library, and newsletter subscribers.">
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
+        {tab === 'hero' && canManageCms && (
+          <>
+            <button className="adm-btn ghost" onClick={() => setHeroSlides(prev => [...prev, normalizeHeroSlide({ mediaType: 'image', img: '/assets/img/hero-fashion.jpg', eyebrow: 'New Campaign', title: ['Featured', 'Collection', '.'], body: 'Shop the latest curated arrivals.', primary: ['Shop Now', 'shop', 'all'], secondary: ['', 'shop', 'all', ''] })])}><Icon name="plus" size={15} /> Add slide</button>
+            <button className="adm-btn primary" onClick={saveHeroSlides} disabled={heroSaving || heroSlides.length === 0}>{heroSaving ? 'Saving…' : 'Save & Publish Hero'}</button>
+          </>
+        )}
         {tab === 'content' && canManageCms && (
           <button className="adm-btn primary" onClick={() => setDraft({ kind: 'content', key: '', title: '', type: 'page', body: '' })}><Icon name="plus" size={15} /> New entry</button>
         )}
@@ -119,16 +203,108 @@ export function AdminCMS() {
       </AdmHead>
 
       <div className="adm-filters" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {canReadCms && <button className={'adm-chip' + (tab === 'hero' ? ' on' : '')} onClick={() => setTab('hero')}>Hero Section ({heroSlides.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'content' ? ' on' : '')} onClick={() => setTab('content')}>Content ({entries.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'blog' ? ' on' : '')} onClick={() => setTab('blog')}>Blog posts ({posts.length})</button>}
         {canReadMedia && <button className={'adm-chip' + (tab === 'media' ? ' on' : '')} onClick={() => setTab('media')}>Media ({media.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'newsletter' ? ' on' : '')} onClick={() => setTab('newsletter')}>Newsletter ({subscribers.length})</button>}
-        <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
-          <Icon name="search" size={15} className="muted" />
-          <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
-        </div>
+        {tab !== 'hero' && (
+          <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
+            <Icon name="search" size={15} className="muted" />
+            <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
+          </div>
+        )}
       </div>
 
+      {tab === 'hero' ? (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {heroSlides.map((s, idx) => (
+            <div className="panel" key={idx} style={{ padding: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <b>Slide #{idx + 1}</b>
+                  <span className="adm-pill muted">{isVideoSlide(s) ? 'Video' : 'Image / GIF'}</span>
+                  {s.plain && <span className="adm-pill ok">Plain banner</span>}
+                </div>
+                <div className="adm-rowact">
+                  <button title="Move up" disabled={idx === 0} onClick={() => moveHeroSlide(idx, -1)}><Icon name="chevup" size={15} /></button>
+                  <button title="Move down" disabled={idx === heroSlides.length - 1} onClick={() => moveHeroSlide(idx, 1)}><Icon name="chevdown" size={15} /></button>
+                  <button className="del" title="Remove slide" disabled={heroSlides.length <= 1} onClick={() => setHeroSlides(prev => prev.filter((_, i) => i !== idx))}><Icon name="trash" size={15} /></button>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 260px) 1fr', gap: 16, alignItems: 'start' }}>
+                <div>
+                  <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '16/9', background: '#0b1224', marginBottom: 10 }}>
+                    {isVideoSlide(s) && (s.video || s.img) ? (
+                      <video src={s.video || s.img} poster={s.poster || undefined} muted autoPlay loop playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : s.img ? (
+                      <img src={s.img} alt={s.alt || ''} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : null}
+                  </div>
+                  {canManageMedia && (
+                    <label className="adm-btn ghost" style={{ width: '100%', justifyContent: 'center', cursor: 'pointer' }}>
+                      <Icon name="download" size={14} /> {uploadingSlideIdx === idx ? 'Uploading…' : 'Upload Image / Video'}
+                      <input type="file" accept="image/*,video/mp4,video/webm,video/quicktime" style={{ display: 'none' }} disabled={uploadingSlideIdx === idx} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadHeroMedia(idx, f); }} />
+                    </label>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <div className="adm-field-row">
+                    <label className="adm-field">
+                      <span>Media Type</span>
+                      <select value={s.mediaType} onChange={e => updateHeroSlide(idx, { mediaType: e.target.value })}>
+                        <option value="image">Image / GIF</option>
+                        <option value="video">Video (MP4 / WebM)</option>
+                      </select>
+                    </label>
+                    <label className="adm-field" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 22 }}>
+                      <input type="checkbox" checked={s.plain} onChange={e => updateHeroSlide(idx, { plain: e.target.checked })} style={{ width: 'auto' }} />
+                      <span>Plain banner (hide text overlay)</span>
+                    </label>
+                  </div>
+
+                  {s.mediaType === 'video' ? (
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>Video URL</span><input value={s.video} onChange={e => updateHeroSlide(idx, { video: e.target.value })} placeholder="https://.../hero.mp4" /></label>
+                      <label className="adm-field"><span>Poster Image URL (optional)</span><input value={s.poster} onChange={e => updateHeroSlide(idx, { poster: e.target.value })} placeholder="https://.../poster.jpg" /></label>
+                    </div>
+                  ) : (
+                    <label className="adm-field"><span>Image / GIF URL</span><input value={s.img} onChange={e => updateHeroSlide(idx, { img: e.target.value })} placeholder="/assets/img/hero-fashion.jpg" /></label>
+                  )}
+
+                  {!s.plain && (
+                    <>
+                      <div className="adm-field-row">
+                        <label className="adm-field"><span>Eyebrow</span><input value={s.eyebrow} onChange={e => updateHeroSlide(idx, { eyebrow: e.target.value })} /></label>
+                        <label className="adm-field"><span>Headline Part 1</span><input value={s.title?.[0] || ''} onChange={e => updateHeroSlide(idx, { title: [e.target.value, s.title?.[1] || '', s.title?.[2] || ''] })} /></label>
+                        <label className="adm-field"><span>Highlighted Word</span><input value={s.title?.[1] || ''} onChange={e => updateHeroSlide(idx, { title: [s.title?.[0] || '', e.target.value, s.title?.[2] || ''] })} /></label>
+                        <label className="adm-field"><span>Headline Suffix</span><input value={s.title?.[2] || ''} onChange={e => updateHeroSlide(idx, { title: [s.title?.[0] || '', s.title?.[1] || '', e.target.value] })} /></label>
+                      </div>
+                      <label className="adm-field"><span>Subtitle / Body</span><textarea rows={2} value={s.body} onChange={e => updateHeroSlide(idx, { body: e.target.value })} /></label>
+                    </>
+                  )}
+
+                  <div className="adm-field-row">
+                    <label className="adm-field"><span>Primary Button Label</span><input value={s.primary?.[0] || ''} onChange={e => updateHeroSlide(idx, { cta: e.target.value, primary: [e.target.value, s.primary?.[1] || 'shop', s.primary?.[2] ?? 'all'] })} /></label>
+                    <label className="adm-field"><span>Primary Route</span><input value={s.primary?.[1] || ''} onChange={e => updateHeroSlide(idx, { route: [e.target.value, s.primary?.[2] ?? 'all'], primary: [s.primary?.[0] || '', e.target.value, s.primary?.[2] ?? 'all'] })} placeholder="shop / microstores / affiliate" /></label>
+                    <label className="adm-field"><span>Primary Param</span><input value={s.primary?.[2] ?? ''} onChange={e => updateHeroSlide(idx, { route: [s.primary?.[1] || 'shop', e.target.value || null], primary: [s.primary?.[0] || '', s.primary?.[1] || 'shop', e.target.value || null] })} placeholder="all / deals / beauty" /></label>
+                  </div>
+
+                  {!s.plain && (
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>Secondary Button Label</span><input value={s.secondary?.[0] || ''} onChange={e => updateHeroSlide(idx, { secondary: [e.target.value, s.secondary?.[1] || 'shop', s.secondary?.[2] ?? null, s.secondary?.[3] || ''] })} placeholder="Leave blank to hide" /></label>
+                      <label className="adm-field"><span>Secondary Route</span><input value={s.secondary?.[1] || ''} onChange={e => updateHeroSlide(idx, { secondary: [s.secondary?.[0] || '', e.target.value, s.secondary?.[2] ?? null, s.secondary?.[3] || ''] })} /></label>
+                      <label className="adm-field"><span>Secondary Param</span><input value={s.secondary?.[2] ?? ''} onChange={e => updateHeroSlide(idx, { secondary: [s.secondary?.[0] || '', s.secondary?.[1] || 'shop', e.target.value || null, s.secondary?.[3] || ''] })} /></label>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
       <div className="panel" style={{ padding: 0 }}>
         <div className="adm-table-wrap">
           <table className="adm-table">
@@ -209,6 +385,7 @@ export function AdminCMS() {
           <Pager {...pagerProps} />
         </div>
       </div>
+      )}
 
       {draft && (
         <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setDraft(null); }}>

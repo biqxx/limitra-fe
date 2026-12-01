@@ -10,6 +10,7 @@ import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo } from '@/components/video/Video';
 import { contentApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira } from '@/lib/data';
+import { DEFAULT_HERO_SLIDES, HERO_CONTENT_SLUG, isVideoSlide, parseHeroSlides } from '@/lib/heroSlides';
 
 export function Countdown({ hours = 8 }) {
   const [t, setT] = useState(hours * 3600 + 1423);
@@ -29,40 +30,6 @@ export function Countdown({ hours = 8 }) {
 
 }
 
-const HERO_SLIDES = [
-{
-  plain: true,
-  alt: 'Limitra Black Friday — up to 50% off, shop now',
-  cta: 'Shop Now',
-  route: ['shop', 'deals'],
-  img: '/assets/img/hero-blackfriday.gif'
-},
-{
-  eyebrow: 'Welcome to Limitra',
-  title: ['Where taste meets', 'commerce', '.'],
-  body: 'Discover curated products and exclusive drops or apply to launch your own brand, or celebrity microstore.',
-  primary: ['Shop Now', 'shop', 'all'],
-  secondary: ['Become an Affiliate', 'affiliate', null, 'user'],
-  img: '/assets/img/hero-fashion.jpg'
-},
-{
-  eyebrow: 'Curated Essentials',
-  title: ['Luxury & Everyday', 'Icons', ', Vetted for You.'],
-  body: 'Discover authentic skincare, signature scents, and lifestyle staples handpicked by voices you trust.',
-  primary: ['Beauty and Care', 'shop', 'beauty'],
-  secondary: ['Top Picks', 'shop', 'all', 'star'],
-  img: '/assets/img/hero-cosmetics.jpg'
-},
-{
-  eyebrow: 'For Creators & Brands',
-  title: ['Your Taste. Your', 'Storefront', '. No Friction'],
-  body: 'Launch a custom microstore in minutes, curate your favorite gear or sell your own line with seamless local payments and delivery.',
-  primary: ['See Microstores', 'microstores'],
-  secondary: ['How it works', 'microstores', null, 'gear'],
-  img: '/assets/img/hero-microstores.jpg'
-}];
-
-
 const HERO_TRUST = [
 ['check', 'Verified Products'],
 ['headset', '24/7 Support'],
@@ -70,6 +37,24 @@ const HERO_TRUST = [
 ['truck', 'Fast Delivery'],
 ['tag', 'Best Prices']];
 
+function HeroMedia({ slide, alt }) {
+  const style = slide.pos ? { objectPosition: slide.pos } : null;
+  if (isVideoSlide(slide)) {
+    return (
+      <video
+        className="hero-bg"
+        src={slide.video || slide.img}
+        poster={slide.poster || undefined}
+        autoPlay
+        muted
+        loop
+        playsInline
+        style={style}
+      />
+    );
+  }
+  return <img className="hero-bg" src={slide.img} alt={alt || ''} style={style} />;
+}
 
 function HeroSlide({ slide, showChips, showStats }) {
   const { go } = useStore();
@@ -78,27 +63,29 @@ function HeroSlide({ slide, showChips, showStats }) {
   // overlay instead of duplicating what the image already shows, but the
   // CTA button itself isn't part of the image, so that's still real markup.
   if (slide.plain) {
+    const ctaLabel = slide.cta || slide.primary?.[0];
+    const ctaRoute = slide.route || (slide.primary ? [slide.primary[1], slide.primary[2]] : null);
     return (
       <div className="hero">
-        <img className="hero-bg" src={slide.img} alt={slide.alt || ''} style={slide.pos ? { objectPosition: slide.pos } : null} />
-        {slide.cta && slide.route && (
+        <HeroMedia slide={slide} alt={slide.alt || ''} />
+        {ctaLabel && ctaRoute?.[0] && (
           <div className="hero-plain-cta">
-            <button className="btn btn-primary btn-lg" onClick={() => go(slide.route[0], slide.route[1])}>{slide.cta} <Icon name="arrowr" size={18} /></button>
+            <button className="btn btn-primary btn-lg" onClick={() => go(ctaRoute[0], ctaRoute[1])}>{ctaLabel} <Icon name="arrowr" size={18} /></button>
           </div>
         )}
       </div>
     );
   }
-  const [secLabel, secRoute, secParam, secIcon] = slide.secondary;
+  const [secLabel, secRoute, secParam, secIcon] = slide.secondary || [];
   return (
     <div className="hero">
-      <img className="hero-bg" src={slide.img} alt={slide.title.join(' ')} style={slide.pos ? { objectPosition: slide.pos } : null} />
+      <HeroMedia slide={slide} alt={(slide.title || []).join(' ')} />
       <span className="hero-scrim" />
       <div className="hero-overlay">
         <div className="hero-copy" style={{ width: "560px", maxWidth: "100%" }}>
           {slide.eyebrow && <span className="hero-eyebrow">{slide.eyebrow}</span>}
-          <h1 style={{ width: "600px", maxWidth: "100%" }}>{slide.title[0]}<br /><span className="hl">{slide.title[1]}</span>{slide.title[2]}</h1>
-          <p className="hero-sub">{slide.body}</p>
+          <h1 style={{ width: "600px", maxWidth: "100%" }}>{slide.title?.[0] || ''}<br /><span className="hl">{slide.title?.[1] || ''}</span>{slide.title?.[2] || ''}</h1>
+          {slide.body && <p className="hero-sub">{slide.body}</p>}
           {showStats &&
           <div className="hero-inline-trust">
               {HERO_TRUST.slice(0, 3).map(([ic, label]) =>
@@ -107,8 +94,8 @@ function HeroSlide({ slide, showChips, showStats }) {
             </div>
           }
           <div className="hero-cta">
-            <button className="btn btn-primary btn-lg" onClick={() => go(slide.primary[1], slide.primary[2])}>{slide.primary[0]} <Icon name="arrowr" size={18} /></button>
-            <button className="btn btn-ghost-light btn-lg" onClick={() => go(secRoute, secParam)}>{secIcon && <Icon name={secIcon} size={17} />} {secLabel}</button>
+            {slide.primary?.[0] && <button className="btn btn-primary btn-lg" onClick={() => go(slide.primary[1], slide.primary[2])}>{slide.primary[0]} <Icon name="arrowr" size={18} /></button>}
+            {secLabel && <button className="btn btn-ghost-light btn-lg" onClick={() => go(secRoute, secParam)}>{secIcon && <Icon name={secIcon} size={17} />} {secLabel}</button>}
           </div>
         </div>
         {showChips && slide.offer &&
@@ -160,10 +147,21 @@ const HERO_TWEAKS = { heroAutoplay: true, heroSpeed: 5, heroTransition: 'slide',
 
 export function HeroCarousel() {
   const t = HERO_TWEAKS;
-  const slides = HERO_SLIDES;
+  const [slides, setSlides] = useState(DEFAULT_HERO_SLIDES);
   const [i, setI] = useState(0);
   const [dir, setDir] = useState(1);
   const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    contentApi.page(HERO_CONTENT_SLUG).then((entry) => {
+      if (!active || !entry) return;
+      const parsed = parseHeroSlides(entry);
+      setSlides(parsed);
+      setI((cur) => (cur >= parsed.length ? 0 : cur));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const goTo = (n, d) => {setDir(d != null ? d : n > i ? 1 : -1);setI((n + slides.length) % slides.length);};
   const next = () => goTo(i + 1, 1);
