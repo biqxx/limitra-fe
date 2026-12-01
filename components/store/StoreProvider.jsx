@@ -27,7 +27,7 @@ const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
 
 const CATALOG_TTL_MS = 60 * 1000;
-const CATALOG_CACHE_KEY = 'lim_catalog_cache_v2';
+const CATALOG_CACHE_KEY = 'lim_catalog_cache_v3';
 let _catalogFetchedAt = 0;
 let _catalogPromise = null;
 
@@ -417,12 +417,23 @@ export function StoreProvider({ children }) {
       if (!_catalogPromise || force) {
         _catalogPromise = Promise.all([
           categoriesApi.list().catch(() => []),
-          productsApi.list({ per_page: 100 }).catch(() => null),
+          (async () => {
+            const firstRes = await productsApi.list({ per_page: 100, page: 1 }).catch(() => null);
+            const extract = (r) => (Array.isArray(r) ? r : r?.items || r?.data?.items || r?.data || []);
+            const firstItems = extract(firstRes);
+            const lastPage = Math.min(Number(firstRes?.pagination?.last_page ?? firstRes?.data?.pagination?.last_page) || 1, 20);
+            if (lastPage <= 1) return firstItems;
+            const rest = await Promise.all(
+              Array.from({ length: lastPage - 1 }, (_, i) =>
+                productsApi.list({ per_page: 100, page: i + 2 }).then(extract).catch(() => [])
+              )
+            );
+            return [firstItems, ...rest].flat();
+          })(),
         ]).finally(() => { _catalogPromise = null; });
       }
-      const [rawCats, rawProductsRes] = await _catalogPromise;
+      const [rawCats, rawProducts] = await _catalogPromise;
       const catList = Array.isArray(rawCats) ? rawCats : rawCats?.items || rawCats?.data || [];
-      const rawProducts = Array.isArray(rawProductsRes) ? rawProductsRes : rawProductsRes?.items || rawProductsRes?.data || [];
       _catalogFetchedAt = Date.now();
       if (typeof window !== 'undefined') {
         try {

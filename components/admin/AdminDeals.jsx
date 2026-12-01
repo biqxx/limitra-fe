@@ -53,8 +53,18 @@ export function AdminDeals() {
         }
       }
       if (pRes.status === 'fulfilled') {
+        const firstRes = pRes.value;
+        const firstItems = asList(firstRes);
+        const lastPage = Math.min(Number(firstRes?.pagination?.last_page ?? firstRes?.data?.pagination?.last_page) || 1, 20);
+        const restItems = lastPage > 1
+          ? (await Promise.all(
+              Array.from({ length: lastPage - 1 }, (_, i) =>
+                adminProductsApi.list({ per_page: 100, page: i + 2 }).then(asList).catch(() => [])
+              )
+            )).flat()
+          : [];
         const map = {};
-        asList(pRes.value).forEach(p => { if (p?.id != null) map[p.id] = p; });
+        [...firstItems, ...restItems].forEach(p => { if (p?.id != null) map[p.id] = p; });
         setProductMap(prev => ({ ...prev, ...map }));
       }
     } finally {
