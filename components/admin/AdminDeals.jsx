@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { adminContentApi, adminProductsApi } from '@/lib/api/endpoints';
-import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, normalizeDeal, parseDeals, slugifyDeal } from '@/lib/dealsContent';
+import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, normalizeDeal, parseDeals, slugifyDeal } from '@/lib/dealsContent';
 import { naira } from '@/lib/data';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
@@ -156,6 +156,10 @@ export function AdminDeals() {
 
   const addProductToDeal = async (product) => {
     if (!product?.id) return;
+    if (!hasProductDiscount(product)) {
+      addToast('Only products with an active discount can be added to a deal');
+      return;
+    }
     setProductMap(prev => ({ ...prev, [product.id]: product }));
     if (activeDeal.productIds.includes(product.id)) return;
     const nextDeals = deals.map(d =>
@@ -265,6 +269,7 @@ export function AdminDeals() {
                 <div className="muted" style={{ padding: 14, fontSize: 13 }}>No products match &ldquo;{searchQ}&rdquo;.</div>
               ) : searchResults.map(p => {
                 const added = activeDeal.productIds.includes(p.id);
+                const discounted = hasProductDiscount(p);
                 const img = productThumb(p);
                 return (
                   <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
@@ -272,17 +277,21 @@ export function AdminDeals() {
                       {img ? <img src={img} alt="" style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover', flex: 'none' }} /> : <span style={{ width: 38, height: 38, borderRadius: 8, background: 'var(--bg-2)', flex: 'none' }} />}
                       <div style={{ minWidth: 0 }}>
                         <b style={{ display: 'block', fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</b>
-                        <small className="muted">{naira(Number(p.price) || 0)}{p.sku ? ` · ${p.sku}` : ''}</small>
+                        <small className="muted">
+                          {naira(Number(p.price) || 0)}
+                          {p.sku ? ` · ${p.sku}` : ''}
+                          {discounted ? ` · ${Number(p.discount_percentage) > 0 ? `-${Number(p.discount_percentage)}%` : 'Discounted'}` : ' · No discount'}
+                        </small>
                       </div>
                     </div>
                     {canManage && (
                       <button
-                        className={'adm-btn ' + (added ? 'ghost' : 'primary')}
-                        style={{ padding: '6px 12px', fontSize: 12.5, flex: 'none' }}
-                        disabled={added}
+                        className={'adm-btn ' + (added || !discounted ? 'ghost' : 'primary')}
+                        style={{ padding: '6px 12px', fontSize: 12.5, flex: 'none', opacity: !discounted ? 0.6 : 1 }}
+                        disabled={added || !discounted}
                         onClick={() => addProductToDeal(p)}
                       >
-                        {added ? 'Added' : '+ Add'}
+                        {added ? 'Added' : !discounted ? 'No discount' : '+ Add'}
                       </button>
                     )}
                   </div>
@@ -332,6 +341,28 @@ export function AdminDeals() {
               </table>
             </div>
           )}
+          {activeDeal.id === 'flash-sales' && (() => {
+            const autoFlash = Object.values(productMap).filter(p => p && !activeDeal.productIds.includes(p.id) && isExpiringWithinDays(p, 3));
+            if (!autoFlash.length) return null;
+            return (
+              <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+                <b style={{ display: 'block', marginBottom: 8 }}>Auto-included in Flash Sales (discount expiring within 3 days · {autoFlash.length})</b>
+                <div className="adm-table-wrap">
+                  <table className="adm-table">
+                    <tbody>
+                      {autoFlash.map(p => (
+                        <tr key={`auto-${p.id}`}>
+                          <td><b>{p.name}</b></td>
+                          <td>{naira(Number(p.price) || 0)}</td>
+                          <td><span className="adm-pill ok">Auto</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </>

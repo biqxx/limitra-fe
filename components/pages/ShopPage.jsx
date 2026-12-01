@@ -8,7 +8,7 @@ import { Dropdown } from '@/components/forms/Shared';
 import { CAT_ICON, subSlugify, getSubcatIndex } from '@/components/chrome/Chrome';
 import { PRODUCTS, CATEGORIES, SUBCATS, naira, byCat, byId } from '@/lib/data';
 import { contentApi } from '@/lib/api/endpoints';
-import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, parseDeals } from '@/lib/dealsContent';
+import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 
 const SORTS = [['relevance', 'Most relevant'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['rating', 'Top rated'], ['new', 'Newest']];
 
@@ -232,22 +232,25 @@ export function ShopPage({ cat, sub }) {
 
   let base;
   if (isDeals) {
+    const seen = new Set();
+    const merged = [];
+    const pushIfDiscounted = (p) => {
+      if (p && hasProductDiscount(p) && !seen.has(p.id)) {
+        seen.add(p.id);
+        merged.push(p);
+      }
+    };
     if (selectedDeal) {
-      base = selectedDeal.productIds.map(id => byId(id)).filter(Boolean);
+      (selectedDeal.productIds || []).forEach(id => pushIfDiscounted(byId(id)));
+      if (selectedDeal.id === 'flash-sales' || selectedDeal.slug === 'flash-sales') {
+        PRODUCTS.filter(p => isExpiringWithinDays(p, 3)).forEach(pushIfDiscounted);
+      }
     } else {
-      const seen = new Set();
-      const merged = [];
-      activeDeals.forEach(d => {
-        (d.productIds || []).forEach(id => {
-          const p = byId(id);
-          if (p && !seen.has(p.id)) { seen.add(p.id); merged.push(p); }
-        });
-      });
-      PRODUCTS.filter(p => p.off > 0 || p.discountActive || (p.was && p.was > p.price)).forEach(p => {
-        if (!seen.has(p.id)) { seen.add(p.id); merged.push(p); }
-      });
-      base = merged;
+      activeDeals.forEach(d => (d.productIds || []).forEach(id => pushIfDiscounted(byId(id))));
+      PRODUCTS.filter(p => isExpiringWithinDays(p, 3)).forEach(pushIfDiscounted);
+      PRODUCTS.filter(hasProductDiscount).forEach(pushIfDiscounted);
     }
+    base = merged;
   } else {
     base = isNew ? PRODUCTS.filter(p => (p.badges || []).includes('new')) : isTrending ? PRODUCTS.filter(p => p.bestseller) : isAll ? PRODUCTS : byCat(cat);
   }

@@ -11,7 +11,7 @@ import { FeaturedVideo } from '@/components/video/Video';
 import { contentApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
-import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, parseDeals } from '@/lib/dealsContent';
+import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 
 export function Countdown({ hours = 8 }) {
   const [t, setT] = useState(hours * 3600 + 1423);
@@ -291,9 +291,23 @@ function FlashDeals({ dealsConfig = DEFAULT_DEALS }) {
   const { go } = useStore();
   const flashDeal = (dealsConfig || []).find((d) => d.id === 'flash-sales' || d.slug === 'flash-sales');
   if (flashDeal && flashDeal.active === false) return null;
-  const curated = (flashDeal?.productIds || []).map((id) => byId(id)).filter(Boolean);
-  const discounted = PRODUCTS.filter((p) => p.off > 0 || p.discountActive || (p.was && p.was > p.price));
-  const deals = (curated.length > 0 ? curated : discounted.length > 0 ? discounted : PRODUCTS).slice(0, 6);
+  const seen = new Set();
+  const flashProducts = [];
+  (flashDeal?.productIds || []).forEach((id) => {
+    const p = byId(id);
+    if (p && hasProductDiscount(p) && !seen.has(p.id)) {
+      seen.add(p.id);
+      flashProducts.push(p);
+    }
+  });
+  PRODUCTS.filter((p) => isExpiringWithinDays(p, 3)).forEach((p) => {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      flashProducts.push(p);
+    }
+  });
+  const discounted = PRODUCTS.filter(hasProductDiscount);
+  const deals = (flashProducts.length > 0 ? flashProducts : discounted).slice(0, 6);
   if (deals.length === 0) return null;
   return (
     <section className="sec">
