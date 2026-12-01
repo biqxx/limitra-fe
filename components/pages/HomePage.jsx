@@ -117,16 +117,18 @@ function HeroSidePanel({ tile }) {
       <span className="hero-tile-eyebrow">{tile.eyebrow}</span>
       <b className="hero-tile-title">{tile.title}</b>
       <span className="hero-tile-cta">{tile.cta} <Icon name="arrowr" size={14} /></span>
-      <span className="hero-tile-art" aria-hidden="true"><span className="ph-label">{tile.ph}</span></span>
+      <span className={'hero-tile-art' + (tile.img ? ' has-img' : '')} aria-hidden="true">
+        {tile.img ? <img src={tile.img} alt="" /> : <span className="ph-label">{tile.ph}</span>}
+      </span>
     </button>);
 
 }
 
 const HERO_TILES = [
-{ eyebrow: 'New Season', title: 'Fashion edit', cta: 'Shop now', route: 'shop', param: 'womens', cls: 'tone-accent', ph: 'fashion shot' },
-{ eyebrow: 'Best Sellers', title: 'Top picks', cta: 'Shop now', route: 'shop', param: 'all', cls: 'tone-navy', ph: 'bestseller shot' },
-{ eyebrow: 'Trending', title: 'Latest phones', cta: 'Explore', route: 'shop', param: 'phones', cls: 'tone-primary', ph: 'phone shot' },
-{ eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot' }];
+{ eyebrow: 'New Season', title: 'Fashion edit', cta: 'Shop now', route: 'shop', param: 'womens', cls: 'tone-accent', ph: 'fashion shot', img: '/assets/img/hero-fashion.jpg' },
+{ eyebrow: 'Best Sellers', title: 'Top picks', cta: 'Shop now', route: 'shop', param: 'all', cls: 'tone-navy', ph: 'bestseller shot', img: '/assets/img/celebrity-spotlight-product-1.jpg' },
+{ eyebrow: 'Trending', title: 'Latest phones', cta: 'Explore', route: 'shop', param: 'phones', cls: 'tone-primary', ph: 'phone shot', img: '/assets/img/ip17-orange-front.webp' },
+{ eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot', img: '/assets/img/hero-cosmetics.jpg' }];
 
 
 export function HeroGrid() {
@@ -411,25 +413,6 @@ export function ImageShowcase() {
   );
 }
 
-function MicroStoreBanner() {
-  const { go } = useStore();
-  return (
-    <section className="sec" style={{ paddingTop: 8 }}>
-      <div className="wrap">
-        <div className="promo-card navy reveal" style={{ minHeight: 170 }} onClick={() => go('microstores')}>
-          <div>
-            <span className="eyebrow" style={{ color: 'var(--orange-soft)' }}>Limitra MicroStores™ <span className="nav-badge-new">New</span></span>
-            <h3>Your store.<br />Zero inventory.</h3>
-            <p>Curate products, share one link, and earn on every delivered sale.</p>
-            <span className="promo-link">Create my store <Icon name="arrowr" size={15} /></span>
-          </div>
-          <div className="promo-ph"><Placeholder label="storefront" product={{ tint: ['rgba(255,255,255,.14)', 'rgba(255,255,255,.05)'] }} /></div>
-        </div>
-      </div>
-    </section>);
-
-}
-
 function PromoBanners() {
   const { go } = useStore();
   return (
@@ -442,7 +425,7 @@ function PromoBanners() {
             <p>Premium ANC headphones & earbuds from ₦64,000</p>
             <span className="promo-link">Shop audio <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><Placeholder label="headphones" product={{ tint: ['rgba(255,255,255,.12)', 'rgba(255,255,255,.04)'] }} /></div>
+          <div className="promo-ph"><img src="/assets/img/hero-audio.jpg" alt="Headphones and audio" /></div>
         </div>
         <div className="promo-card orange reveal" onClick={() => go('shop', 'computing')}>
           <div>
@@ -451,7 +434,7 @@ function PromoBanners() {
             <p>Laptops, monitors & desktops with student deals</p>
             <span className="promo-link">Shop computing <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><Placeholder label="laptop" product={{ tint: ['rgba(255,255,255,.14)', 'rgba(255,255,255,.05)'] }} /></div>
+          <div className="promo-ph"><img src="/assets/img/hero-tech.jpg" alt="Laptops and computing" /></div>
         </div>
       </div>
     </section>);
@@ -505,7 +488,6 @@ export function HomePage() {
   return (
     <div className="page-fade">
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid /></div>
-      <MicroStoreBanner />
       <AffiliatePicks />
       <FlashDeals />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />

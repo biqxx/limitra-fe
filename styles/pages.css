@@ -85,6 +85,8 @@
 .hero-tile-art { position: absolute; right: -10%; bottom: -10%; width: 62%; height: 62%; border-radius: 14px; overflow: hidden;
   background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--primary) 12%, transparent) 0 8px, transparent 8px 16px); display: grid; place-items: center; }
 .hero-tile.tone-navy .hero-tile-art { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.12) 0 8px, transparent 8px 16px); }
+.hero-tile-art.has-img, .hero-tile.tone-navy .hero-tile-art.has-img { background-image: none; }
+.hero-tile-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hero-tile-art .ph-label { font-family: var(--font-mono, monospace); font-size: 10px; color: var(--text-faint); opacity: .7; }
 
 @media (max-width: 1100px) {
@@ -191,6 +193,7 @@
 .promo-card.orange { background: linear-gradient(135deg, var(--orange), var(--orange-600)); }
 .promo-link { display: inline-flex; align-items: center; gap: 7px; margin-top: 18px; font-family: var(--font-display); font-weight: 700; font-size: 14px; color: #fff; }
 .promo-ph { width: 150px; height: 150px; border-radius: var(--r-lg); overflow: hidden; flex: none; }
+.promo-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .promo-ph .ph span { color: rgba(255,255,255,.7); }
 
 /* ---------- WHY ---------- */
