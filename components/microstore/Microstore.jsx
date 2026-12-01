@@ -637,19 +637,25 @@ function LockedField({ label, placeholder }) {
   );
 }
 
+const THEME_SWATCHES = ['#0438B6', '#DC2626', '#059669', '#D97706', '#7C3AED', '#DB2777', '#111827'];
+
 export function MSSettings() {
   const { store, refresh } = useMicrostore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [bio, setBio] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
+  const [themeColor, setThemeColor] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setName(store?.name || ''); // eslint-disable-line react-hooks/set-state-in-effect
     setDescription(store?.tagline || '');
+    setBio(store?.bio || '');
     setLogoUrl(store?.logo_url || '');
     setBannerUrl(store?.banner_url || '');
+    setThemeColor(store?.theme_color || '');
   }, [store]);
 
   const save = useCallback(async () => {
@@ -658,14 +664,16 @@ export function MSSettings() {
       await myMicrostoreApi.update({
         name: name.trim(),
         tagline: description.trim() || undefined,
+        bio: bio.trim() || undefined,
         logo_url: logoUrl.trim() || undefined,
         banner_url: bannerUrl.trim() || undefined,
+        theme_color: themeColor || undefined,
       });
       await refresh();
     } finally {
       setSaving(false);
     }
-  }, [name, description, logoUrl, bannerUrl, refresh]);
+  }, [name, description, bio, logoUrl, bannerUrl, themeColor, refresh]);
 
   useMsPageHeader({
     subtitle: 'Manage your store information, brand assets and policies',
@@ -690,8 +698,12 @@ export function MSSettings() {
         <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Tell customers about your store and where you&rsquo;re located.</p>
         <div className="adm-field-row">
           <label className="adm-field"><span>Store name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-          <label className="adm-field"><span>Store description</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+          <label className="adm-field"><span>Tagline</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
         </div>
+        <label className="adm-field" style={{ marginTop: 10, display: 'block' }}>
+          <span>Bio</span>
+          <textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell customers more about your store" />
+        </label>
         <div className="adm-field-row" style={{ marginTop: 10 }}>
           <LockedField label="Store category" placeholder="e.g. Gaming and Tech" />
           <LockedField label="Contact email" placeholder="you@email.com" />
@@ -699,6 +711,25 @@ export function MSSettings() {
         <div className="adm-field-row" style={{ marginTop: 10 }}>
           <LockedField label="Store location" placeholder="e.g. Lagos, Nigeria" />
           <LockedField label="Phone number" placeholder="+234…" />
+        </div>
+      </div>
+
+      <div className="panel">
+        <h3>Theme Color</h3>
+        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Pick an accent color for your storefront.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+          <input type="color" value={themeColor || '#0438B6'} onChange={(e) => setThemeColor(e.target.value)} style={{ width: 44, height: 44, padding: 0, border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer' }} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {THEME_SWATCHES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                title={c}
+                onClick={() => setThemeColor(c)}
+                style={{ width: 26, height: 26, borderRadius: '50%', background: c, border: themeColor === c ? '2px solid var(--text)' : '1px solid var(--border)', cursor: 'pointer' }}
+              />
+            ))}
+          </div>
         </div>
       </div>
 

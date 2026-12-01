@@ -60,7 +60,7 @@ export function CelebrityStoresPage() {
         <div className="wrap aff-hero-grid">
           <div className="aff-hero-copy">
             <span className="badge badge-soft"><Icon name="star" size={14} /> Limitra Celebrity Stores</span>
-            <h1>Shop Your Favourite<br /><span className="hl">Celebrity&rsquo;s Picks</span></h1>
+            <h1>Shop Your Favourite <span className="hl">Celebrity&rsquo;s Picks</span></h1>
             <p>Discover exclusive collections curated by your favourite celebrities and creators. From must-have fashion to the latest gadgets. Shop what they love all in one place.</p>
             <div className="hero-cta">
               <button className="btn btn-accent btn-lg" onClick={scrollToApply}>Become a Celebrity Store Partner <Icon name="arrowr" size={18} /></button>
