@@ -5,6 +5,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, us
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setProducts, unitPriceOf } from '@/lib/data';
 import { applyStoredVariants } from '@/lib/variantsStore';
+import { groupsFromFlatVariants, stockMapFromFlatVariants, imageMapFromFlatVariants } from '@/lib/variants';
 import { routeFor, parseRoute } from '@/lib/routes';
 import { getToken, clearTokens } from '@/lib/auth';
 import { authApi, profileApi, cartApi, cartItemsApi, favoritesApi, categoriesApi, productsApi, addressesApi, walletApi, referralsApi, publicSettingsApi, analyticsApi, savedCardsApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
@@ -26,20 +27,24 @@ const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
 
 const CATALOG_TTL_MS = 60 * 1000;
-const CATALOG_CACHE_KEY = 'lim_catalog_cache_v1';
+const CATALOG_CACHE_KEY = 'lim_catalog_cache_v2';
 let _catalogFetchedAt = 0;
 let _catalogPromise = null;
 
 function needsCatalogOnRoute(pathname) {
-  if (!pathname || pathname.startsWith('/admin')) return false;
-  if (pathname === '/') return true;
+  if (!pathname) return false;
+  if (pathname === '/' || pathname.startsWith('/admin')) return true;
   return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstores', '/microstore', '/celebrity-stores', '/celebrity-store', '/store'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
 
 function defaultVariantFor(product) {
-  const list = Array.isArray(product?.variants) ? product.variants : [];
+  const list = Array.isArray(product?.rawVariants)
+    ? product.rawVariants
+    : Array.isArray(product?.variants)
+      ? product.variants
+      : [];
   if (!list.length) return null;
   return list.find(v => (v.status ?? 'active') === 'active' && (v.stock ?? 1) > 0) || list[0];
 }
@@ -344,6 +349,13 @@ export function StoreProvider({ children }) {
       if (imageUrl) REAL_IMG[p.id] = imageUrl;
       const createdAt = p.created_at ? new Date(p.created_at) : null;
       const isNew = createdAt ? (Date.now() - createdAt.getTime()) < 14 * 24 * 60 * 60 * 1000 : false;
+      const rawVariants = Array.isArray(p.variants) ? p.variants.filter(v => v && typeof v === 'object') : [];
+      const isAlreadyGrouped = rawVariants.length > 0 && Array.isArray(rawVariants[0]?.options);
+      const groupedVariants = isAlreadyGrouped
+        ? rawVariants
+        : groupsFromFlatVariants(rawVariants, Number(p.price) || 0);
+      const variantStock = isAlreadyGrouped ? (p.variantStock || {}) : stockMapFromFlatVariants(rawVariants);
+      const variantImages = isAlreadyGrouped ? (p.variantImages || null) : imageMapFromFlatVariants(rawVariants);
       return {
         id: p.id,
         slug: p.slug || slugify(p.name) || `product-${p.id}`,
@@ -368,7 +380,10 @@ export function StoreProvider({ children }) {
           ? p.specifications.filter(s => s?.name).map(s => [s.name, s.value ?? ''])
           : [],
         images: imageUrls,
-        variants: Array.isArray(p.variants) ? p.variants : [],
+        variants: groupedVariants,
+        variantStock,
+        variantImages,
+        rawVariants,
         badges: [...(stock === 0 ? ['out-of-stock'] : []), ...(isNew ? ['new'] : []), ...(p.is_featured ? ['hot'] : [])],
         bestseller: !!p.is_bestseller,
         tint: cat?.tint || CAT_TINTS[0],

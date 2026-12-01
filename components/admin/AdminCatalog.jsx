@@ -74,6 +74,7 @@ let ADMIN_EXTRA_CATS = [];
 // backend actually validates.
 export const mapAdminProduct = (p) => {
   const flatVariants = Array.isArray(p.variants) ? p.variants.filter(v => v && typeof v === 'object') : [];
+  const backendGroups = groupsFromFlatVariants(flatVariants, Number(p.price) || 0);
   const localGroups = getVariants(p.id);
   const firstImg = Array.isArray(p.images) ? p.images[0] : null;
   const imageUrl = typeof firstImg === 'string' ? firstImg : firstImg?.url || firstImg?.path;
@@ -93,7 +94,8 @@ export const mapAdminProduct = (p) => {
     category: p.category?.slug || 'all',
     status: p.status || 'draft',
     desc: p.description || '',
-    variants: localGroups.length ? localGroups : groupsFromFlatVariants(flatVariants),
+    variants: backendGroups.length ? backendGroups : localGroups,
+    variantsCount: Number(p.variants_count ?? flatVariants.length) || 0,
     variantStock: stockMapFromFlatVariants(flatVariants),
     _raw: p,
   };
@@ -109,6 +111,7 @@ export const productToDraft = (p) => ({
   desc: p.desc,
   _stock: p.stock,
   variants: p.variants,
+  variantsCount: p.variantsCount,
   variantStock: p.variantStock,
   _raw: p._raw,
 });
@@ -143,7 +146,10 @@ const pricingIssueMessage = (source) => {
 // do next (close a drawer, reload a list, etc.), this never does either.
 function invalidateStorefrontCatalogCache() {
   if (typeof window === 'undefined') return;
-  try { sessionStorage.removeItem('lim_catalog_cache_v1'); } catch (e) {}
+  try {
+    sessionStorage.removeItem('lim_catalog_cache_v1');
+    sessionStorage.removeItem('lim_catalog_cache_v2');
+  } catch (e) {}
   window.dispatchEvent(new Event('lim:catalog-dirty'));
 }
 
@@ -151,15 +157,38 @@ export async function saveAdminProduct(d, toast) {
   const catObj = [...CATEGORIES, ...ADMIN_EXTRA_CATS].find(c => c.slug === d.category);
   const sources = d._raw?.sources || [];
   const sourced = Boolean(sources.length);
-  const variantsPayload = cartesianCombos(d.variants).map(c => {
+  const optionPriceFor = (groupName, optLabel) => {
+    const grp = (d.variants || []).find(g => g?.name === groupName);
+    if (!grp) return null;
+    const opt = (grp.options || []).find(o => (grp.type === 'color' ? o.name : o.label) === optLabel);
+    return opt?.price != null && Number(opt.price) > 0 ? Number(opt.price) : null;
+  };
+  const basePrice = Number(d.price) || 0;
+  const allCombos = cartesianCombos(d.variants);
+  const hasBackendBoundCombos = allCombos.some(c => d.variantStock?.[c.key]?.id);
+  const activeCombos = hasBackendBoundCombos
+    ? allCombos.filter(c => d.variantStock?.[c.key] !== undefined)
+    : allCombos;
+
+  const variantsPayload = (activeCombos.length ? activeCombos : allCombos).map(c => {
     const rec = d.variantStock?.[c.key] || {};
-    const varPrice = rec.price !== '' && rec.price != null ? Number(rec.price) : null;
-    return {
+    let resolvedPrice = rec.price != null && Number(rec.price) > 0 ? Number(rec.price) : null;
+    Object.entries(c.attributes || {}).forEach(([gName, optVal]) => {
+      const op = optionPriceFor(gName, optVal);
+      if (op != null && op > 0) resolvedPrice = op;
+    });
+    if (resolvedPrice == null && basePrice > 0) resolvedPrice = basePrice;
+
+    const item = {
       sku: String(rec.sku || defaultSku(d.name, c.attributes)).trim(),
       attributes: c.attributes,
-      ...(Number.isFinite(varPrice) && varPrice > 0 ? { price: varPrice } : {}),
-      stock: Math.max(0, Number(rec.stock) || 0),
+      price: resolvedPrice,
+      stock: rec.stock !== '' && rec.stock != null ? Math.max(0, Number(rec.stock) || 0) : Math.max(0, Number(d._stock) || 10),
     };
+    if (Array.isArray(rec.images) && rec.images.length) {
+      item.images = rec.images.map(img => (typeof img === 'string' ? img : img?.url || img?.path)).filter(Boolean);
+    }
+    return item;
   });
   const body = { category_id: catObj?.id ?? d._raw?.category?.id, name: d.name.trim(), brand: d.brand.trim(), description: d.desc || '', stock: Number(d._stock) || 0, status: d.status || 'draft', variants: variantsPayload };
   if (!sourced) body.price = Number(d.price) || 0;
@@ -324,8 +353,10 @@ export function AdminProducts({ editId }) {
               </td>
               <td>{p.stock}</td>
               <td>{p.variants?.length
-                ? <span className="adm-pill ok">{p.variants.map(g => g.name).filter(Boolean).join(', ') || `${p.variants.length} set`}</span>
-                : <span className="adm-pill muted">None</span>}</td>
+                ? <span className="adm-pill ok">{p.variants.map(g => g.name).filter(Boolean).join(', ') || `${p.variants.length} set`}{p.variantsCount > 0 ? ` (${p.variantsCount})` : ''}</span>
+                : p.variantsCount > 0
+                  ? <span className="adm-pill ok">{p.variantsCount} variation{p.variantsCount === 1 ? '' : 's'}</span>
+                  : <span className="adm-pill muted">None</span>}</td>
               <td className="row" style={{ gap: 6 }}>
                 <span className={'adm-pill ' + (p.stock === 0 ? 'bad' : p.stock < 10 ? 'warn' : 'ok')}>{stockStatusOf(p.stock)}</span>
                 <span className={'adm-pill ' + (p.status === 'active' ? 'ok' : p.status === 'draft' ? 'warn' : 'muted')}>{p.status === 'active' ? 'Active' : p.status === 'archived' ? 'Archived' : 'Draft'}</span>
@@ -606,7 +637,11 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
   const [, force] = useState(0);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
   const setComboField = (key, field, value) => setF(s => ({ ...s, variantStock: { ...s.variantStock, [key]: { ...(s.variantStock?.[key] || {}), [field]: value } } }));
-  const combos = cartesianCombos(f.variants);
+  const allCombos = cartesianCombos(f.variants);
+  const hasBackendBoundCombos = allCombos.some(c => f.variantStock?.[c.key]?.id);
+  const combos = hasBackendBoundCombos
+    ? allCombos.filter(c => f.variantStock?.[c.key] !== undefined)
+    : allCombos;
   const source = f._raw?.sources?.[0] || null;
   const quote = source?.current_price_quote;
   const sourced = Boolean(source);
@@ -882,19 +917,19 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
               <VariantsEditor variants={f.variants} onChange={v => set('variants', v)} />
               {combos.length > 0 && (
                 <div className="adm-field">
-                  <span>Variant stock &amp; SKU</span>
+                  <span>Variant pricing, stock &amp; SKU ({combos.length})</span>
                   {combos.map(c => {
                     const rec = f.variantStock?.[c.key] || {};
                     return (
-                      <div key={c.key} className="adm-field-row-3" style={{ alignItems: 'flex-end', gridTemplateColumns: '1.2fr 1fr 0.8fr 0.7fr' }}>
+                      <div key={c.key} className="adm-field-row" style={{ alignItems: 'flex-end', display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr 0.7fr', gap: 8 }}>
                         <div style={{ paddingBottom: 10, minWidth: 0 }}><small className="muted">{Object.entries(c.attributes).map(([k, v]) => `${k}: ${v}`).join(' · ')}</small></div>
+                        <label className="adm-field"><span>Price (₦)</span><input type="number" min="0" step="100" value={rec.price ?? ''} placeholder={String(f.price || 'Base price')} onChange={e => setComboField(c.key, 'price', e.target.value === '' ? null : Number(e.target.value))} /></label>
                         <label className="adm-field"><span>SKU</span><input value={rec.sku ?? ''} placeholder={defaultSku(f.name, c.attributes)} onChange={e => setComboField(c.key, 'sku', e.target.value)} /></label>
-                        <label className="adm-field"><span>Price (₦)</span><input type="number" min="0" step="0.01" value={rec.price ?? ''} placeholder={String(f.price || '')} onChange={e => setComboField(c.key, 'price', e.target.value)} /></label>
                         <label className="adm-field"><span>Stock</span><input type="number" min="0" value={rec.stock ?? ''} onChange={e => setComboField(c.key, 'stock', e.target.value)} /></label>
                       </div>
                     );
                   })}
-                  <p className="muted" style={{ fontSize: 11.5, marginTop: -4 }}>Each variation combination needs its own stock count. Leave SKU blank to use the auto-generated placeholder shown.</p>
+                  <p className="muted" style={{ fontSize: 11.5, marginTop: -4 }}>Each variation combination can have its own price, SKU, and stock count. Leave Price blank to use the product&apos;s base price.</p>
                 </div>
               )}
             </div>
