@@ -385,7 +385,7 @@ export function FeaturedVideo({ initialVideos = null }) {
   const { go } = useStore();
   const [videos, setVideos] = useState(() => (Array.isArray(initialVideos) ? initialVideos : []));
   const [modal, setModal] = useState(null);
-  const [playingInline, setPlayingInline] = useState(false);
+  const mainVideoRef = useRef(null);
   const trackedPlayRef = useRef(false);
 
   useEffect(() => {
@@ -407,28 +407,34 @@ export function FeaturedVideo({ initialVideos = null }) {
 
   const v = videos.find(x => x.is_featured) || videos[0];
   useEffect(() => {
-    setPlayingInline(false);
     trackedPlayRef.current = false;
   }, [v?.id]);
 
   if (!v) return null;
   const highlights = videos.filter(x => x.id !== v.id).slice(0, 3);
   const startMainVideo = () => {
-    if (v.url) setPlayingInline(true);
-    else setModal(v);
+    if (v.url && mainVideoRef.current) {
+      mainVideoRef.current.muted = false;
+      mainVideoRef.current.play().catch(() => {});
+    } else {
+      setModal(v);
+    }
   };
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
         <div className="fvideo">
-          <div className="fvideo-media" onClick={!playingInline ? startMainVideo : undefined}>
-            {playingInline && v.url ? (
+          <div className="fvideo-media" onClick={!v.url ? startMainVideo : undefined}>
+            {v.url ? (
               <video
+                ref={mainVideoRef}
                 key={v.url}
                 src={v.url}
                 poster={v.poster || undefined}
                 controls
                 autoPlay
+                muted
+                loop
                 playsInline
                 onPlay={() => {
                   if (!trackedPlayRef.current) {

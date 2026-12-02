@@ -218,6 +218,7 @@ export function AdminVideos() {
 
       const payload = {
         title: draft.title.trim(),
+        description: String(draft.description ?? draft.desc ?? '').trim() || null,
         url: videoUrl,
         thumbnail_url: thumbUrl || null,
         category: draft.cat || 'Demos',
@@ -262,7 +263,7 @@ export function AdminVideos() {
   return (
     <>
       <AdmHead title="Videos" sub={`${videos.length} videos · demos, reviews, reels`}>
-        <button className="adm-btn primary" onClick={() => setEdit({ _new: true, title: '', cat: 'Demos', duration_seconds: 0, dur: '0:00', url: '', poster: '', is_featured: false, status: 'published' })}>
+        <button className="adm-btn primary" onClick={() => setEdit({ _new: true, title: '', description: '', cat: 'Demos', duration_seconds: 0, dur: '0:00', url: '', poster: '', is_featured: false, status: 'published' })}>
           <Icon name="plus" size={15} /> Upload video
         </button>
       </AdmHead>
@@ -399,7 +400,7 @@ function VideoEditDrawer({ draft, saving, onClose, onSave }) {
             ) : f.url ? (
               <span className="adm-img-empty"><Icon name="video" size={26} /><b>Video attached</b><small>{f.url}</small></span>
             ) : (
-              <span className="adm-img-empty"><Icon name="video" size={26} /><b>Upload video file</b><small>MP4, MOV or WEBM · up to 20MB</small></span>
+              <span className="adm-img-empty"><Icon name="video" size={26} /><b>Upload video file</b><small>MP4, MOV or WEBM · up to 50MB</small></span>
             )}
             <input type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={(e) => { onPickVideo(e.target.files?.[0]); e.target.value = ''; }} />
           </label>
@@ -421,6 +422,7 @@ function VideoEditDrawer({ draft, saving, onClose, onSave }) {
             </div>
           )}
           <label className="adm-field"><span>Title</span><input value={f.title} onChange={e => set('title', e.target.value)} placeholder="Video title" /></label>
+          <label className="adm-field"><span>Description</span><textarea rows={3} value={f.description ?? f.desc ?? ''} onChange={e => set('description', e.target.value)} placeholder="Short description shown with the video" /></label>
           <div className="adm-field-row">
             <label className="adm-field"><span>Category</span>
               <AdmSelect value={f.cat} options={ADMIN_VIDEO_CATS} onChange={v => set('cat', v)} creatable onCreate={addVCat} />
