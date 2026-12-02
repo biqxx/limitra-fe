@@ -8,7 +8,7 @@ import { SectionHead, ProductCard, Thumb, REAL_IMG, Placeholder, useReveal } fro
 import { SocialMark } from '@/components/ui/SocialMark';
 import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
-import { contentApi, videosApi } from '@/lib/api/endpoints';
+import { contentApi, microstoresApi, videosApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
@@ -230,45 +230,40 @@ export function HeroCarousel({ initialSlides = null }) {
 
 }
 
-export function AffiliatePicks() {
-  const { go, addToCart, toast } = useStore();
-  const [promote, setPromote] = useState(null);
-  const picks = PRODUCTS.filter((p) => p.bestseller).slice(0, 4);
-  const rate = (p) => p.price >= 500000 ? 12 : p.price >= 100000 ? 10 : 8;
-  if (picks.length === 0) return null;
+export function OurMicrostores({ microstores = [] }) {
+  const { go } = useStore();
+  const list = (Array.isArray(microstores) ? microstores : []).slice(0, 16);
+  if (list.length === 0) return null;
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
-        <SectionHead eyebrow="Affiliate Spotlight" title="Promoted by our affiliates" onSeeAll={() => go('affiliate')} seeAllLabel="Join the program" seeAllShort="Join" />
-        <div className="aff-picks">
-          {picks.map((p) => {
-            const pct = rate(p);
-            const earn = Math.round(p.price * pct / 100);
+        <SectionHead eyebrow="Curated Shops" title="Our Microstores" onSeeAll={() => go('microstores')} seeAllLabel="Explore all" seeAllShort="All" />
+        <div className="ms-home-grid">
+          {list.map((m) => {
+            const pic = m.banner_url || m.logo_url || '/assets/img/hero-microstores.jpg';
+            const initial = String(m.name || 'M').trim().slice(0, 1).toUpperCase();
             return (
-              <div key={p.id} className="aff-pick reveal">
-                <div className="aff-pick-thumb" onClick={() => go('product', p.slug || p.id)}>
-                  <Thumb product={p} src={REAL_IMG[p.id]} />
-                  <span className="aff-pick-badge"><Icon name="spark" size={12} /> Affiliate pick</span>
-                  {p.off > 0 && <span className="aff-pick-off">-{p.off}%</span>}
-                </div>
-                <div className="aff-pick-body">
-                  <span className="pc-brand" style={{ fontSize: 11 }}>{p.brand}</span>
-                  <b className="aff-pick-name" onClick={() => go('product', p.slug || p.id)}>{p.name}</b>
-                  <div className="aff-pick-price"><span className="now">{naira(p.price)}</span>{p.was > 0 && <span className="was">{naira(p.was)}</span>}</div>
-                  <div className="aff-pick-earn"><Icon name="dollar" size={14} /> <span className="ape-amt">Earn {naira(earn)}</span> <small>{pct}% commission</small></div>
-                  <div className="aff-pick-cta">
-                    <button className="btn btn-primary btn-sm" onClick={() => {addToCart(p, {}, 1);}}><Icon name="cart" size={15} /> Add</button>
-                    <button className="btn btn-outline btn-sm" onClick={() => setPromote({ p, pct, earn })}>Promote</button>
-                  </div>
-                </div>
-              </div>);
-
+              <button
+                key={m.id || m.slug}
+                className="ms-home-card reveal"
+                style={m.theme_color && !m.banner_url && !m.logo_url ? { background: `linear-gradient(135deg, ${m.theme_color}, var(--navy-700))` } : undefined}
+                onClick={() => go('microstores', m.slug)}
+              >
+                <img src={pic} alt={m.name || 'Microstore'} />
+                <span className="ms-home-scrim" />
+                <span className="ms-home-meta">
+                  <span className="ms-home-av">
+                    {m.logo_url ? <img src={m.logo_url} alt="" /> : initial}
+                  </span>
+                  <b>{m.name}</b>
+                </span>
+              </button>
+            );
           })}
         </div>
       </div>
-      {promote && <PromoteModal data={promote} onClose={() => setPromote(null)} />}
-    </section>);
-
+    </section>
+  );
 }
 
 function CategoryStrip() {
@@ -513,6 +508,7 @@ export function HomePage() {
   const [homeCards, setHomeCards] = useState(null);
   const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
   const [videos, setVideos] = useState([]);
+  const [microstores, setMicrostores] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -522,7 +518,8 @@ export function HomePage() {
       contentApi.page(HOME_CARDS_CONTENT_SLUG),
       contentApi.page(DEALS_CONTENT_SLUG),
       videosApi.list({ per_page: 20 }),
-    ]).then(([, heroRes, cardsRes, dealsRes, videosRes]) => {
+      microstoresApi.list({ per_page: 16 }),
+    ]).then(([, heroRes, cardsRes, dealsRes, videosRes, storesRes]) => {
       if (!active) return;
       if (heroRes.status === 'fulfilled' && heroRes.value) {
         setHeroSlides(parseHeroSlides(heroRes.value));
@@ -534,6 +531,10 @@ export function HomePage() {
       if (videosRes.status === 'fulfilled' && videosRes.value) {
         const raw = videosRes.value?.items ?? videosRes.value?.data?.items ?? videosRes.value?.data ?? [];
         setVideos(Array.isArray(raw) ? raw.map(normalizeVideo).filter(Boolean) : []);
+      }
+      if (storesRes.status === 'fulfilled' && storesRes.value) {
+        const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
+        setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 16) : []);
       }
       setHomeReady(true);
     });
@@ -556,7 +557,7 @@ export function HomePage() {
   return (
     <div className="page-fade">
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} heroSlides={heroSlides} /></div>
-      <AffiliatePicks />
+      <OurMicrostores microstores={microstores} />
       <FlashDeals dealsConfig={dealsConfig} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />
