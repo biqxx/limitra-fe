@@ -5,7 +5,8 @@ import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { FormAlert } from '@/components/forms/Shared';
-import { authApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
+import { authApi, contentApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
+import { AUTH_MODAL_CONTENT_SLUG, DEFAULT_AUTH_MODAL, parseAuthModal } from '@/lib/heroSlides';
 import { ApiError } from '@/lib/api/client';
 import { fieldErrorsFrom, messageFrom } from '@/lib/api/errors';
 import { hasAnyAdminAccess, hasAffiliateAccess, firstPermittedAdminPath } from '@/lib/auth/permissions';
@@ -32,7 +33,7 @@ const ID_METHODS = {
   Instagram: { label: 'Instagram handle', glyph: true, prefix: '@', ph: 'yourhandle' },
   X: { label: 'X (Twitter) handle', glyph: true, prefix: '@', ph: 'yourhandle' }
 };
-const SOCIAL_KEYS = ['WhatsApp', 'Facebook', 'Instagram', 'X'];
+const SOCIAL_KEYS = ['Facebook'];
 
 export function OtpInput({ onChange }) {
   const [vals, setVals] = useState(['', '', '', '', '', '']);
@@ -82,6 +83,16 @@ export function OtpInput({ onChange }) {
 export function AuthPage({ mode = 'signin' }) {
   const { go, toast, refreshUser, user, isAuthenticated, authLoading } = useStore();
   const [m, setM] = useState(mode);
+  const [authImg, setAuthImg] = useState(DEFAULT_AUTH_MODAL.img);
+  useEffect(() => {
+    let active = true;
+    contentApi.page(AUTH_MODAL_CONTENT_SLUG)
+      .then((entry) => {
+        if (active && entry) setAuthImg(parseAuthModal(entry).img);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [otpFrom, setOtpFrom] = useState('signup');
   const [idm, setIdm] = useState('email'); // identifier method
   const [f, setF] = useState({ name: '', id: '', pass: '', confirm: '' });
@@ -298,8 +309,8 @@ export function AuthPage({ mode = 'signin' }) {
     if (isSocial) {
       try {
         const provider = idm.toLowerCase();
-        const res = await authApi.socialRedirect(provider, { redirect_uri: `${window.location.origin}/auth/callback?provider=${provider}` });
-        const url = res?.url || res?.redirect_url;
+        const res = await authApi.socialRedirect(provider);
+        const url = res?.authorization_url || res?.url || res?.redirect_url;
         if (url) {
           window.location.href = url;
           return;
@@ -372,7 +383,7 @@ export function AuthPage({ mode = 'signin' }) {
     <div className="auth-screen">
       <button className="auth-modal-x" onClick={() => go('home')} aria-label="Close"><Icon name="close" size={20} /></button>
       <div className="auth-aside">
-        <div className="auth-aside-photo" />
+        <div className="auth-aside-photo" style={authImg ? { backgroundImage: `url('${authImg}')` } : undefined} />
       </div>
 
       <div className="auth-panel">

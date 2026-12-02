@@ -61,9 +61,9 @@ export function AdminSpin() {
           revenue: Number(active.revenue_attributed ?? 0),
         });
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const saveRewards = async () => {
@@ -133,11 +133,11 @@ export function AdminSpin() {
                   boxShadow: 'var(--shadow-sm)',
                   background: total > 0
                     ? `conic-gradient(${prizes.reduce((acc, p) => {
-                        const w = Math.max(0, Number(p.weight) || 0);
-                        const start = (acc.sum / total) * 360;
-                        const end = ((acc.sum + w) / total) * 360;
-                        return { sum: acc.sum + w, parts: [...acc.parts, `${p.color || '#0438B6'} ${start}deg ${end}deg`] };
-                      }, { sum: 0, parts: [] }).parts.join(', ')})`
+                      const w = Math.max(0, Number(p.weight) || 0);
+                      const start = (acc.sum / total) * 360;
+                      const end = ((acc.sum + w) / total) * 360;
+                      return { sum: acc.sum + w, parts: [...acc.parts, `${p.color || '#0438B6'} ${start}deg ${end}deg`] };
+                    }, { sum: 0, parts: [] }).parts.join(', ')})`
                     : 'var(--surface-2)',
                 }}
               />
@@ -326,18 +326,61 @@ function VideoEditDrawer({ draft, saving, onClose, onSave }) {
   };
   const onPickVideo = (fl) => {
     if (!fl) return;
-    setF(s => ({ ...s, _videoFile: fl.name, _videoFileObj: fl, title: s.title || fl.name.replace(/\.[^.]+$/, '') }));
+    const baseName = fl.name.replace(/\.[^.]+$/, '');
+    setF(s => ({ ...s, _videoFile: fl.name, _videoFileObj: fl, title: s.title || baseName }));
     const objUrl = URL.createObjectURL(fl);
     const vid = document.createElement('video');
-    vid.preload = 'metadata';
+    vid.preload = 'auto';
+    vid.muted = true;
+    vid.playsInline = true;
+    let captured = false;
+
+    const cleanup = () => URL.revokeObjectURL(objUrl);
+
+    const captureFrame = () => {
+      if (captured) return;
+      const vw = vid.videoWidth || 0;
+      const vh = vid.videoHeight || 0;
+      if (!vw || !vh) { cleanup(); return; }
+      captured = true;
+      const maxW = 960;
+      const scale = vw > maxW ? maxW / vw : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(vw * scale));
+      canvas.height = Math.max(1, Math.round(vh * scale));
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          cleanup();
+          if (!blob) return;
+          const thumbFile = new File([blob], `${baseName || 'video'}-thumb.jpg`, { type: 'image/jpeg' });
+          const previewUrl = URL.createObjectURL(blob);
+          setF(s => (s._manualThumb
+            ? s
+            : { ...s, _thumbFile: thumbFile.name, _thumbFileObj: thumbFile, _thumbPreview: previewUrl, _autoThumb: true }
+          ));
+        }, 'image/jpeg', 0.85);
+      } else {
+        cleanup();
+      }
+    };
+
     vid.onloadedmetadata = () => {
       const secs = Math.round(vid.duration || 0);
-      URL.revokeObjectURL(objUrl);
       if (secs > 0) setF(s => ({ ...s, duration_seconds: secs, dur: fmtDuration(secs) }));
+      const seekTo = vid.duration && Number.isFinite(vid.duration) ? Math.min(1, vid.duration * 0.25) : 0;
+      if (seekTo > 0) {
+        try { vid.currentTime = seekTo; } catch { captureFrame(); }
+      }
     };
-    vid.onerror = () => URL.revokeObjectURL(objUrl);
+    vid.onseeked = captureFrame;
+    vid.onloadeddata = () => {
+      if (!vid.duration || vid.currentTime === 0) captureFrame();
+    };
+    vid.onerror = cleanup;
     vid.src = objUrl;
-    addToast('Video attached');
+    addToast('Video attached · generating thumbnail…');
   };
   return (
     <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose(); }}>
@@ -366,11 +409,17 @@ function VideoEditDrawer({ draft, saving, onClose, onSave }) {
             <label className="adm-field">
               <span>Upload Thumbnail</span>
               <label className="adm-btn ghost" style={{ justifyContent: 'center', cursor: 'pointer', marginTop: 2 }}>
-                <Icon name="download" size={14} /> {f._thumbFile ? f._thumbFile : 'Choose image'}
-                <input type="file" accept="image/*" hidden onChange={(e) => { const fl = e.target.files?.[0]; if (fl) setF(s => ({ ...s, _thumbFile: fl.name, _thumbFileObj: fl })); e.target.value = ''; }} />
+                <Icon name="download" size={14} /> {f._thumbFile ? (f._autoThumb ? `Auto: ${f._thumbFile}` : f._thumbFile) : 'Choose image'}
+                <input type="file" accept="image/*" hidden onChange={(e) => { const fl = e.target.files?.[0]; if (fl) setF(s => ({ ...s, _thumbFile: fl.name, _thumbFileObj: fl, _thumbPreview: URL.createObjectURL(fl), _manualThumb: true, _autoThumb: false })); e.target.value = ''; }} />
               </label>
             </label>
           </div>
+          {(f._thumbPreview || f.poster) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <img src={f._thumbPreview || f.poster} alt="Thumbnail preview" style={{ width: 72, height: 48, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }} />
+              <small className="muted">{f._autoThumb ? 'Auto-generated thumbnail from video (will upload on save)' : 'Thumbnail preview'}</small>
+            </div>
+          )}
           <label className="adm-field"><span>Title</span><input value={f.title} onChange={e => set('title', e.target.value)} placeholder="Video title" /></label>
           <div className="adm-field-row">
             <label className="adm-field"><span>Category</span>

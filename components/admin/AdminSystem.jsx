@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { adminRolesApi, adminUsersApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
-import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
+import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, DEFAULT_AUTH_MODAL, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, AUTH_MODAL_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards, parseAuthModal } from '@/lib/heroSlides';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
@@ -40,6 +40,10 @@ export function AdminCMS() {
   const [homeCardsEntryId, setHomeCardsEntryId] = useState(null);
   const [homeCardsSaving, setHomeCardsSaving] = useState(false);
   const [uploadingCardKey, setUploadingCardKey] = useState(null);
+  const [authModal, setAuthModal] = useState(DEFAULT_AUTH_MODAL);
+  const [authModalEntryId, setAuthModalEntryId] = useState(null);
+  const [authModalSaving, setAuthModalSaving] = useState(false);
+  const [uploadingAuthImg, setUploadingAuthImg] = useState(false);
 
   const openRevisions = async (kind, item) => {
     try {
@@ -84,6 +88,11 @@ export function AdminCMS() {
       if (cardsEntry) {
         setHomeCardsEntryId(cardsEntry.id);
         setHomeCards(parseHomeCards(cardsEntry));
+      }
+      const authEntry = list.find(e => e.slug === AUTH_MODAL_CONTENT_SLUG || e.key === AUTH_MODAL_CONTENT_SLUG);
+      if (authEntry) {
+        setAuthModalEntryId(authEntry.id);
+        setAuthModal(parseAuthModal(authEntry));
       }
     }
     if (bRes.status === 'fulfilled') setPosts(asList(bRes.value));
@@ -259,6 +268,61 @@ export function AdminCMS() {
     }
   };
 
+  const saveAuthModal = async (dataToSave = authModal) => {
+    setAuthModalSaving(true);
+    try {
+      const payload = {
+        title: 'Sign-In Modal Image',
+        slug: AUTH_MODAL_CONTENT_SLUG,
+        status: 'published',
+        body: JSON.stringify(dataToSave),
+        change_summary: 'Updated sign-in modal image',
+      };
+      let id = authModalEntryId;
+      if (id) {
+        await adminContentApi.update(id, payload);
+      } else {
+        const created = await adminContentApi.create(payload);
+        id = created?.id ?? created?.data?.id ?? null;
+        if (id) setAuthModalEntryId(id);
+      }
+      if (id) await adminContentApi.publish(id).catch(() => {});
+      addToast('Sign-in image saved & published');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setAuthModalSaving(false);
+    }
+  };
+
+  const uploadAuthModalImage = async (file) => {
+    if (!file) return;
+    setUploadingAuthImg(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'auth');
+      fd.append('title', 'Sign-In Modal Image');
+      const res = await adminContentApi.uploadMedia(fd);
+      const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+      const uploadedUrl = rawUrl.replace(/\/storage\//, '/media/');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const next = { img: uploadedUrl };
+      setAuthModal(next);
+      if (canManageCms) {
+        await saveAuthModal(next);
+      } else {
+        addToast('Sign-in image uploaded');
+        await load();
+      }
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingAuthImg(false);
+    }
+  };
+
   const HOME_CARD_META = [
     { key: 'trending', label: 'Hero Side · Trending Card', hasBody: false },
     { key: 'saveBig', label: 'Hero Side · Save Big Card', hasBody: false },
@@ -279,6 +343,9 @@ export function AdminCMS() {
         {tab === 'cards' && canManageCms && (
           <button className="adm-btn primary" onClick={() => saveHomeCards()} disabled={homeCardsSaving}>{homeCardsSaving ? 'Saving…' : 'Save & Publish Home Cards'}</button>
         )}
+        {tab === 'auth' && canManageCms && (
+          <button className="adm-btn primary" onClick={() => saveAuthModal()} disabled={authModalSaving}>{authModalSaving ? 'Saving…' : 'Save & Publish Sign-In Image'}</button>
+        )}
         {tab === 'content' && canManageCms && (
           <button className="adm-btn primary" onClick={() => setDraft({ kind: 'content', key: '', title: '', type: 'page', body: '' })}><Icon name="plus" size={15} /> New entry</button>
         )}
@@ -290,11 +357,12 @@ export function AdminCMS() {
       <div className="adm-filters" style={{ flexWrap: 'wrap', gap: 8 }}>
         {canReadCms && <button className={'adm-chip' + (tab === 'hero' ? ' on' : '')} onClick={() => setTab('hero')}>Hero Section ({heroSlides.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'cards' ? ' on' : '')} onClick={() => setTab('cards')}>Home Cards (4)</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'auth' ? ' on' : '')} onClick={() => setTab('auth')}>Sign-In Modal</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'content' ? ' on' : '')} onClick={() => setTab('content')}>Content ({entries.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'blog' ? ' on' : '')} onClick={() => setTab('blog')}>Blog posts ({posts.length})</button>}
         {canReadMedia && <button className={'adm-chip' + (tab === 'media' ? ' on' : '')} onClick={() => setTab('media')}>Media ({media.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'newsletter' ? ' on' : '')} onClick={() => setTab('newsletter')}>Newsletter ({subscribers.length})</button>}
-        {tab !== 'hero' && tab !== 'cards' && (
+        {tab !== 'hero' && tab !== 'cards' && tab !== 'auth' && (
           <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
             <Icon name="search" size={15} className="muted" />
             <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
@@ -430,6 +498,30 @@ export function AdminCMS() {
               </div>
             );
           })}
+        </div>
+      ) : tab === 'auth' ? (
+        <div className="panel" style={{ padding: 18 }}>
+          <b style={{ display: 'block', marginBottom: 14 }}>Sign-In / Sign-Up Modal Side Image</b>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 240px) 1fr', gap: 16, alignItems: 'start' }}>
+            <div>
+              <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '4/5', background: '#0b1224', marginBottom: 10 }}>
+                {authModal.img ? <img src={authModal.img} alt="Sign-in modal preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+              </div>
+              {canManageMedia && (
+                <label className="adm-btn ghost" style={{ width: '100%', justifyContent: 'center', cursor: 'pointer' }}>
+                  <Icon name="download" size={14} /> {uploadingAuthImg ? 'Uploading…' : 'Upload Image'}
+                  <input type="file" accept="image/*" style={{ display: 'none' }} disabled={uploadingAuthImg} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadAuthModalImage(f); }} />
+                </label>
+              )}
+            </div>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <label className="adm-field">
+                <span>Image URL</span>
+                <input value={authModal.img || ''} onChange={e => setAuthModal({ img: e.target.value })} placeholder="/assets/img/auth-aside.jpg" />
+              </label>
+              <small className="muted">Uploading an image saves &amp; publishes automatically, or paste a URL and click Save &amp; Publish Sign-In Image.</small>
+            </div>
+          </div>
         </div>
       ) : (
       <div className="panel" style={{ padding: 0 }}>
