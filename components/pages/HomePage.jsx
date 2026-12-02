@@ -7,8 +7,8 @@ import { useStore } from '@/components/store/StoreProvider';
 import { SectionHead, ProductCard, Thumb, REAL_IMG, Placeholder, useReveal } from '@/components/ui/Shared';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { CAT_ICON } from '@/components/chrome/Chrome';
-import { FeaturedVideo } from '@/components/video/Video';
-import { contentApi } from '@/lib/api/endpoints';
+import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
+import { contentApi, videosApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
@@ -132,12 +132,12 @@ const HERO_TILES = [
 { eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot', img: '/assets/img/hero-cosmetics.jpg' }];
 
 
-export function HeroGrid({ cards }) {
+export function HeroGrid({ cards, heroSlides = null }) {
   const trendingCard = cards ? (cards.trending || DEFAULT_HOME_CARDS.trending) : { ...DEFAULT_HOME_CARDS.trending, img: '' };
   const saveBigCard = cards ? (cards.saveBig || DEFAULT_HOME_CARDS.saveBig) : { ...DEFAULT_HOME_CARDS.saveBig, img: '' };
   return (
     <div className="hero-grid hero-grid-2">
-      <HeroCarousel />
+      <HeroCarousel initialSlides={heroSlides} />
       <div className="hero-grid-col">
         <HeroSidePanel tile={trendingCard} />
         <HeroSidePanel tile={saveBigCard} />
@@ -150,14 +150,19 @@ export function HeroGrid({ cards }) {
    these are the TWEAK_DEFAULTS values it used to feed HeroCarousel via window.useLimTweaks(). */
 const HERO_TWEAKS = { heroAutoplay: true, heroSpeed: 5, heroTransition: 'slide', heroArrows: true, heroDots: true, heroChips: true, heroStats: true };
 
-export function HeroCarousel() {
+export function HeroCarousel({ initialSlides = null }) {
   const t = HERO_TWEAKS;
-  const [slides, setSlides] = useState(DEFAULT_HERO_SLIDES);
+  const [slides, setSlides] = useState(() => (Array.isArray(initialSlides) && initialSlides.length ? initialSlides : DEFAULT_HERO_SLIDES));
   const [i, setI] = useState(0);
   const [dir, setDir] = useState(1);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
+    if (Array.isArray(initialSlides) && initialSlides.length) {
+      setSlides(initialSlides);
+      setI((cur) => (cur >= initialSlides.length ? 0 : cur));
+      return;
+    }
     let active = true;
     contentApi.page(HERO_CONTENT_SLUG).then((entry) => {
       if (!active || !entry) return;
@@ -166,7 +171,7 @@ export function HeroCarousel() {
       setI((cur) => (cur >= parsed.length ? 0 : cur));
     }).catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [initialSlides]);
 
   const goTo = (n, d) => {setDir(d != null ? d : n > i ? 1 : -1);setI((n + slides.length) % slides.length);};
   const next = () => goTo(i + 1, 1);
@@ -502,41 +507,62 @@ function WhyLimitra() {
 
 export function HomePage() {
   useReveal();
-  useStore();
+  const { catalogLoading } = useStore();
+  const [homeReady, setHomeReady] = useState(false);
+  const [heroSlides, setHeroSlides] = useState(DEFAULT_HERO_SLIDES);
   const [homeCards, setHomeCards] = useState(null);
   const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
+  const [videos, setVideos] = useState([]);
+
   useEffect(() => {
     let active = true;
-    contentApi.home().catch(() => {});
-    contentApi.page(HOME_CARDS_CONTENT_SLUG)
-      .then((entry) => {
-        if (!active) return;
-        setHomeCards(entry ? parseHomeCards(entry) : DEFAULT_HOME_CARDS);
-      })
-      .catch(() => {
-        if (active) setHomeCards(DEFAULT_HOME_CARDS);
-      });
-    contentApi.page(DEALS_CONTENT_SLUG)
-      .then((entry) => {
-        if (active && entry) setDealsConfig(parseDeals(entry));
-      })
-      .catch(() => {});
+    Promise.allSettled([
+      contentApi.home(),
+      contentApi.page(HERO_CONTENT_SLUG),
+      contentApi.page(HOME_CARDS_CONTENT_SLUG),
+      contentApi.page(DEALS_CONTENT_SLUG),
+      videosApi.list({ per_page: 20 }),
+    ]).then(([, heroRes, cardsRes, dealsRes, videosRes]) => {
+      if (!active) return;
+      if (heroRes.status === 'fulfilled' && heroRes.value) {
+        setHeroSlides(parseHeroSlides(heroRes.value));
+      }
+      setHomeCards(cardsRes.status === 'fulfilled' && cardsRes.value ? parseHomeCards(cardsRes.value) : DEFAULT_HOME_CARDS);
+      if (dealsRes.status === 'fulfilled' && dealsRes.value) {
+        setDealsConfig(parseDeals(dealsRes.value));
+      }
+      if (videosRes.status === 'fulfilled' && videosRes.value) {
+        const raw = videosRes.value?.items ?? videosRes.value?.data?.items ?? videosRes.value?.data ?? [];
+        setVideos(Array.isArray(raw) ? raw.map(normalizeVideo).filter(Boolean) : []);
+      }
+      setHomeReady(true);
+    });
     return () => { active = false; };
   }, []);
+
+  if (!homeReady || catalogLoading) {
+    return (
+      <div className="page-loader" role="status" aria-live="polite">
+        <div className="page-loader-spinner" />
+        <span>Loading Limitra…</span>
+      </div>
+    );
+  }
+
   const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
   const newTagged = PRODUCTS.filter((p) => p.badges.includes('new'));
   const arrivalsSeen = new Set(newTagged.map((p) => p.id));
   const arrivals = newTagged.concat(PRODUCTS.filter((p) => !arrivalsSeen.has(p.id))).slice(0, 10);
   return (
     <div className="page-fade">
-      <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} /></div>
+      <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} heroSlides={heroSlides} /></div>
       <AffiliatePicks />
       <FlashDeals dealsConfig={dealsConfig} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />
       <ProductRow eyebrow="Just landed" title="New arrivals" items={arrivals} cat="new" />
       <ImageShowcase />
-      <FeaturedVideo />
+      <FeaturedVideo initialVideos={videos} />
       <WhyLimitra />
     </div>);
 

@@ -298,7 +298,8 @@ export function ReelsFeed({ onClose, startId, videos }) {
 
 /* ---- Videos hub page ---- */
 export function VideosPage() {
-  const [videos, setVideos] = useState(VIDEOS);
+  const [videos, setVideos] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [cat, setCat] = useState('All');
   const [modal, setModal] = useState(null);
   const [reels, setReels] = useState(null);
@@ -310,9 +311,10 @@ export function VideosPage() {
         if (!active) return;
         const items = res?.items ?? res?.data?.items ?? res?.data ?? [];
         const mapped = Array.isArray(items) ? items.map(normalizeVideo).filter(Boolean) : [];
-        if (mapped.length > 0) setVideos(mapped);
+        setVideos(mapped);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
 
@@ -327,7 +329,7 @@ export function VideosPage() {
           <h1>See it. Love it. Shop it.</h1>
           <p className="muted">Product demos, unboxings, reviews and how-to guides, tap any product tag to shop while you watch.</p>
           <div className="vhub-cta">
-            <button className="btn btn-primary btn-lg" onClick={() => setReels({ start: null })}><Icon name="play" size={18} fill="currentColor" /> Watch Reels</button>
+            <button className="btn btn-primary btn-lg" disabled={!videos.length} onClick={() => setReels({ start: null })}><Icon name="play" size={18} fill="currentColor" /> Watch Reels</button>
             <span className="vhub-reelcount">{reelCount} short videos</span>
           </div>
         </div>
@@ -336,9 +338,15 @@ export function VideosPage() {
         <div className="vcat-tabs">
           {cats.map(c => <button key={c} className={'vcat-tab' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>{c}</button>)}
         </div>
-        <div className="vgrid">
-          {list.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
-        </div>
+        {loading ? (
+          <div className="page-loader" style={{ minHeight: '35vh' }}><div className="page-loader-spinner" /><span>Loading videos…</span></div>
+        ) : list.length === 0 ? (
+          <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>No videos available yet.</p>
+        ) : (
+          <div className="vgrid">
+            {list.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
+          </div>
+        )}
       </div>
       {modal && <VideoModal video={modal} onClose={() => setModal(null)} />}
       {reels && <ReelsFeed videos={videos} startId={reels.start} onClose={() => setReels(null)} />}
@@ -373,43 +381,78 @@ function HighlightCard({ video, onOpen }) {
   );
 }
 
-export function FeaturedVideo() {
+export function FeaturedVideo({ initialVideos = null }) {
   const { go } = useStore();
-  const [videos, setVideos] = useState(VIDEOS);
+  const [videos, setVideos] = useState(() => (Array.isArray(initialVideos) ? initialVideos : []));
   const [modal, setModal] = useState(null);
+  const [playingInline, setPlayingInline] = useState(false);
+  const trackedPlayRef = useRef(false);
 
   useEffect(() => {
+    if (Array.isArray(initialVideos)) {
+      setVideos(initialVideos);
+      return;
+    }
     let active = true;
     videosApi.list({ per_page: 20 })
       .then((res) => {
         if (!active) return;
         const items = res?.items ?? res?.data?.items ?? res?.data ?? [];
         const mapped = Array.isArray(items) ? items.map(normalizeVideo).filter(Boolean) : [];
-        if (mapped.length > 0) setVideos(mapped);
+        setVideos(mapped);
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [initialVideos]);
 
-  const v = videos.find(x => x.is_featured) || videos.find(x => x.id === 'v8') || videos[0];
+  const v = videos.find(x => x.is_featured) || videos[0];
+  useEffect(() => {
+    setPlayingInline(false);
+    trackedPlayRef.current = false;
+  }, [v?.id]);
+
   if (!v) return null;
   const highlights = videos.filter(x => x.id !== v.id).slice(0, 3);
+  const startMainVideo = () => {
+    if (v.url) setPlayingInline(true);
+    else setModal(v);
+  };
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
         <div className="fvideo">
-          <div className="fvideo-media" onClick={() => setModal(v)}>
-            <VideoThumbMedia video={v} />
-            <span className="fvideo-scrim" />
-            <button className="fvideo-play" aria-label="Play video"><Icon name="play" size={34} fill="currentColor" /></button>
-            <span className="vcard-dur">{v.dur}</span>
+          <div className="fvideo-media" onClick={!playingInline ? startMainVideo : undefined}>
+            {playingInline && v.url ? (
+              <video
+                key={v.url}
+                src={v.url}
+                poster={v.poster || undefined}
+                controls
+                autoPlay
+                playsInline
+                onPlay={() => {
+                  if (!trackedPlayRef.current) {
+                    trackedPlayRef.current = true;
+                    sendVideoEvent(v.id, 'play');
+                  }
+                }}
+                onEnded={(e) => sendVideoEvent(v.id, 'complete', e.currentTarget?.duration)}
+              />
+            ) : (
+              <>
+                <VideoThumbMedia video={v} />
+                <span className="fvideo-scrim" />
+                <button className="fvideo-play" aria-label="Play video" onClick={(e) => { e.stopPropagation(); startMainVideo(); }}><Icon name="play" size={34} fill="currentColor" /></button>
+                <span className="vcard-dur">{v.dur}</span>
+              </>
+            )}
           </div>
           <div className="fvideo-body">
             <span className="eyebrow">Featured · {v.cat}</span>
             <h2>{v.title}</h2>
-            <p className="muted">{v.desc || 'Get to know the people and promise behind every order.'}</p>
+            <p className="muted">{v.desc || 'Watch our featured product spotlight and tap through to explore more videos.'}</p>
             <div className="fvideo-actions">
-              <button className="btn btn-primary btn-lg" onClick={() => setModal(v)}><Icon name="play" size={18} fill="currentColor" /> Watch now</button>
+              <button className="btn btn-primary btn-lg" onClick={startMainVideo}><Icon name="play" size={18} fill="currentColor" /> Watch now</button>
               <button className="btn btn-outline btn-lg" onClick={() => go('videos')}>Browse all videos</button>
             </div>
           </div>
