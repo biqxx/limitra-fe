@@ -524,7 +524,9 @@ export function HomePage() {
     return () => { active = false; };
   }, []);
   const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
-  const arrivals = PRODUCTS.filter((p) => p.badges.includes('new')).concat(PRODUCTS.slice(0, 5)).slice(0, 5);
+  const newTagged = PRODUCTS.filter((p) => p.badges.includes('new'));
+  const arrivalsSeen = new Set(newTagged.map((p) => p.id));
+  const arrivals = newTagged.concat(PRODUCTS.filter((p) => !arrivalsSeen.has(p.id))).slice(0, 10);
   return (
     <div className="page-fade">
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} /></div>

@@ -6,9 +6,9 @@ import { Thumb, REAL_IMG } from '@/components/ui/Shared';
 import { useStore } from '@/components/store/StoreProvider';
 import { naira, PRODUCTS } from '@/lib/data';
 import { Kpi } from '@/components/charts/Charts';
-import { adminRewardCampaignsApi, adminVideosApi } from '@/lib/api/endpoints';
+import { adminRewardCampaignsApi, adminVideosApi, adminContentApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
-import { VIDEOS, VID_POSTER, fmtViews } from '@/components/video/Video';
+import { VID_POSTER, fmtViews, fmtDuration, normalizeVideo } from '@/components/video/Video';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, Pager, usePager, Toggle, AdmSelect } from './AdminShared';
 
@@ -161,29 +161,19 @@ export function AdminSpin() {
 export function AdminVideos() {
   const addToast = useAdminToast();
   useStore();
-  const [videos, setVideos] = useState(VIDEOS || []);
+  const [videos, setVideos] = useState([]);
   const [edit, setEdit] = useState(null);
   const [assign, setAssign] = useState(null);
+  const [saving, setSaving] = useState(false);
   const t = (m) => addToast(m);
 
   const loadVideos = useCallback(async () => {
     try {
       const res = await adminVideosApi.list({ per_page: 100 });
       const list = res?.items ?? res?.data?.items ?? res?.data ?? [];
-      if (Array.isArray(list) && list.length > 0) {
-        setVideos(list.map((v) => ({
-          id: v.id,
-          title: v.title || 'Untitled video',
-          cat: v.category || v.cat || 'Demos',
-          dur: v.duration || v.dur || '0:30',
-          views: Number(v.views_count ?? v.views ?? 0),
-          products: Array.isArray(v.product_ids) ? v.product_ids : Array.isArray(v.products) ? v.products.map((p) => p.id ?? p) : [],
-          poster: v.thumbnail_url || v.poster_url || VID_POSTER[v.id],
-          url: v.video_url || v.url || '',
-        })));
-      }
-    } catch {
-      // Keep fallback local list if API returns empty/error
+      setVideos(Array.isArray(list) ? list.map(normalizeVideo).filter(Boolean) : []);
+    } catch (err) {
+      t(messageFrom(err));
     }
   }, []);
 
@@ -191,14 +181,67 @@ export function AdminVideos() {
 
   const { shown: vShown, pagerProps: vPager } = usePager(videos, String(videos.length));
   const totalViews = videos.reduce((s, v) => s + Number(v.views || 0), 0);
+  const totalLikes = videos.reduce((s, v) => s + Number(v.likes || 0), 0);
+  const totalShares = videos.reduce((s, v) => s + Number(v.shares || 0), 0);
+  const publishedCount = videos.filter((v) => v.status === 'published').length;
+
+  const uploadMediaFile = async (file, title) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('folder', 'videos');
+    if (title) fd.append('title', title);
+    const res = await adminContentApi.uploadMedia(fd);
+    const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+    const cleanUrl = String(rawUrl).replace(/\/storage\//, '/media/');
+    if (!cleanUrl) throw new Error('Upload succeeded but no URL was returned.');
+    return cleanUrl;
+  };
 
   const saveVideo = async (draft) => {
+    if (!draft.title?.trim()) { t('Enter a video title'); return; }
+    setSaving(true);
     try {
-      const payload = { title: draft.title, category: draft.cat, url: draft.url || undefined, is_published: true };
+      let videoUrl = String(draft.url || '').trim();
+      if (draft._videoFileObj) {
+        videoUrl = await uploadMediaFile(draft._videoFileObj, draft.title);
+      }
+      if (!videoUrl) {
+        t('Upload a video file or enter a video URL');
+        setSaving(false);
+        return;
+      }
+
+      let thumbUrl = String(draft.poster || '').trim();
+      if (draft._thumbFileObj) {
+        thumbUrl = await uploadMediaFile(draft._thumbFileObj, `${draft.title} Thumbnail`);
+      }
+
+      const payload = {
+        title: draft.title.trim(),
+        url: videoUrl,
+        thumbnail_url: thumbUrl || null,
+        category: draft.cat || 'Demos',
+        duration_seconds: Math.max(0, Math.round(Number(draft.duration_seconds) || 0)),
+        is_featured: Boolean(draft.is_featured),
+        status: draft.status === 'draft' ? 'draft' : 'published',
+      };
       if (draft._new) await adminVideosApi.create(payload);
       else await adminVideosApi.update(draft.id, payload);
-      t(draft._new ? 'Video uploaded' : 'Video updated');
+      t(draft._new ? 'Video created' : 'Video updated');
       setEdit(null);
+      await loadVideos();
+    } catch (err) {
+      t(messageFrom(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteVideo = async (v) => {
+    if (!window.confirm(`Delete "${v.title}"?`)) return;
+    try {
+      await adminVideosApi.remove(v.id);
+      t('Video deleted');
       await loadVideos();
     } catch (err) {
       t(messageFrom(err));
@@ -207,7 +250,7 @@ export function AdminVideos() {
 
   const saveTags = async (ids) => {
     try {
-      await adminVideosApi.update(assign.id, { product_ids: ids });
+      await adminVideosApi.update(assign.id, { tagged_product_ids: ids.map(Number).filter(Boolean) });
       t(ids.length + ' product(s) tagged to ' + assign.title);
       setAssign(null);
       await loadVideos();
@@ -218,28 +261,51 @@ export function AdminVideos() {
 
   return (
     <>
-      <AdmHead title="Videos" sub={`${videos.length} videos · demos, reviews, reels`}><button className="adm-btn primary" onClick={() => setEdit({ _new: true, title: '', cat: 'Demos', dur: '0:30', url: '' })}><Icon name="plus" size={15} /> Upload video</button></AdmHead>
+      <AdmHead title="Videos" sub={`${videos.length} videos · demos, reviews, reels`}>
+        <button className="adm-btn primary" onClick={() => setEdit({ _new: true, title: '', cat: 'Demos', duration_seconds: 0, dur: '0:00', url: '', poster: '', is_featured: false, status: 'published' })}>
+          <Icon name="plus" size={15} /> Upload video
+        </button>
+      </AdmHead>
       <div className="kpi-grid">
         <Kpi ic="eye" tint="#0438B6" label="Total views" val={fmtViews(totalViews)} delta="" up />
-        <Kpi ic="clock" tint="#1F8A5B" label="Avg watch time" val="0s" delta="" up />
-        <Kpi ic="bag" tint="#F67208" label="Product clicks" val="0" delta="" up />
-        <Kpi ic="dollar" tint="#7A5AE0" label="Sales from video" val={naira(0)} delta="" up />
+        <Kpi ic="heart" tint="#E5484D" label="Total likes" val={fmtViews(totalLikes)} delta="" up />
+        <Kpi ic="share" tint="#F67208" label="Total shares" val={fmtViews(totalShares)} delta="" up />
+        <Kpi ic="video" tint="#1F8A5B" label="Published" val={`${publishedCount} / ${videos.length}`} delta="" up />
       </div>
       <div className="panel" style={{ padding: 0 }}>
         <div className="adm-table-wrap"><table className="adm-table">
           <thead><tr><th>Video</th><th>Category</th><th>Views</th><th>Shoppable</th><th>Status</th><th></th></tr></thead>
-          <tbody>{vShown.map(v => (
+          <tbody>{vShown.length === 0 ? (
+            <tr><td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 28 }}>No videos uploaded yet. Click &ldquo;Upload video&rdquo; to add one.</td></tr>
+          ) : vShown.map(v => (
             <tr key={v.id}>
-              <td><div className="adm-prod"><span className="adm-prod-thumb"><img src={v.poster || VID_POSTER[v.id]} alt="" /></span><div><b>{v.title}</b><small>{v.dur}</small></div></div></td>
-              <td>{v.cat}</td><td>{fmtViews(v.views)}</td>
+              <td>
+                <div className="adm-prod">
+                  <span className="adm-prod-thumb">
+                    {v.poster ? <img src={v.poster} alt="" /> : v.url ? <video src={v.url} muted preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+                  </span>
+                  <div>
+                    <b>{v.title}</b>
+                    <small>{v.dur || fmtDuration(v.duration_seconds)}{v.is_featured ? ' · Featured' : ''}</small>
+                  </div>
+                </div>
+              </td>
+              <td>{v.cat}</td>
+              <td>{fmtViews(v.views)}</td>
               <td>{v.products?.length ? <span className="adm-pill ok">{v.products.length} tagged</span> : <span className="adm-pill muted">None</span>}</td>
-              <td><span className="adm-pill ok">Live</span></td>
-              <td><div className="adm-rowact"><button title="Edit" onClick={() => setEdit({ ...v })}><Icon name="edit" size={15} /></button><button title="Assign products" onClick={() => setAssign({ ...v, products: [...(v.products || [])] })}><Icon name="bag" size={15} /></button></div></td>
+              <td><span className={'adm-pill ' + (v.status === 'published' ? 'ok' : 'muted')}>{v.status === 'published' ? 'Live' : 'Draft'}</span></td>
+              <td>
+                <div className="adm-rowact">
+                  <button title="Edit" onClick={() => setEdit({ ...v })}><Icon name="edit" size={15} /></button>
+                  <button title="Assign products" onClick={() => setAssign({ ...v, products: [...(v.products || [])] })}><Icon name="bag" size={15} /></button>
+                  <button className="del" title="Delete" onClick={() => deleteVideo(v)}><Icon name="trash" size={15} /></button>
+                </div>
+              </td>
             </tr>
           ))}</tbody>
         </table><Pager {...vPager} /></div>
       </div>
-      {edit && <VideoEditDrawer draft={edit} onClose={() => setEdit(null)} onSave={saveVideo} />}
+      {edit && <VideoEditDrawer draft={edit} saving={saving} onClose={() => setEdit(null)} onSave={saveVideo} />}
       {assign && <VideoAssignModal draft={assign} onClose={() => setAssign(null)} onSave={saveTags} />}
     </>
   );
@@ -248,7 +314,7 @@ export function AdminVideos() {
 /* module-scope, mirrors the legacy `window.ADMIN_VIDEO_CATS` mutable global */
 let ADMIN_VIDEO_CATS = ['Demos', 'Unboxing', 'Reviews', 'How-to', 'Lookbook', 'Brand', 'Promo'];
 
-function VideoEditDrawer({ draft, onClose, onSave }) {
+function VideoEditDrawer({ draft, saving, onClose, onSave }) {
   const addToast = useAdminToast();
   const [f, setF] = useState(draft);
   const [, vforce] = useState(0);
@@ -258,31 +324,67 @@ function VideoEditDrawer({ draft, onClose, onSave }) {
     set('cat', name); vforce(n => n + 1);
     addToast('Category “' + name + '” added');
   };
+  const onPickVideo = (fl) => {
+    if (!fl) return;
+    setF(s => ({ ...s, _videoFile: fl.name, _videoFileObj: fl, title: s.title || fl.name.replace(/\.[^.]+$/, '') }));
+    const objUrl = URL.createObjectURL(fl);
+    const vid = document.createElement('video');
+    vid.preload = 'metadata';
+    vid.onloadedmetadata = () => {
+      const secs = Math.round(vid.duration || 0);
+      URL.revokeObjectURL(objUrl);
+      if (secs > 0) setF(s => ({ ...s, duration_seconds: secs, dur: fmtDuration(secs) }));
+    };
+    vid.onerror = () => URL.revokeObjectURL(objUrl);
+    vid.src = objUrl;
+    addToast('Video attached');
+  };
   return (
-    <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !saving) onClose(); }}>
       <div className="role-modal">
         <div className="role-modal-h">
           <div className="row" style={{ gap: 12 }}>
             <span className="kpi-ic" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}><Icon name="video" size={18} /></span>
-            <div><h3 style={{ fontSize: 18 }}>{f._new ? 'Upload video' : 'Edit video'}</h3><small className="muted">Video details & assignment</small></div>
+            <div><h3 style={{ fontSize: 18 }}>{f._new ? 'Upload video' : 'Edit video'}</h3><small className="muted">Video file, thumbnail & visibility</small></div>
           </div>
-          <button className="role-modal-x" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
+          <button className="role-modal-x" onClick={onClose} disabled={saving} aria-label="Close"><Icon name="close" size={18} /></button>
         </div>
         <div className="role-modal-b">
-          <label className="adm-img-drop" style={{ height: 160 }}>
-            {f.id && !f._file ? <img src={VID_POSTER[f.id]} alt="" className="adm-img-preview" /> : f._file ? <span className="adm-img-empty"><Icon name="check" size={26} stroke={3} /><b>{f._file}</b><small>Ready to upload</small></span> : <span className="adm-img-empty"><Icon name="video" size={26} /><b>Upload video file</b><small>MP4, MOV or WEBM · up to 500MB</small></span>}
-            <input type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={(e) => { const fl = e.target.files && e.target.files[0]; if (fl) { set('_file', fl.name); addToast('Video attached'); } }} />
+          <label className="adm-img-drop" style={{ height: 140 }}>
+            {f._videoFile ? (
+              <span className="adm-img-empty"><Icon name="check" size={26} stroke={3} /><b>{f._videoFile}</b><small>Ready to upload on save</small></span>
+            ) : f.url ? (
+              <span className="adm-img-empty"><Icon name="video" size={26} /><b>Video attached</b><small>{f.url}</small></span>
+            ) : (
+              <span className="adm-img-empty"><Icon name="video" size={26} /><b>Upload video file</b><small>MP4, MOV or WEBM · up to 20MB</small></span>
+            )}
+            <input type="file" accept="video/mp4,video/quicktime,video/webm" hidden onChange={(e) => { onPickVideo(e.target.files?.[0]); e.target.value = ''; }} />
           </label>
+          <label className="adm-field"><span>Video URL</span><input value={f.url || ''} onChange={e => set('url', e.target.value)} placeholder="https://... (auto-filled when file is uploaded)" /></label>
+          <div className="adm-field-row">
+            <label className="adm-field"><span>Thumbnail URL (optional)</span><input value={f.poster || ''} onChange={e => set('poster', e.target.value)} placeholder="https://.../poster.jpg" /></label>
+            <label className="adm-field">
+              <span>Upload Thumbnail</span>
+              <label className="adm-btn ghost" style={{ justifyContent: 'center', cursor: 'pointer', marginTop: 2 }}>
+                <Icon name="download" size={14} /> {f._thumbFile ? f._thumbFile : 'Choose image'}
+                <input type="file" accept="image/*" hidden onChange={(e) => { const fl = e.target.files?.[0]; if (fl) setF(s => ({ ...s, _thumbFile: fl.name, _thumbFileObj: fl })); e.target.value = ''; }} />
+              </label>
+            </label>
+          </div>
           <label className="adm-field"><span>Title</span><input value={f.title} onChange={e => set('title', e.target.value)} placeholder="Video title" /></label>
           <div className="adm-field-row">
             <label className="adm-field"><span>Category</span>
               <AdmSelect value={f.cat} options={ADMIN_VIDEO_CATS} onChange={v => set('cat', v)} creatable onCreate={addVCat} />
             </label>
-            <label className="adm-field"><span>Duration</span><input value={f.dur || ''} readOnly placeholder="Auto-detected" title="Duration is detected automatically from the uploaded file" style={{ opacity: .7, cursor: 'not-allowed' }} /></label>
+            <label className="adm-field"><span>Duration (seconds)</span><input type="number" min="0" value={f.duration_seconds ?? 0} onChange={e => set('duration_seconds', e.target.value)} /></label>
           </div>
-          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Published</b><small>Visible on storefront</small></div><Toggle defaultOn /></div>
+          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Featured on homepage</b><small>Show as the main featured video</small></div><Toggle checked={Boolean(f.is_featured)} onChange={v => set('is_featured', v)} /></div>
+          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Published</b><small>Visible on storefront</small></div><Toggle checked={f.status !== 'draft'} onChange={v => set('status', v ? 'published' : 'draft')} /></div>
         </div>
-        <div className="role-modal-f"><button className="adm-btn ghost" onClick={onClose}>Cancel</button><button className="adm-btn primary" onClick={() => onSave(f)}>{f._new ? 'Upload' : 'Save changes'}</button></div>
+        <div className="role-modal-f">
+          <button className="adm-btn ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="adm-btn primary" onClick={() => onSave(f)} disabled={saving}>{saving ? 'Saving…' : f._new ? 'Upload & Save' : 'Save changes'}</button>
+        </div>
       </div>
     </div>
   );
