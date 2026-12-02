@@ -308,10 +308,15 @@ export function CreatorApplyForm({ rateNote = 'Free to join · earn commissions 
         <p className="muted" style={{ marginTop: 8 }}>
           {appStatus.status === 'approved'
             ? 'Your creator application has been approved. Head to your Affiliate Dashboard to start sharing links.'
-            : 'We have your application on file and our team is reviewing it.'}
+            : appStatus.status === 'rejected'
+              ? 'Your application was declined.'
+              : 'We have your application on file and our team is reviewing it.'}
         </p>
         {appStatus.status === 'approved' && (
           <Link href="/affiliate/dashboard" className="btn btn-primary" style={{ marginTop: 14 }}>Open Affiliate Dashboard</Link>
+        )}
+        {appStatus.status === 'rejected' && (
+          <button type="button" className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => setAppStatus(null)}>Apply again</button>
         )}
       </div>
     );
