@@ -154,7 +154,7 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
             <FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} idPrefix="desktop" />
           </aside>
 
-          <div>
+          <div className="shop-main">
             {shown.length === 0 ? (
               <EmptyState icon="search" title="No products match your filters" body="Try widening your price range or clearing some filters." action="Clear filters" onAction={() => setF({ maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false })} />
             ) : view === 'grid' ? (
@@ -188,10 +188,10 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
   );
 }
 
-export function ListCard({ product }) {
+export function ListCard({ product, onOpen }) {
   const { go, addToCart, toggleWish, wish } = useStore();
   return (
-    <article className="list-card" onClick={() => go('product', product.slug || product.id)}>
+    <article className="list-card" onClick={() => { onOpen?.(product.id); go('product', product.slug || product.id); }}>
       <div className="lc-thumb"><Thumb product={product} src={REAL_IMG[product.id]} /></div>
       <div className="lc-body">
         <span className="pc-brand">{product.brand}</span>
@@ -301,7 +301,7 @@ export function CategoryBanner({ meta }) {
 }
 
 export function SearchPage({ q }) {
-  const { go, query, catalogVersion } = useStore();
+  const { go, query, catalogVersion, searchHistory } = useStore();
   const term = q || query || 'all';
   const clean = term.toLowerCase().trim();
   const isBlank = !clean || clean === 'all';
@@ -314,7 +314,6 @@ export function SearchPage({ q }) {
     if (isBlank) return PRODUCTS;
     return PRODUCTS.filter(p => (p.name + ' ' + p.brand + ' ' + p.category + ' ' + p.shot).toLowerCase().includes(clean));
   }, [clean, catalogVersion]);
-  const history = ['gaming laptop', 'wireless earbuds', 'smartwatch'];
   const popular = ['Apex 14 Pro', 'Power bank', '4K Monitor', 'Drone', 'Mechanical keyboard'];
 
   if (results.length === 0) {
@@ -340,10 +339,10 @@ export function SearchPage({ q }) {
     <div className="page page-fade"><div className="wrap">
       <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Search results' }]} />
       <h1 style={{ fontSize: 26, margin: '8px 0 2px' }}>{isBlank ? 'All products' : <>Results for “<span style={{ color: 'var(--primary)' }}>{term}</span>”</>}</h1>
-      {!isBlank && (
+      {!isBlank && searchHistory.length > 0 && (
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '14px 0 4px' }}>
           <span className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 12 }}>RECENT:</span>
-          {history.map(h => <button key={h} className="chip" onClick={() => go('search', encodeURIComponent(h))}>{h}</button>)}
+          {searchHistory.map(h => <button key={h} className="chip" onClick={() => go('search', encodeURIComponent(h))}>{h}</button>)}
         </div>
       )}
     </div>

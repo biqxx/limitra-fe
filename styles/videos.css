@@ -799,6 +799,13 @@
   transition: transform 6s linear;
 }
 
+.vhl-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .vhl.playing .vhl-img {
   transform: scale(1.12);
 }

@@ -116,7 +116,7 @@ export function VideoStage({ video, vertical, autoplay }) {
           playsInline
           autoPlay={!!autoplay}
           loop={!!vertical}
-          muted={!!autoplay}
+          muted={!!(vertical && autoplay)}
           onPlay={() => {
             if (!trackedPlayRef.current) {
               trackedPlayRef.current = true;
@@ -160,7 +160,7 @@ function VideoProductTags({ ids, onShop }) {
 }
 
 /* ---- lightbox player for hub/featured ---- */
-export function VideoModal({ video, onClose }) {
+export function VideoModal({ video, onClose, autoplay }) {
   const { go } = useStore();
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
@@ -171,7 +171,7 @@ export function VideoModal({ video, onClose }) {
     <div className="vmodal-overlay" onMouseDown={onClose}>
       <div className="vmodal" onMouseDown={e => e.stopPropagation()}>
         <button className="vmodal-x" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
-        <VideoStage video={video} />
+        <VideoStage video={video} autoplay={autoplay} />
         <div className="vmodal-info">
           <span className="vcat-pill">{video.cat}</span>
           <h3>{video.title}</h3>
@@ -359,16 +359,35 @@ function HighlightCard({ video, onOpen }) {
   const [hover, setHover] = useState(false);
   const [prog, setProg] = useState(0);
   useEffect(() => {
-    if (!hover) return;
+    if (!hover || video.url) return;
     const id = setInterval(() => setProg(p => (p >= 100 ? 0 : p + 1.2)), 80);
     return () => clearInterval(id);
-  }, [hover]);
+  }, [hover, video.url]);
   return (
     <button className={'vhl' + (hover ? ' playing' : '')} onClick={onOpen} onMouseEnter={() => setHover(true)} onMouseLeave={() => { setHover(false); setProg(0); }}>
       <div className="vhl-media">
-        <VideoThumbMedia video={video} className="vhl-img" />
+        {hover && video.url ? (
+          <video
+            key={video.url}
+            src={video.url}
+            poster={video.poster || undefined}
+            className="vhl-video"
+            autoPlay
+            muted
+            loop
+            playsInline
+            onTimeUpdate={(e) => {
+              const el = e.currentTarget;
+              if (el.duration > 0) setProg((el.currentTime / el.duration) * 100);
+            }}
+          />
+        ) : (
+          <VideoThumbMedia video={video} className="vhl-img" />
+        )}
         <span className="vhl-scrim" />
-        <span className="vhl-play">{hover ? <Icon name="pause" size={16} fill="currentColor" /> : <Icon name="play" size={18} fill="currentColor" />}</span>
+        {!(hover && video.url) && (
+          <span className="vhl-play">{hover ? <Icon name="pause" size={16} fill="currentColor" /> : <Icon name="play" size={18} fill="currentColor" />}</span>
+        )}
         <span className="vcat-pill sm vhl-cat">{video.cat}</span>
         <span className="vcard-dur">{video.dur}</span>
         {hover && <span className="vhl-bar"><span style={{ width: prog + '%' }} /></span>}
@@ -381,77 +400,48 @@ function HighlightCard({ video, onOpen }) {
   );
 }
 
-export function FeaturedVideo({ initialVideos = null }) {
+export function FeaturedVideo({ videos }) {
   const { go } = useStore();
-  const [videos, setVideos] = useState(() => (Array.isArray(initialVideos) ? initialVideos : []));
   const [modal, setModal] = useState(null);
   const mainVideoRef = useRef(null);
-  const trackedPlayRef = useRef(false);
+
+  const list = Array.isArray(videos) ? videos : [];
+  const v = list.find(x => x.is_featured) || list[0];
 
   useEffect(() => {
-    if (Array.isArray(initialVideos)) {
-      setVideos(initialVideos);
-      return;
-    }
-    let active = true;
-    videosApi.list({ per_page: 20 })
-      .then((res) => {
-        if (!active) return;
-        const items = res?.items ?? res?.data?.items ?? res?.data ?? [];
-        const mapped = Array.isArray(items) ? items.map(normalizeVideo).filter(Boolean) : [];
-        setVideos(mapped);
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [initialVideos]);
-
-  const v = videos.find(x => x.is_featured) || videos[0];
-  useEffect(() => {
-    trackedPlayRef.current = false;
-  }, [v?.id]);
+    if (!v?.url || modal || !mainVideoRef.current) return;
+    mainVideoRef.current.muted = true;
+    mainVideoRef.current.play().catch(() => {});
+  }, [v?.url, modal]);
 
   if (!v) return null;
-  const highlights = videos.filter(x => x.id !== v.id).slice(0, 3);
-  const startMainVideo = () => {
-    if (v.url && mainVideoRef.current) {
-      mainVideoRef.current.muted = false;
-      mainVideoRef.current.play().catch(() => {});
-    } else {
-      setModal(v);
-    }
-  };
+  const highlights = list.filter(x => x.id !== v.id).slice(0, 3);
+  const startMainVideo = () => setModal(v);
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
         <div className="fvideo">
-          <div className="fvideo-media" onClick={!v.url ? startMainVideo : undefined}>
-            {v.url ? (
+          <div className="fvideo-media" onClick={startMainVideo}>
+            {v.url && !modal ? (
               <video
                 ref={mainVideoRef}
                 key={v.url}
                 src={v.url}
                 poster={v.poster || undefined}
-                controls
                 autoPlay
                 muted
                 loop
                 playsInline
-                onPlay={() => {
-                  if (!trackedPlayRef.current) {
-                    trackedPlayRef.current = true;
-                    sendVideoEvent(v.id, 'play');
-                  }
-                }}
-                onEnded={(e) => sendVideoEvent(v.id, 'complete', e.currentTarget?.duration)}
+                aria-hidden="true"
               />
             ) : (
               <>
                 <VideoThumbMedia video={v} />
                 <span className="fvideo-scrim" />
-                <button className="fvideo-play" aria-label="Play video" onClick={(e) => { e.stopPropagation(); startMainVideo(); }}><Icon name="play" size={34} fill="currentColor" /></button>
-                <span className="vcard-dur">{v.dur}</span>
+                <button className="fvideo-play" aria-label="Play main video" onClick={(e) => { e.stopPropagation(); startMainVideo(); }}><Icon name="play" size={34} fill="currentColor" /></button>
               </>
             )}
+            <span className="vcard-dur">{v.dur}</span>
           </div>
           <div className="fvideo-body">
             <span className="eyebrow">Featured · {v.cat}</span>
@@ -471,7 +461,7 @@ export function FeaturedVideo({ initialVideos = null }) {
           </div>
         )}
       </div>
-      {modal && <VideoModal video={modal} onClose={() => setModal(null)} />}
+      {modal && <VideoModal video={modal} autoplay onClose={() => setModal(null)} />}
     </section>
   );
 }
