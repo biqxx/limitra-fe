@@ -27,7 +27,7 @@ const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
 
 const CATALOG_TTL_MS = 60 * 1000;
-const CATALOG_CACHE_KEY = 'lim_catalog_cache_v3';
+const CATALOG_CACHE_KEY = 'lim_catalog_cache_v4';
 let _catalogFetchedAt = 0;
 let _catalogPromise = null;
 
@@ -384,6 +384,7 @@ export function StoreProvider({ children }) {
         variantStock,
         variantImages,
         rawVariants,
+        variantsCount: Number(p.variants_count ?? rawVariants.length) || 0,
         badges: [...(stock === 0 ? ['out-of-stock'] : []), ...(isNew ? ['new'] : []), ...(p.is_featured ? ['hot'] : [])],
         bestseller: !!p.is_bestseller,
         tint: cat?.tint || CAT_TINTS[0],
@@ -418,14 +419,14 @@ export function StoreProvider({ children }) {
         _catalogPromise = Promise.all([
           categoriesApi.list().catch(() => []),
           (async () => {
-            const firstRes = await productsApi.list({ per_page: 100, page: 1 }).catch(() => null);
+            const firstRes = await productsApi.list({ per_page: 100, page: 1, summary: 1 }).catch(() => null);
             const extract = (r) => (Array.isArray(r) ? r : r?.items || r?.data?.items || r?.data || []);
             const firstItems = extract(firstRes);
             const lastPage = Math.min(Number(firstRes?.pagination?.last_page ?? firstRes?.data?.pagination?.last_page) || 1, 20);
             if (lastPage <= 1) return firstItems;
             const rest = await Promise.all(
               Array.from({ length: lastPage - 1 }, (_, i) =>
-                productsApi.list({ per_page: 100, page: i + 2 }).then(extract).catch(() => [])
+                productsApi.list({ per_page: 100, page: i + 2, summary: 1 }).then(extract).catch(() => [])
               )
             );
             return [firstItems, ...rest].flat();
@@ -598,7 +599,13 @@ export function StoreProvider({ children }) {
      guest-cart line so a later price change doesn't retroactively reprice
      something already sitting in someone's cart — see unitPriceOf() in lib/data.js. */
   const addToCart = useCallback(async (product, opts = {}, qty = 1) => {
-    const fallbackVariant = opts.variantId == null ? defaultVariantFor(product) : null;
+    let fallbackVariant = opts.variantId == null ? defaultVariantFor(product) : null;
+    if (opts.variantId == null && !fallbackVariant && (product?.variantsCount || 0) > 0) {
+      try {
+        const detail = await productsApi.get(product.id);
+        fallbackVariant = defaultVariantFor({ rawVariants: Array.isArray(detail?.variants) ? detail.variants : [] });
+      } catch {}
+    }
     const variants = opts.variants || {};
     const variantId = opts.variantId ?? fallbackVariant?.id ?? null;
     const selectedOptions = (opts.selectedOptions && Object.keys(opts.selectedOptions).length > 0)
