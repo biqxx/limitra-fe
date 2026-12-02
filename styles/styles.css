@@ -264,6 +264,9 @@ h1,h2,h3,h4,h5 { font-family: var(--font-display); font-weight: 700; line-height
 
 /* grids */
 .grid-prod { display: grid; grid-template-columns: repeat(5, 1fr); gap: 20px; }
+.new-arrivals-grid { grid-auto-rows: 1fr; }
+.new-arrivals-grid > .reveal { display: flex; min-width: 0; }
+.new-arrivals-grid .pcard { width: 100%; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
 

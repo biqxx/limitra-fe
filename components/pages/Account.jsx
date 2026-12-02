@@ -1,15 +1,16 @@
 'use client';
 /* LIMITRA, Account, Wishlist, Order Tracking, Help — ported from legacy/pages-account.jsx */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { DEFAULT_FAQS, HELP_FAQ_SLUG, parseHelpFaq } from '@/lib/helpFaq';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { Breadcrumbs, EmptyState, ProductCard } from '@/components/ui/Shared';
-import { Modal, AddressForm, CardForm, CardBrandMark, Field } from '@/components/forms/Shared';
+import { Modal, AddressForm, CardBrandMark, Field } from '@/components/forms/Shared';
 import { naira, byId } from '@/lib/data';
 import {
   authApi, profileApi, ordersApi, favoritesApi, sharedWishlistsApi, supportTicketsApi,
-  privacyApi, walletApi, returnsApi, notificationsApi, userPreferencesApi, referralsApi,
+  privacyApi, walletApi, returnsApi, notificationsApi, userPreferencesApi, referralsApi, supportAttachmentsApi, contentApi,
 } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 
@@ -35,6 +36,7 @@ function normalizeOrder(o) {
   const status = String(o.status ?? 'pending_payment').toLowerCase();
   return {
     id: o.id ?? o.order_id ?? o.order_number,
+    number: o.number ?? o.order_number ?? o.id,
     status,
     date: o.created_at ?? o.date ?? o.placed_at,
     itemCount,
@@ -45,27 +47,23 @@ function normalizeOrder(o) {
 
 // Shared by Dashboard, Orders and TrackingPage — each fetches independently
 // since they need different filters, not shared state.
-function useOrders(params) {
-  const [orders, setOrders] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-  const key = JSON.stringify(params || {});
+function useOrders(params = {}) {
+  const [result, setResult] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const key = JSON.stringify(params);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await ordersApi.list(params);
-        const list = Array.isArray(res) ? res : (res?.data ?? res?.items ?? res?.orders ?? []);
-        if (!cancelled) setOrders((Array.isArray(list) ? list : []).map(normalizeOrder));
-      } catch (e) {
-        if (!cancelled) setOrders([]);
-      } finally {
-        if (!cancelled) setLoaded(true);
-      }
-    })();
+    ordersApi.list(JSON.parse(key)).then((res) => {
+      const list = Array.isArray(res) ? res : res?.items ?? [];
+      if (!cancelled) setResult({ key, revision, orders: list.map(normalizeOrder), pagination: res?.pagination });
+    }).catch((error) => {
+      if (!cancelled) setResult({ key, revision, orders: [], error: messageFrom(error) });
+    });
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return { orders, loaded };
+  }, [key, revision]);
+  const current = result?.key === key && result.revision === revision ? result : null;
+  return { orders: current?.orders ?? [], loaded: Boolean(current), pagination: current?.pagination,
+    error: current?.error, reload: () => setRevision(value => value + 1) };
 }
 
 function displayName(user) {
@@ -153,7 +151,7 @@ function fmtDate(d) {
 
 function Dashboard() {
   const { go, wish, walletBalance, user } = useStore();
-  const { orders, loaded } = useOrders();
+  const { orders, loaded, reload } = useOrders();
   const stats = [
     ['package', 'Total orders', orders.length, 'orders'],
     ['truck', 'In transit', orders.filter(o => o.status === 'in_transit' || o.status === 'shipped').length, 'orders'],
@@ -181,39 +179,69 @@ function Dashboard() {
         <div className="row between" style={{ marginBottom: 16 }}><h3>Recent orders</h3><button className="link-btn" onClick={() => go('orders')}>View all</button></div>
         {!loaded ? <p className="muted" style={{ fontSize: 14 }}>Loading orders…</p> : recent.length === 0
           ? <p className="muted" style={{ fontSize: 14 }}>No orders yet.</p>
-          : <OrderList orders={recent} />}
+          : <OrderList orders={recent} onChange={reload} />}
       </div>
     </>
   );
 }
 
-const RETURN_REASONS = ['Item damaged or defective', 'Wrong item received', 'Not as described', 'No longer needed', 'Other'];
+const RETURN_REASONS = { damaged: 'Damaged', defective: 'Defective', wrong_item: 'Wrong item', not_as_described: 'Not as described', missing_parts: 'Missing parts', other: 'Other' };
+const DEFAULT_RETURN_RESOLUTIONS = ['refund', 'store_credit', 'replacement'];
+
+function optionLabel(value) {
+  const text = value.replaceAll('_', ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 function ReturnModal({ order, saving, onClose, onSave }) {
-  const [reason, setReason] = useState(RETURN_REASONS[0]);
-  const [note, setNote] = useState('');
+  const { publicSettings } = useStore();
+  const resolutions = publicSettings?.returns?.['returns.allowed_resolutions'] ?? DEFAULT_RETURN_RESOLUTIONS;
+  const items = Array.isArray(order.raw.items) ? order.raw.items.filter(item => item.id && item.quantity > 0) : [];
+  const [selection, setSelection] = useState({});
+  const [resolution, setResolution] = useState('');
+  const [notes, setNotes] = useState('');
+  const selected = items.filter(item => selection[item.id]?.selected);
+  const resolved = resolutions.includes(resolution) ? resolution : resolutions[0];
+  const update = (item, change) => setSelection(prev => ({ ...prev, [item.id]: { quantity: '1', reason: 'damaged', ...prev[item.id], ...change } }));
+  const submit = (event) => {
+    event.preventDefault();
+    if (!selected.length || !resolved || saving) return;
+    onSave({ resolution: resolved, notes: notes.trim() || undefined, items: selected.map(item => ({
+      order_item_id: item.id, quantity: Number(selection[item.id].quantity), reason: selection[item.id].reason,
+    })) });
+  };
   return (
-    <Modal title={`Request a return · #${order.id}`} sub="We'll review this and follow up on next steps." onClose={onClose}>
-      <label className="adm-field" style={{ marginBottom: 14 }}>
-        <span>Reason</span>
-        <select value={reason} onChange={e => setReason(e.target.value)}>
-          {RETURN_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
-        </select>
-      </label>
-      <label className="adm-field">
-        <span>Details (optional)</span>
-        <textarea rows="4" value={note} onChange={e => setNote(e.target.value)} placeholder="Anything else that would help us process this" />
-      </label>
-      <div className="row" style={{ gap: 10, justifyContent: 'flex-end', marginTop: 18 }}>
-        <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-        <button className="btn btn-primary" onClick={() => onSave({ reason, note: note.trim() || undefined })} disabled={saving}>{saving ? 'Submitting…' : 'Submit request'}</button>
-      </div>
+    <Modal title={"Request a return · " + order.number} sub="Select the items you want to return." onClose={onClose}>
+      <form onSubmit={submit}>
+        {items.map(item => {
+          const choice = selection[item.id];
+          return (
+            <fieldset key={item.id} style={{ marginBottom: 12 }} disabled={saving}>
+              <label><input type="checkbox" checked={!!choice?.selected} onChange={e => update(item, { selected: e.target.checked })} /> {item.name}</label>
+              {choice?.selected && <>
+                <label className="adm-field"><span>Quantity</span><input type="number" min="1" max={item.quantity} required value={choice.quantity} onChange={e => update(item, { quantity: e.target.value })} /></label>
+                <label className="adm-field"><span>Reason</span><select value={choice.reason} onChange={e => update(item, { reason: e.target.value })}>
+                  {Object.entries(RETURN_REASONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select></label>
+              </>}
+            </fieldset>
+          );
+        })}
+        <label className="adm-field"><span>Preferred resolution</span><select value={resolved ?? ""} onChange={e => setResolution(e.target.value)}>
+          {resolutions.map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
+        </select></label>
+        <label className="adm-field"><span>Details (optional)</span><textarea rows="3" maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></label>
+        <div className="modal-foot">
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="btn btn-primary" disabled={saving || !selected.length || !resolved}>{saving ? "Submitting…" : "Submit request"}</button>
+        </div>
+      </form>
     </Modal>
   );
 }
 
-function OrderList({ orders }) {
-  const { go, toast } = useStore();
+function OrderList({ orders, onChange }) {
+  const { go, toast, refreshCart } = useStore();
   const [returning, setReturning] = useState(null); // order object or null
   const [saving, setSaving] = useState(false);
   const submitReturn = async (data) => {
@@ -233,7 +261,7 @@ function OrderList({ orders }) {
       {orders.map(o => (
         <div className="order-row" key={o.id}>
           <div className="or-main">
-            <div className="or-id"><b>{o.id}</b><StatusPill status={o.status} /></div>
+            <div className="or-id"><b>{o.number}</b><StatusPill status={o.status} /></div>
             <span className="muted" style={{ fontSize: 13 }}>{fmtDate(o.date)} · {o.itemCount} {o.itemCount === 1 ? 'item' : 'items'}</span>
           </div>
           <div className="or-meta">
@@ -245,17 +273,18 @@ function OrderList({ orders }) {
             {['pending_payment', 'confirmed'].includes(o.status) && (
               <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={async () => {
                 if (!window.confirm('Cancel this order?')) return;
-                try { await ordersApi.cancel(o.id, { reason: 'Customer cancelled' }); toast('Order cancelled'); }
+                try { await ordersApi.cancel(o.id, { reason: 'Customer cancelled' }); toast('Order cancelled'); onChange?.(); }
                 catch (e) { toast(messageFrom(e)); }
               }}>Cancel</button>
             )}
             <button className="btn btn-ghost btn-sm" onClick={async () => {
               try {
                 await ordersApi.buyAgain(o.id);
+                await refreshCart();
                 toast('Items added to your cart');
                 go('cart');
-              } catch {
-                go('shop', 'all');
+              } catch (error) {
+                toast(messageFrom(error), 'error');
               }
             }}>Buy again</button>
           </div>
@@ -268,20 +297,27 @@ function OrderList({ orders }) {
 
 function Orders() {
   const [filter, setFilter] = useState('all');
-  const { orders, loaded } = useOrders();
+  const [page, setPage] = useState(1);
+  const { orders, loaded, pagination, error, reload } = useOrders(filter === 'all' ? { page } : { page, status: filter });
   const tabs = [['all', 'All'], ['active', 'Active'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
-  const list = filter === 'all' ? orders
-    : filter === 'active' ? orders.filter(o => !['delivered', 'cancelled'].includes(o.status))
-    : orders.filter(o => o.status === filter);
   return (
     <>
       <h1 style={{ fontSize: 26, marginBottom: 18 }}>My orders</h1>
       <div className="pill-tabs">
-        {tabs.map(([v, l]) => <button key={v} className={'pill-tab' + (filter === v ? ' on' : '')} onClick={() => setFilter(v)}>{l}</button>)}
+        {tabs.map(([v, l]) => <button key={v} className={'pill-tab' + (filter === v ? ' on' : '')} onClick={() => { setFilter(v); setPage(1); }}>{l}</button>)}
       </div>
-      {!loaded ? <p className="muted">Loading orders…</p> : list.length === 0
-        ? <EmptyState icon="package" title="No orders here" body="Nothing to show for this filter yet." />
-        : <div className="acct-panel"><OrderList orders={list} /></div>}
+      {!loaded ? <p className="muted">Loading orders…</p> : error
+        ? <EmptyState icon="package" title="Could not load orders" body={error} action="Retry" onAction={reload} />
+        : orders.length === 0
+          ? <EmptyState icon="package" title="No orders here" body="Nothing to show for this filter yet." />
+          : <div className="acct-panel"><OrderList orders={orders} onChange={reload} /></div>}
+      {loaded && !error && (page > 1 || pagination?.last_page > 1) && (
+        <div className="row between" style={{ marginTop: 16 }}>
+          <button className="btn btn-outline btn-sm" onClick={() => setPage(page - 1)} disabled={page === 1}>Previous</button>
+          <span>Page {page} of {pagination?.last_page ?? page}</span>
+          <button className="btn btn-outline btn-sm" onClick={() => setPage(page + 1)} disabled={page >= (pagination?.last_page ?? page)}>Next</button>
+        </div>
+      )}
     </>
   );
 }
@@ -297,16 +333,48 @@ function normalizeTicket(t) {
   };
 }
 
+const DEFAULT_TICKET_CATEGORIES = ['order', 'payment', 'delivery', 'return_refund', 'product', 'account', 'technical', 'other'];
+const SUPPORT_FILE_TYPES = '.jpg,.jpeg,.png,.webp,.pdf,.txt,.doc,.docx';
+
+function supportPayload(fields, files) {
+  if (!files.length) return fields;
+  const payload = new FormData();
+  for (const [key, value] of Object.entries(fields)) if (value) payload.append(key, value);
+  for (const file of files) payload.append('attachments[]', file);
+  return payload;
+}
+
+async function downloadSupportAttachment(file) {
+  const blob = await supportAttachmentsApi.get(file.id);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name || 'attachment';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function CreateTicketModal({ onClose, onCreate, saving }) {
+  const { publicSettings } = useStore();
+  const categories = publicSettings?.support?.['support.allowed_categories'] ?? DEFAULT_TICKET_CATEGORIES;
+  const [category, setCategory] = useState('');
+  const [files, setFiles] = useState([]);
+  const chosenCategory = categories.includes(category) ? category : categories[0];
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   return (
     <Modal title="New support ticket" onClose={onClose}>
-      <label className="adm-field" style={{ marginBottom: 14 }}><span>Subject</span><input value={subject} onChange={e => setSubject(e.target.value)} placeholder="What do you need help with?" autoFocus /></label>
-      <label className="adm-field"><span>Message</span><textarea rows="5" value={message} onChange={e => setMessage(e.target.value)} placeholder="Describe the issue" /></label>
+      <label className="adm-field" style={{ marginBottom: 14 }}>
+        <span>Category</span><select value={chosenCategory ?? ""} onChange={e => setCategory(e.target.value)}>
+          {categories.map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
+        </select>
+      </label>
+      <label className="adm-field" style={{ marginBottom: 14 }}><span>Subject</span><input maxLength={200} value={subject} onChange={e => setSubject(e.target.value)} placeholder="What do you need help with?" autoFocus /></label>
+      <label className="adm-field"><span>Message</span><textarea rows="5" maxLength={10000} value={message} onChange={e => setMessage(e.target.value)} placeholder="Describe the issue" /></label>
+      <label className="adm-field"><span>Attachments (optional)</span><input type="file" multiple accept={SUPPORT_FILE_TYPES} onChange={e => setFiles(Array.from(e.target.files))} disabled={saving} /></label>
       <div className="row" style={{ gap: 10, justifyContent: 'flex-end', marginTop: 18 }}>
         <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-        <button className="btn btn-primary" onClick={() => onCreate({ subject: subject.trim(), message: message.trim() })} disabled={saving || !subject.trim() || !message.trim()}>{saving ? 'Creating…' : 'Create ticket'}</button>
+        <button className="btn btn-primary" onClick={() => onCreate(supportPayload({ category: chosenCategory, subject: subject.trim(), message: message.trim() }, files))} disabled={saving || !chosenCategory || subject.trim().length < 5 || message.trim().length < 10}>{saving ? 'Creating…' : 'Create ticket'}</button>
       </div>
     </Modal>
   );
@@ -317,6 +385,8 @@ function TicketThread({ ticketId, onBack, onClosed }) {
   const [ticket, setTicket] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [reply, setReply] = useState('');
+  const [replyFiles, setReplyFiles] = useState([]);
+  const replyFilesInput = useRef(null);
   const [sending, setSending] = useState(false);
 
   const reload = async () => {
@@ -342,11 +412,13 @@ function TicketThread({ ticketId, onBack, onClosed }) {
   }, [ticketId]);
 
   const sendReply = async () => {
-    if (!reply.trim() || sending) return;
+    if ((!reply.trim() && !replyFiles.length) || sending) return;
     setSending(true);
     try {
-      await supportTicketsApi.message(ticketId, { message: reply.trim() });
+      await supportTicketsApi.message(ticketId, supportPayload({ message: reply.trim() }, replyFiles));
       setReply('');
+      setReplyFiles([]);
+      if (replyFilesInput.current) replyFilesInput.current.value = '';
       await reload();
     } catch (e) { toast(messageFrom(e)); } finally { setSending(false); }
   };
@@ -380,10 +452,13 @@ function TicketThread({ ticketId, onBack, onClosed }) {
         {(Array.isArray(messages) ? messages : []).length === 0 ? <p className="muted">No messages yet.</p> : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {messages.map((m, i) => {
-              const fromStaff = m.is_staff ?? m.from_admin ?? (m.author?.role === 'staff') ?? (m.sender === 'staff');
+              const fromStaff = m.sender_type === 'staff';
               return (
                 <div key={m.id ?? i} style={{ alignSelf: fromStaff ? 'flex-start' : 'flex-end', maxWidth: '80%', background: fromStaff ? 'var(--surface-2)' : 'var(--primary-soft)', borderRadius: 'var(--r-md)', padding: '10px 14px' }}>
-                  <p style={{ margin: 0, fontSize: 13.5 }}>{m.message ?? m.body ?? m.text}</p>
+                  {m.message && <p style={{ margin: 0, fontSize: 13.5, whiteSpace: "pre-wrap" }}>{m.message}</p>}
+                  {m.attachments?.map(file => (
+                    <div key={file.id}><button className="btn btn-ghost btn-sm" onClick={() => downloadSupportAttachment(file).catch(error => toast(messageFrom(error), "error"))}>{file.name || "Download attachment"}</button></div>
+                  ))}
                   <small className="muted" style={{ fontSize: 11 }}>{fmtDate(m.created_at)}</small>
                 </div>
               );
@@ -393,8 +468,9 @@ function TicketThread({ ticketId, onBack, onClosed }) {
       </div>
       {t.status !== 'closed' && (
         <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
-          <textarea rows="2" style={{ flex: 1 }} value={reply} onChange={e => setReply(e.target.value)} placeholder="Type a reply…" />
-          <button className="btn btn-primary" onClick={sendReply} disabled={sending || !reply.trim()}>{sending ? 'Sending…' : 'Send'}</button>
+          <textarea rows="2" maxLength={10000} style={{ flex: 1 }} value={reply} onChange={e => setReply(e.target.value)} placeholder="Type a reply…" />
+          <label className="adm-field"><span>Attach files</span><input ref={replyFilesInput} type="file" multiple accept={SUPPORT_FILE_TYPES} onChange={e => setReplyFiles(Array.from(e.target.files))} disabled={sending} /></label>
+          <button className="btn btn-primary" onClick={sendReply} disabled={sending || (!reply.trim() && !replyFiles.length)}>{sending ? 'Sending…' : 'Send'}</button>
         </div>
       )}
     </>
@@ -516,33 +592,25 @@ function Addresses() {
 }
 
 function Payments() {
-  const { cards, saveCard, removeCard, setPrimaryCard, user } = useStore();
-  const [editing, setEditing] = useState(null);
-  const close = () => setEditing(null);
+  const { cards, removeCard, setPrimaryCard, user } = useStore();
   return (
     <>
-      <div className="row between" style={{ marginBottom: 18 }}><h1 style={{ fontSize: 26 }}>Payment methods</h1><button className="btn btn-primary btn-sm" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Add card</button></div>
+      <h1 style={{ fontSize: 26, marginBottom: 18 }}>Payment methods</h1>
+      <p className="muted" style={{ marginBottom: 18 }}>Cards authorized through the payment provider appear here.</p>
       <div className="pay-cards">
         {cards.map(c => (
-          <div key={c.id} className={'pay-card' + (c.brand === 'Visa' ? ' visa' : c.brand === 'Mastercard' ? ' mc' : ' other')}>
+          <div key={c.id} className="pay-card other">
             <div className="row between"><CardBrandMark brand={c.brand} />{c.primary && <span className="pay-default">Default</span>}</div>
             <div className="pay-num">•••• •••• •••• {c.last}</div>
             <div className="row between pay-foot"><span>{c.name || displayName(user)}</span><span>{c.exp}</span></div>
             <div className="pay-actions">
-              <button className="pay-act" onClick={() => setEditing(c)} title="Edit card"><Icon name="edit" size={15} /></button>
-              {!c.primary && <button className="pay-act" onClick={() => setPrimaryCard(c.id)} title="Set as default"><Icon name="check" size={15} stroke={3} /></button>}
-              {!c.primary && <button className="pay-act" onClick={() => removeCard(c.id)} title="Remove card"><Icon name="trash" size={15} /></button>}
+              {!c.primary && <button className="pay-act" onClick={() => setPrimaryCard(c.id)} aria-label="Set as default"><Icon name="check" size={15} stroke={3} /></button>}
+              <button className="pay-act" onClick={() => removeCard(c.id)} aria-label="Remove card"><Icon name="trash" size={15} /></button>
             </div>
           </div>
         ))}
-        <button className="addr-add" onClick={() => setEditing('new')} style={{ minHeight: 168 }}><Icon name="plus" size={26} /><span>Add new card</span></button>
       </div>
-      <p className="muted" style={{ fontSize: 13, marginTop: 18, display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="lock" size={15} /> Your payment information is encrypted and stored securely.</p>
-      {editing && (
-        <Modal title={editing === 'new' ? 'Add a new card' : 'Edit card'} sub="Cards are stored securely for faster checkout." width={460} onClose={close}>
-          <CardForm initial={editing === 'new' ? null : editing} onSave={d => { saveCard(d); close(); }} onCancel={close} />
-        </Modal>
-      )}
+      {!cards.length && <EmptyState icon="card" title="No saved payment methods" body="Use the secure payment page at checkout to pay by card." />}
     </>
   );
 }
@@ -849,8 +917,9 @@ function AccountWallet() {
     const ref = params.get('reference') || params.get('trxref');
     if (ref) {
       walletApi.verifyDeposit(ref)
-        .then(() => {
-          toast('Deposit verified');
+        .then((data) => {
+          const status = (data?.deposit ?? data)?.status;
+          toast(['success', 'successful', 'succeeded', 'completed', 'paid'].includes(status) ? 'Deposit verified' : status === 'failed' ? 'Deposit failed' : 'Deposit is pending');
           load();
           loadWallet?.();
         })
@@ -908,7 +977,7 @@ function AccountWallet() {
         {txs.length === 0 ? <p className="muted">No wallet transactions yet.</p> : txs.map((t, i) => (
           <div key={t.id || i} className="row between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
             <div><b>{t.description || t.type || 'Transaction'}</b><div className="muted" style={{ fontSize: 12 }}>{fmtDate(t.created_at)}</div></div>
-            <b>{naira(Number(t.amount || 0))}</b>
+            <b>{t.direction === 'debit' ? '−' : t.direction === 'credit' ? '+' : ''}{naira(Math.abs(Number(t.amount || 0)))}</b>
           </div>
         ))}
       </div>
@@ -1269,6 +1338,14 @@ export function TrackingPage({ id }) {
 export function HelpPage({ section }) {
   const { go, toast, isAuthenticated } = useStore();
   const [open, setOpen] = useState(0);
+  const [faqs, setFaqs] = useState(DEFAULT_FAQS);
+  useEffect(() => {
+    let active = true;
+    contentApi.page(HELP_FAQ_SLUG).then((entry) => {
+      if (active) setFaqs(parseHelpFaq(entry));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
   const [savingTicket, setSavingTicket] = useState(false);
@@ -1302,13 +1379,6 @@ export function HelpPage({ section }) {
     ['user', 'Account', 'Login, profile, security'],
     ['shield', 'Buyer protection', 'How you’re covered'],
     ['store', 'Selling on Limitra', 'Become a verified seller'],
-  ];
-  const faqs = [
-    ['How long does delivery take?', 'Delivery takes 10–14 days nationwide. You’ll get live tracking updates at every step.'],
-    ['What is Limitra’s return policy?', 'You can return most items within 7 days of delivery for a full refund, provided they’re in original condition. Some categories have specific terms shown on the product page.'],
-    ['How do I know a product is genuine?', 'Every Limitra seller is verified and products are quality-checked before dispatch. All orders are covered by our buyer-protection guarantee.'],
-    ['What payment methods are accepted?', 'We accept debit/credit cards, direct bank transfer, and pay-on-delivery in select cities. All payments are encrypted and secure.'],
-    ['Can I change my delivery address after ordering?', 'Yes, if your order hasn’t shipped yet, you can update the address from My Orders. Once shipped, contact support and we’ll do our best to help.'],
   ];
   return (
     <div className="page page-fade">

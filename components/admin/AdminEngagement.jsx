@@ -1,6 +1,6 @@
 'use client';
 /* Engagement nav group (Spin & Win, Videos) — wired to /admin/reward-campaigns and /admin/videos. */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';
 import { useStore } from '@/components/store/StoreProvider';
@@ -10,7 +10,7 @@ import { adminRewardCampaignsApi, adminVideosApi, adminContentApi } from '@/lib/
 import { messageFrom } from '@/lib/api/errors';
 import { VID_POSTER, fmtViews, fmtDuration, normalizeVideo } from '@/components/video/Video';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead, Pager, usePager, Toggle, AdmSelect } from './AdminShared';
+import { AdmHead, Pager, Toggle, AdmSelect } from './AdminShared';
 
 /* ---------- SPIN & WIN ---------- */
 export function AdminSpin() {
@@ -165,25 +165,31 @@ export function AdminVideos() {
   const [edit, setEdit] = useState(null);
   const [assign, setAssign] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [pagination, setPagination] = useState(null);
+  const [totals, setTotals] = useState({});
+  const [revision, setRevision] = useState(0);
   const t = (m) => addToast(m);
 
-  const loadVideos = useCallback(async () => {
-    try {
-      const res = await adminVideosApi.list({ per_page: 100 });
-      const list = res?.items ?? res?.data?.items ?? res?.data ?? [];
-      setVideos(Array.isArray(list) ? list.map(normalizeVideo).filter(Boolean) : []);
-    } catch (err) {
-      t(messageFrom(err));
-    }
-  }, []);
+  useEffect(() => {
+    let active = true;
+    adminVideosApi.list({ page, per_page: perPage }).then((res) => {
+      if (!active) return;
+      if (page > res.pagination.last_page) {
+        setPage(res.pagination.last_page);
+        return;
+      }
+      setVideos(res.items.map(normalizeVideo).filter(Boolean));
+      setPagination(res.pagination);
+      setTotals(res.totals ?? {});
+    }).catch((err) => {
+      if (active) addToast(messageFrom(err));
+    });
+    return () => { active = false; };
+  }, [addToast, page, perPage, revision]);
 
-  useEffect(() => { loadVideos(); }, [loadVideos]);
-
-  const { shown: vShown, pagerProps: vPager } = usePager(videos, String(videos.length));
-  const totalViews = videos.reduce((s, v) => s + Number(v.views || 0), 0);
-  const totalLikes = videos.reduce((s, v) => s + Number(v.likes || 0), 0);
-  const totalShares = videos.reduce((s, v) => s + Number(v.shares || 0), 0);
-  const publishedCount = videos.filter((v) => v.status === 'published').length;
+  const reloadVideos = () => setRevision((current) => current + 1);
 
   const uploadMediaFile = async (file, title) => {
     const fd = new FormData();
@@ -219,18 +225,38 @@ export function AdminVideos() {
       const payload = {
         title: draft.title.trim(),
         description: String(draft.description ?? draft.desc ?? '').trim() || null,
-        url: videoUrl,
-        thumbnail_url: thumbUrl || null,
+        ...(draft._new || videoUrl !== edit.url ? { url: videoUrl } : {}),
+        ...(draft._new || thumbUrl !== edit.poster ? { thumbnail_url: thumbUrl || null } : {}),
         category: draft.cat || 'Demos',
         duration_seconds: Math.max(0, Math.round(Number(draft.duration_seconds) || 0)),
-        is_featured: Boolean(draft.is_featured),
-        status: draft.status === 'draft' ? 'draft' : 'published',
+        ...(draft.is_featured && !edit.is_featured ? { is_featured: true } : {}),
+        ...(draft._new || draft.status !== edit.status ? { status: draft.status } : {}),
       };
       if (draft._new) await adminVideosApi.create(payload);
       else await adminVideosApi.update(draft.id, payload);
       t(draft._new ? 'Video created' : 'Video updated');
       setEdit(null);
-      await loadVideos();
+      if (draft._new) setPage(1);
+      reloadVideos();
+    } catch (err) {
+      t(messageFrom(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateVisibility = async (video, changes, message) => {
+    setSaving(true);
+    try {
+      const updated = normalizeVideo(await adminVideosApi.update(video.id, changes));
+      if (updated) {
+        setVideos((items) => items.map((item) => {
+          if (item.id === updated.id) return updated;
+          return updated.is_featured ? { ...item, is_featured: false } : item;
+        }));
+      }
+      reloadVideos();
+      t(message);
     } catch (err) {
       t(messageFrom(err));
     } finally {
@@ -243,7 +269,7 @@ export function AdminVideos() {
     try {
       await adminVideosApi.remove(v.id);
       t('Video deleted');
-      await loadVideos();
+      reloadVideos();
     } catch (err) {
       t(messageFrom(err));
     }
@@ -254,7 +280,7 @@ export function AdminVideos() {
       await adminVideosApi.update(assign.id, { tagged_product_ids: ids.map(Number).filter(Boolean) });
       t(ids.length + ' product(s) tagged to ' + assign.title);
       setAssign(null);
-      await loadVideos();
+      reloadVideos();
     } catch (err) {
       t(messageFrom(err));
     }
@@ -262,23 +288,23 @@ export function AdminVideos() {
 
   return (
     <>
-      <AdmHead title="Videos" sub={`${videos.length} videos · demos, reviews, reels`}>
+      <AdmHead title="Videos" sub={`${pagination?.total ?? 0} videos · demos, reviews, reels`}>
         <button className="adm-btn primary" onClick={() => setEdit({ _new: true, title: '', description: '', cat: 'Demos', duration_seconds: 0, dur: '0:00', url: '', poster: '', is_featured: false, status: 'published' })}>
           <Icon name="plus" size={15} /> Upload video
         </button>
       </AdmHead>
       <div className="kpi-grid">
-        <Kpi ic="eye" tint="#0438B6" label="Total views" val={fmtViews(totalViews)} delta="" up />
-        <Kpi ic="heart" tint="#E5484D" label="Total likes" val={fmtViews(totalLikes)} delta="" up />
-        <Kpi ic="share" tint="#F67208" label="Total shares" val={fmtViews(totalShares)} delta="" up />
-        <Kpi ic="video" tint="#1F8A5B" label="Published" val={`${publishedCount} / ${videos.length}`} delta="" up />
+        <Kpi ic="eye" tint="#0438B6" label="Total views" val={fmtViews(totals.views ?? 0)} delta="" up />
+        <Kpi ic="heart" tint="#E5484D" label="Total likes" val={fmtViews(totals.likes ?? 0)} delta="" up />
+        <Kpi ic="share" tint="#F67208" label="Total shares" val={fmtViews(totals.shares ?? 0)} delta="" up />
+        <Kpi ic="video" tint="#1F8A5B" label="Published" val={`${totals.published ?? 0} / ${pagination?.total ?? 0}`} delta="" up />
       </div>
       <div className="panel" style={{ padding: 0 }}>
         <div className="adm-table-wrap"><table className="adm-table">
           <thead><tr><th>Video</th><th>Category</th><th>Views</th><th>Shoppable</th><th>Status</th><th></th></tr></thead>
-          <tbody>{vShown.length === 0 ? (
+          <tbody>{videos.length === 0 ? (
             <tr><td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 28 }}>No videos uploaded yet. Click &ldquo;Upload video&rdquo; to add one.</td></tr>
-          ) : vShown.map(v => (
+          ) : videos.map(v => (
             <tr key={v.id}>
               <td>
                 <div className="adm-prod">
@@ -297,6 +323,17 @@ export function AdminVideos() {
               <td><span className={'adm-pill ' + (v.status === 'published' ? 'ok' : 'muted')}>{v.status === 'published' ? 'Live' : 'Draft'}</span></td>
               <td>
                 <div className="adm-rowact">
+                  {!v.is_featured && (
+                    <button aria-label="Set main" title="Set main" disabled={saving} onClick={() => updateVisibility(v, { is_featured: true, status: 'published' }, 'Main video updated')}><Icon name="star" size={15} /></button>
+                  )}
+                  <button
+                    aria-label={v.status === 'published' ? 'Unpublish' : 'Publish'}
+                    title={v.status === 'published' ? 'Unpublish' : 'Publish'}
+                    disabled={saving}
+                    onClick={() => v.status === 'published'
+                      ? updateVisibility(v, { status: 'draft' }, 'Video unpublished')
+                      : updateVisibility(v, { status: 'published' }, 'Video published')}
+                  ><Icon name={v.status === 'published' ? 'pause' : 'check'} size={15} /></button>
                   <button title="Edit" onClick={() => setEdit({ ...v })}><Icon name="edit" size={15} /></button>
                   <button title="Assign products" onClick={() => setAssign({ ...v, products: [...(v.products || [])] })}><Icon name="bag" size={15} /></button>
                   <button className="del" title="Delete" onClick={() => deleteVideo(v)}><Icon name="trash" size={15} /></button>
@@ -304,7 +341,7 @@ export function AdminVideos() {
               </td>
             </tr>
           ))}</tbody>
-        </table><Pager {...vPager} /></div>
+        </table><Pager page={page} pages={pagination?.last_page ?? 1} total={pagination?.total ?? 0} perPage={perPage} onPage={setPage} onPerPage={(size) => { setPage(1); setPerPage(size); }} /></div>
       </div>
       {edit && <VideoEditDrawer draft={edit} saving={saving} onClose={() => setEdit(null)} onSave={saveVideo} />}
       {assign && <VideoAssignModal draft={assign} onClose={() => setAssign(null)} onSave={saveTags} />}
@@ -429,8 +466,8 @@ function VideoEditDrawer({ draft, saving, onClose, onSave }) {
             </label>
             <label className="adm-field"><span>Duration (seconds)</span><input type="number" min="0" value={f.duration_seconds ?? 0} onChange={e => set('duration_seconds', e.target.value)} /></label>
           </div>
-          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Featured on homepage</b><small>Show as the main featured video</small></div><Toggle checked={Boolean(f.is_featured)} onChange={v => set('is_featured', v)} /></div>
-          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Published</b><small>Visible on storefront</small></div><Toggle checked={f.status !== 'draft'} onChange={v => set('status', v ? 'published' : 'draft')} /></div>
+          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Main homepage video</b><small>Setting a video as main also publishes it</small></div><Toggle label="Main homepage video" checked={f.status === 'published' && Boolean(f.is_featured)} disabled={saving || (draft.is_featured && f.is_featured)} onChange={(main) => setF((current) => ({ ...current, is_featured: main, status: main ? 'published' : current.status }))} /></div>
+          <div className="adm-li" style={{ padding: '4px 0' }}><div className="adm-li-main"><b>Published</b><small>Visible on storefront</small></div><Toggle label="Published" checked={f.status === 'published'} disabled={saving} onChange={(published) => setF((current) => ({ ...current, status: published ? 'published' : 'draft', is_featured: published && current.is_featured }))} /></div>
         </div>
         <div className="role-modal-f">
           <button className="adm-btn ghost" onClick={onClose} disabled={saving}>Cancel</button>

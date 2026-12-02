@@ -1,7 +1,8 @@
 'use client';
 /* LIMITRA shared atoms — ported from legacy/components.jsx */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { naira, CATEGORIES, REAL_IMG } from '@/lib/data';
@@ -92,12 +93,15 @@ export function Price({ now, was, size }) {
   );
 }
 
-export function ProductCard({ product, compact }) {
+export function ProductCard({ product, compact, onOpen }) {
   const { go, addToCart, toggleWish, wish } = useStore();
   const [quick, setQuick] = useState(false);
   if (!product) return null;
   const faved = wish.includes(product.id);
-  const open = () => go('product', product.slug || product.id);
+  const open = () => {
+    onOpen?.(product.id);
+    go('product', product.slug || product.id);
+  };
   return (
     <article className="pcard" onClick={open} style={{ cursor: 'pointer' }}>
       <div className="thumb">
@@ -146,17 +150,43 @@ function productBlurb(p) {
 
 function QuickView({ product, onClose }) {
   const { go, addToCart, toggleWish, wish } = useStore();
+  const modalRef = useRef(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
+    const node = modalRef.current;
+    if (!node) return;
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    node.querySelector('button')?.focus();
+    const handleKey = (event) => {
+      if (event.key === 'Escape') closeRef.current();
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(node.querySelectorAll('button:not([disabled]), a[href], input:not([disabled])'));
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (event.shiftKey && (document.activeElement === first || !node.contains(document.activeElement))) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !node.contains(document.activeElement))) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
     document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', k); document.body.style.overflow = ''; };
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = overflow;
+      if (previous?.isConnected) previous.focus();
+    };
+  }, []);
   if (!product) return null;
   const faved = wish.includes(product.id);
   return createPortal(
     <div className="qv-overlay" onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
-      <div className="qv-modal" onClick={e => e.stopPropagation()}>
+      <div ref={modalRef} className="qv-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={e => e.stopPropagation()}>
         <button className="qv-x" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
         <div className="qv-media">
           <Thumb product={product} src={REAL_IMG[product.id]} />
@@ -168,7 +198,7 @@ function QuickView({ product, onClose }) {
         </div>
         <div className="qv-info">
           <span className="pc-brand">{product.brand}</span>
-          <h3 className="qv-name">{product.name}</h3>
+          <h3 id={titleId} className="qv-name">{product.name}</h3>
           <div className="qv-rate"><Stars value={product.rating} /> <span className="muted">{product.rating} · {product.reviews.toLocaleString()} reviews</span></div>
           <Price now={product.price} was={product.was} />
           {(product.discountEndsAt || product.discount_ends_at) && (
@@ -228,14 +258,16 @@ export function EmptyState({ icon = 'package', title, body, action, onAction }) 
   );
 }
 
-export function SectionHead({ eyebrow, title, onSeeAll, seeAllLabel, seeAllShort }) {
+export function SectionHead({ eyebrow, title, onSeeAll, seeAllHref, seeAllLabel, seeAllShort }) {
+  const seeAll = <>{seeAllShort ? <><span className="sa-full">{seeAllLabel || 'See all'}</span><span className="sa-short">{seeAllShort}</span></> : (seeAllLabel || 'See all')} <Icon name="arrowr" size={15} /></>;
   return (
     <div className="sec-head">
       <div>
         {eyebrow && <div className="eyebrow">{eyebrow}</div>}
         <h2>{title}</h2>
       </div>
-      {onSeeAll && <a className="see-all" onClick={onSeeAll} style={{ cursor: 'pointer' }}>{seeAllShort ? <><span className="sa-full">{seeAllLabel || 'See all'}</span><span className="sa-short">{seeAllShort}</span></> : (seeAllLabel || 'See all')} <Icon name="arrowr" size={15} /></a>}
+      {seeAllHref ? <Link className="see-all" href={seeAllHref}>{seeAll}</Link>
+        : onSeeAll && <a className="see-all" onClick={onSeeAll} style={{ cursor: 'pointer' }}>{seeAll}</a>}
     </div>
   );
 }
@@ -243,7 +275,7 @@ export function SectionHead({ eyebrow, title, onSeeAll, seeAllLabel, seeAllShort
 export function Toasts() {
   const { toasts } = useStore();
   return (
-    <div className="toast-wrap">
+    <div className="toast-wrap" role="status" aria-live="polite">
       {toasts.map(t => (
         <div className="toast" key={t.id}>
           <span className="tdot" style={{ background: t.kind === 'ok' ? 'var(--success)' : t.kind === 'error' ? 'var(--red)' : 'var(--accent)' }}>

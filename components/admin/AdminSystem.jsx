@@ -2,6 +2,7 @@
 /* System nav group (Content/CMS, Roles & Access, Reports) — ported verbatim from
    legacy/admin-sections.jsx. `window.admToast` calls replaced with `useAdminToast()`. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { HelpFaqEditor } from './HelpFaqEditor';
 import { Icon } from '@/components/icons/Icon';
 import { adminRolesApi, adminUsersApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, DEFAULT_AUTH_MODAL, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, AUTH_MODAL_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards, parseAuthModal } from '@/lib/heroSlides';
@@ -358,11 +359,12 @@ export function AdminCMS() {
         {canReadCms && <button className={'adm-chip' + (tab === 'hero' ? ' on' : '')} onClick={() => setTab('hero')}>Hero Section ({heroSlides.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'cards' ? ' on' : '')} onClick={() => setTab('cards')}>Home Cards (4)</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'auth' ? ' on' : '')} onClick={() => setTab('auth')}>Sign-In Modal</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'faq' ? ' on' : '')} onClick={() => setTab('faq')}>FAQ</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'content' ? ' on' : '')} onClick={() => setTab('content')}>Content ({entries.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'blog' ? ' on' : '')} onClick={() => setTab('blog')}>Blog posts ({posts.length})</button>}
         {canReadMedia && <button className={'adm-chip' + (tab === 'media' ? ' on' : '')} onClick={() => setTab('media')}>Media ({media.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'newsletter' ? ' on' : '')} onClick={() => setTab('newsletter')}>Newsletter ({subscribers.length})</button>}
-        {tab !== 'hero' && tab !== 'cards' && tab !== 'auth' && (
+        {tab !== 'hero' && tab !== 'cards' && tab !== 'auth' && tab !== 'faq' && (
           <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
             <Icon name="search" size={15} className="muted" />
             <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
@@ -370,7 +372,9 @@ export function AdminCMS() {
         )}
       </div>
 
-      {tab === 'hero' ? (
+      {tab === 'faq' ? (
+        <HelpFaqEditor canManage={canManageCms} />
+      ) : tab === 'hero' ? (
         <div style={{ display: 'grid', gap: 16 }}>
           {heroSlides.map((s, idx) => (
             <div className="panel" key={idx} style={{ padding: 18 }}>
@@ -683,6 +687,7 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
   const [memberQuery, setMemberQuery] = useState('');
   const [userMatches, setUserMatches] = useState([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
+  const [assigningMember, setAssigningMember] = useState(false);
   const [permQuery, setPermQuery] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -754,19 +759,21 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
     }
   };
 
-  const addMember = async (emailOverride) => {
-    const email = (typeof emailOverride === 'string' ? emailOverride : memberQuery).trim();
-    if (!email || isNew) return;
+  const addMember = async (user) => {
+    const email = memberQuery.trim();
+    if ((!user?.id && !email) || isNew || assigningMember) return;
+    setAssigningMember(true);
     try {
-      await adminRolesApi.addMember(role.id, { email });
+      const member = await adminRolesApi.addMember(role.id, user?.id ? { user_id: user.id } : { email });
+      setMembers((current) => [member, ...current.filter((item) => item.id !== member.id)]);
       setMemberQuery('');
       setUserMatches([]);
-      const res = await adminRolesApi.members(role.id);
-      setMembers(asList(res));
       await onSaved();
       addToast('Member added to role');
     } catch (error) {
       addToast(messageFrom(error));
+    } finally {
+      setAssigningMember(false);
     }
   };
 
@@ -823,7 +830,7 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
                       placeholder="Search user by email…"
                       style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: 12.5 }}
                     />
-                    <button type="button" className="adm-btn ghost" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={() => addMember()} disabled={!memberQuery.trim()}>
+                    <button type="button" className="adm-btn ghost" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={() => addMember()} disabled={!memberQuery.trim() || assigningMember}>
                       <Icon name="plus" size={13} /> Assign
                     </button>
                   </div>
@@ -835,7 +842,8 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
                         <button
                           key={u.id}
                           type="button"
-                          onClick={() => addMember(u.email)}
+                          onClick={() => addMember(u)}
+                          disabled={assigningMember}
                           style={{ width: '100%', textAlign: 'left', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, background: 'transparent', border: 0, borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
                         >
                           <b style={{ fontSize: 12.5 }}>{u.email}</b>

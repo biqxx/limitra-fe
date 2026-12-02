@@ -2,13 +2,15 @@
 /* LIMITRA, Homepage — ported from legacy/pages-home.jsx */
 import { Fragment, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { routeFor } from '@/lib/routes';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SectionHead, ProductCard, Thumb, REAL_IMG, Placeholder, useReveal } from '@/components/ui/Shared';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
-import { contentApi, microstoresApi, videosApi } from '@/lib/api/endpoints';
+import { contentApi, microstoresApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
@@ -231,23 +233,22 @@ export function HeroCarousel({ initialSlides = null }) {
 }
 
 export function OurMicrostores({ microstores = [] }) {
-  const { go } = useStore();
-  const list = (Array.isArray(microstores) ? microstores : []).slice(0, 16);
+  const list = (Array.isArray(microstores) ? microstores : []).filter((store) => store?.slug).slice(0, 16);
   if (list.length === 0) return null;
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
-        <SectionHead eyebrow="Curated Shops" title="Our Microstores" onSeeAll={() => go('microstores')} seeAllLabel="Explore all" seeAllShort="All" />
+        <SectionHead eyebrow="Curated Shops" title="Our Microstores" seeAllHref={routeFor('microstoresExplore')} seeAllLabel="Explore all" seeAllShort="All" />
         <div className="ms-home-grid">
           {list.map((m) => {
             const pic = m.banner_url || m.logo_url || '/assets/img/hero-microstores.jpg';
             const initial = String(m.name || 'M').trim().slice(0, 1).toUpperCase();
             return (
-              <button
+              <Link
                 key={m.id || m.slug}
                 className="ms-home-card reveal"
                 style={m.theme_color && !m.banner_url && !m.logo_url ? { background: `linear-gradient(135deg, ${m.theme_color}, var(--navy-700))` } : undefined}
-                onClick={() => go('microstores', m.slug)}
+                href={routeFor('microstore', [encodeURIComponent(m.slug)])}
               >
                 <img src={pic} alt={m.name || 'Microstore'} />
                 <span className="ms-home-scrim" />
@@ -257,7 +258,7 @@ export function OurMicrostores({ microstores = [] }) {
                   </span>
                   <b>{m.name}</b>
                 </span>
-              </button>
+              </Link>
             );
           })}
         </div>
@@ -471,7 +472,7 @@ function ProductRow({ eyebrow, title, items, cat }) {
     <section className="sec">
       <div className="wrap">
         <SectionHead eyebrow={eyebrow} title={title} onSeeAll={() => go('shop', cat || 'all')} />
-        <div className="grid-prod">
+        <div className={cat === 'new' ? 'grid-prod new-arrivals-grid' : 'grid-prod'}>
           {items.map((p) => <div key={p.id} className="reveal"><ProductCard product={p} /></div>)}
         </div>
       </div>
@@ -517,9 +518,8 @@ export function HomePage() {
       contentApi.page(HERO_CONTENT_SLUG),
       contentApi.page(HOME_CARDS_CONTENT_SLUG),
       contentApi.page(DEALS_CONTENT_SLUG),
-      videosApi.list({ per_page: 20 }),
       microstoresApi.list({ per_page: 16 }),
-    ]).then(([, heroRes, cardsRes, dealsRes, videosRes, storesRes]) => {
+    ]).then(([homeRes, heroRes, cardsRes, dealsRes, storesRes]) => {
       if (!active) return;
       if (heroRes.status === 'fulfilled' && heroRes.value) {
         setHeroSlides(parseHeroSlides(heroRes.value));
@@ -528,9 +528,8 @@ export function HomePage() {
       if (dealsRes.status === 'fulfilled' && dealsRes.value) {
         setDealsConfig(parseDeals(dealsRes.value));
       }
-      if (videosRes.status === 'fulfilled' && videosRes.value) {
-        const raw = videosRes.value?.items ?? videosRes.value?.data?.items ?? videosRes.value?.data ?? [];
-        setVideos(Array.isArray(raw) ? raw.map(normalizeVideo).filter(Boolean) : []);
+      if (homeRes.status === 'fulfilled' && Array.isArray(homeRes.value?.featured_videos)) {
+        setVideos(homeRes.value.featured_videos.map(normalizeVideo).filter(Boolean));
       }
       if (storesRes.status === 'fulfilled' && storesRes.value) {
         const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
@@ -563,7 +562,7 @@ export function HomePage() {
       <PromoBanners cards={homeCards} />
       <ProductRow eyebrow="Just landed" title="New arrivals" items={arrivals} cat="new" />
       <ImageShowcase />
-      <FeaturedVideo initialVideos={videos} />
+      <FeaturedVideo videos={videos} />
       <WhyLimitra />
     </div>);
 

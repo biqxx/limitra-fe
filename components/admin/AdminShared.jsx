@@ -123,10 +123,19 @@ export function usePager(list, q, extra, initialPer = 10) {
   };
 }
 
-export function Toggle({ defaultOn, locked }) {
-  const [on, setOn] = useState(!!defaultOn);
+export function Toggle({ defaultOn, locked, checked, onChange, disabled, label = 'Toggle' }) {
+  const [localOn, setLocalOn] = useState(!!defaultOn);
+  const on = checked ?? localOn;
   const addToast = useAdminToast();
-  return <button className={'toggle' + (on ? ' on' : '') + (locked ? ' locked' : '')} onClick={() => { if (!locked) setOn(o => !o); else addToast('This control is locked for security'); }} aria-label="Toggle" title={locked ? 'Locked' : ''}>{locked && <Icon name="lock" size={11} />}</button>;
+  function toggle() {
+    if (locked) {
+      addToast('This control is locked for security');
+      return;
+    }
+    if (checked === undefined) setLocalOn(!on);
+    onChange?.(!on);
+  }
+  return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className={'toggle' + (on ? ' on' : '') + (locked ? ' locked' : '')} onClick={toggle} title={locked ? 'Locked' : ''}>{locked && <Icon name="lock" size={11} />}</button>;
 }
 
 export function AdmDate({ value, onChange, placeholder }) {
