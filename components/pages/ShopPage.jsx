@@ -301,10 +301,10 @@ export function CategoryBanner({ meta }) {
 }
 
 export function SearchPage({ q }) {
-  const { go, query, catalogVersion, searchHistory } = useStore();
-  const term = q || query || 'all';
+  const { go, query, catalogVersion, catalogLoading, searchHistory } = useStore();
+  const term = q ?? query ?? '';
   const clean = term.toLowerCase().trim();
-  const isBlank = !clean || clean === 'all';
+  const isBlank = !clean;
   // catalogVersion isn't read inside — it's here so this recomputes once the
   // async catalog load populates PRODUCTS, instead of staying memoized on the
   // empty result from whichever render happened to run first (same bug as
@@ -315,6 +315,8 @@ export function SearchPage({ q }) {
     return PRODUCTS.filter(p => (p.name + ' ' + p.brand + ' ' + p.category + ' ' + p.shot).toLowerCase().includes(clean));
   }, [clean, catalogVersion]);
   const popular = ['Apex 14 Pro', 'Power bank', '4K Monitor', 'Drone', 'Mechanical keyboard'];
+
+  if (catalogLoading) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Loading products…</div>;
 
   if (results.length === 0) {
     return (

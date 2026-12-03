@@ -6,9 +6,9 @@ import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Thumb, REAL_IMG, Placeholder, Stars, QtyStepper, Breadcrumbs, SectionHead, ProductCard, EmptyState, DiscountTimer } from '@/components/ui/Shared';
 import { ShareButton } from '@/components/share/Share';
-import { VideoStage, VID_POSTER, VIDEOS } from '@/components/video/Video';
+import { VideoStage, normalizeVideo } from '@/components/video/Video';
 import { CATEGORIES, naira, byId, bySlug, byCat, effectivePrice } from '@/lib/data';
-import { productsApi, reviewsApi } from '@/lib/api/endpoints';
+import { productsApi, reviewsApi, videosApi } from '@/lib/api/endpoints';
 import { comboKey, groupsFromFlatVariants, imageMapFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
 
 function optionValue(group, option) {
@@ -19,16 +19,20 @@ function optionValue(group, option) {
     : (option.label ?? option.name ?? '');
 }
 
+function availableVariant(variant) {
+  return (!variant.status || variant.status === 'active') && variant.available !== false && Number(variant.stock) > 0;
+}
+
 function computeDefaultSelected(product) {
   const groups = Array.isArray(product?.variants) ? product.variants : [];
   if (!groups.length) return {};
 
   const stockEntries = Object.values(product?.variantStock || {}).filter(e => e && e.attributes);
   const preferredEntry =
-    stockEntries.find(e => e.is_default && (Number(e.stock) || 0) > 0) ||
+    stockEntries.find(e => e.is_default && availableVariant(e)) ||
+    stockEntries.find(e => availableVariant(e) && e.price != null && Math.abs(Number(e.price) - Number(product?.price)) < 1) ||
+    stockEntries.find(availableVariant) ||
     stockEntries.find(e => e.is_default) ||
-    stockEntries.find(e => (Number(e.stock) || 0) > 0 && e.price != null && Math.abs(Number(e.price) - Number(product?.price)) < 1) ||
-    stockEntries.find(e => (Number(e.stock) || 0) > 0) ||
     stockEntries[0] ||
     null;
 
@@ -99,6 +103,14 @@ function Gallery({ product, variantKey, activeImages }) {
   const [zoom, setZoom] = useState(false);
   const [pos, setPos] = useState({ x: 50, y: 50 });
   const [lightbox, setLightbox] = useState(false);
+  const [taggedVideo, setTaggedVideo] = useState(null);
+  useEffect(() => {
+    let active = true;
+    videosApi.list({ product_id: product.id, per_page: 1 }).then((result) => {
+      if (active) setTaggedVideo({ productId: product.id, video: normalizeVideo(result?.items?.[0]) });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [product.id]);
   const isMobile = () => window.matchMedia('(max-width: 767px)').matches;
   const real = REAL_IMG[product.id];
   const gImgs = Array.isArray(activeImages) && activeImages.length > 0
@@ -108,8 +120,8 @@ function Gallery({ product, variantKey, activeImages }) {
       : (real ? [real] : null));
   const angles = ['front', 'back', 'side', 'detail'];
   const thumbItems = gImgs || angles;
-  const vid = (VIDEOS || []).find(v => (v.products || []).includes(product.id));
-  const VIDEO_TAB = thumbItems.length; // index for the video view
+  const vid = taggedVideo?.productId === product.id ? taggedVideo.video : null;
+  const VIDEO_TAB = 'video';
   useEffect(() => { setActive(0); }, [variantKey]);
   useEffect(() => { if (active >= thumbItems.length) setActive(0); }, [thumbItems.length, active]);
   const move = e => {
@@ -133,7 +145,7 @@ function Gallery({ product, variantKey, activeImages }) {
         ))}
         {vid && (
           <button className={'g-thumb video-thumb' + (active === VIDEO_TAB ? ' on' : '')} onClick={() => setActive(VIDEO_TAB)} aria-label="Watch video">
-            <img src={VID_POSTER[vid.id]} alt="Video demo" />
+            {vid.poster ? <img src={vid.poster} alt="" /> : <Icon name="play" size={20} />}
           </button>
         )}
       </div>
@@ -375,8 +387,9 @@ export function ProductPage({ id, initialProduct }) {
     : null;
   const comboStockRec = exactComboRec || fallbackComboRec;
   const comboStock = comboStockRec && comboStockRec.stock !== '' && comboStockRec.stock != null ? Number(comboStockRec.stock) : null;
-  const comboOutOfStock = comboStock != null && comboStock <= 0;
-  const outOfStock = comboOutOfStock || (!variants.length && product.stock <= 0);
+  const maxQty = variants.length ? Math.max(0, comboStock ?? 0) : Math.max(0, Number(product.stock) || 0);
+  const outOfStock = maxQty === 0 || (variants.length > 0 && (!comboStockRec || !availableVariant(comboStockRec)));
+  const selectedQty = Math.min(qty, Math.max(1, maxQty));
 
     const activeVariantImages = (() => {
       const map = product.variantImages;
@@ -392,6 +405,7 @@ export function ProductPage({ id, initialProduct }) {
 
   const handleSelectOption = (group, option) => {
     const optValue = group.type === 'color' ? option.name : option.label;
+    setQty(1);
     setSelected(curr => {
       const next = { ...curr, [group.name]: option };
       const stockMap = product.variantStock || {};
@@ -415,7 +429,7 @@ export function ProductPage({ id, initialProduct }) {
       let bestEntry = matchingEntries[0];
       let bestScore = -1;
       for (const entry of matchingEntries) {
-        let score = (Number(entry.stock) || 0) > 0 ? 1 : 0;
+        let score = availableVariant(entry) ? 1 : 0;
         for (const [k, v] of Object.entries(candidateAttrs)) {
           if (k !== group.name && entry.attributes[k] === v) score += 10;
         }
@@ -436,19 +450,20 @@ export function ProductPage({ id, initialProduct }) {
     });
   };
   const buy = async (checkout) => {
+    if (outOfStock) return;
     const selectedVariants = {};
     variants.forEach(g => {
       const sel = effectiveSelected[g.name];
       if (sel == null) return;
       selectedVariants[g.name] = g.type === 'color' ? { label: sel.name, hex: sel.hex } : { label: optionValue(g, sel) };
     });
-    await addToCart(product, {
+    const added = await addToCart(product, {
       variants: selectedVariants,
       unitPrice: price,
       variantId: comboStockRec?.id ?? null,
       selectedOptions: selectedAttributes,
-    }, qty);
-    if (checkout) go('cart');
+    }, selectedQty);
+    if (checkout && added) go('cart');
   };
 
   return (
@@ -468,7 +483,7 @@ export function ProductPage({ id, initialProduct }) {
             <span className="muted" style={{ fontSize: 13 }}>·</span>
             <a className="link-btn" onClick={() => setTab('reviews')}>{product.reviews.toLocaleString()} reviews</a>
             <span className="muted" style={{ fontSize: 13 }}>·</span>
-            <span className="row" style={{ gap: 5, color: comboOutOfStock ? 'var(--red)' : 'var(--success)', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13 }}><Icon name="check" size={14} stroke={3} /> {comboOutOfStock ? 'Out of stock for this option' : product.stock > 0 ? 'In stock' : 'Out of stock'}</span>
+            <span className="row" style={{ gap: 5, color: outOfStock ? 'var(--red)' : 'var(--success)', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13 }}><Icon name={outOfStock ? 'info' : 'check'} size={14} stroke={3} /> {outOfStock ? 'Unavailable' : 'In stock'}</span>
           </div>
 
           <div className="pdp-price" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -529,16 +544,14 @@ export function ProductPage({ id, initialProduct }) {
           )}
 
           <div className="buy-row">
-            <QtyStepper value={qty} onChange={q => setQty(Math.max(1, q))} />
+            <QtyStepper value={selectedQty} min={1} max={Math.max(1, maxQty)} onChange={setQty} />
             <button className="btn btn-primary btn-lg" style={{ flex: 1 }} disabled={outOfStock} onClick={() => buy(false)}><Icon name="cart" size={18} /> Add to cart</button>
             <button className="btn btn-accent btn-lg" style={{ flex: 1 }} disabled={outOfStock} onClick={() => buy(true)}>Buy now</button>
             <ShareButton product={product} className="btn btn-outline btn-lg share-btn icon-only" compact />
           </div>
-          {comboOutOfStock
-            ? <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> That option is out of stock — try a different selection above.</p>
-            : comboStock != null && comboStock <= 5
-              ? <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {comboStock} left for this option, order soon</p>
-              : product.stock <= 5 && <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {product.stock} left, order soon</p>}
+          {outOfStock && variants.length > 0
+            ? <p className="stock-warn">This option is unavailable. Try another selection.</p>
+            : !outOfStock && maxQty <= 5 && <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {maxQty} left</p>}
 
           <div className="pdp-perks">
             {[['truck', 'Free delivery', 'Nationwide in 10–14 days'], ['refresh', '7-day returns', 'No questions asked']].map(([ic, t, s]) => (

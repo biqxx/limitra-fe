@@ -13,6 +13,7 @@ import {
   privacyApi, walletApi, returnsApi, notificationsApi, userPreferencesApi, referralsApi, supportAttachmentsApi, contentApi,
 } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
+import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
 
 // GET /orders and /orders/{id} have no documented response shape (generic
 // SuccessResponse) — every field below is read defensively under several
@@ -244,6 +245,27 @@ function OrderList({ orders, onChange }) {
   const { go, toast, refreshCart } = useStore();
   const [returning, setReturning] = useState(null); // order object or null
   const [saving, setSaving] = useState(false);
+  const [paying, setPaying] = useState(null);
+  const resumePayment = async (order) => {
+    setPaying(order.id);
+    try {
+      const latest = await ordersApi.get(order.id);
+      if (latest.payment_status === 'paid') {
+        toast('This order has already been paid.');
+      } else {
+        const payment = await startOrderPayment(latest);
+        if (paymentRedirect(payment)) return;
+        if (isPaid(payment.status)) toast('Payment confirmed.');
+        else if (paymentFailed(payment.status)) toast(payment.failure_message || 'Payment failed.', 'error');
+        else toast('Payment is awaiting confirmation.');
+      }
+      onChange?.();
+    } catch (error) {
+      toast(messageFrom(error), 'error');
+    } finally {
+      setPaying(null);
+    }
+  };
   const submitReturn = async (data) => {
     setSaving(true);
     try {
@@ -268,6 +290,11 @@ function OrderList({ orders, onChange }) {
             <b>{naira(o.total)}</b>
           </div>
           <div className="or-actions">
+            {o.status === 'pending_payment' && ['card', 'bank_transfer'].includes(o.raw.payment_method) && o.raw.payment_status !== 'paid' && (
+              <button type="button" className="btn btn-primary btn-sm" disabled={paying !== null} onClick={() => resumePayment(o)}>
+                {paying === o.id ? 'Checking payment…' : 'Pay now'}
+              </button>
+            )}
             {o.status !== 'cancelled' && <button className="btn btn-outline btn-sm" onClick={() => go('tracking', o.raw.public_id ?? o.id)}><Icon name="truck" size={15} /> Track</button>}
             {o.status === 'delivered' && <button className="btn btn-ghost btn-sm" onClick={() => setReturning(o)}><Icon name="refresh" size={15} /> Request return</button>}
             {['pending_payment', 'confirmed'].includes(o.status) && (
@@ -674,7 +701,7 @@ function Profile() {
       </div>
       <div className="acct-panel" style={{ maxWidth: 560, marginTop: 20 }}>
         <div className="row between" style={{ marginBottom: 4, alignItems: 'flex-start' }}>
-          <h3 style={{ marginBottom: 4 }}>Connected channels</h3>
+          <h3 id="connected-channels" style={{ marginBottom: 4 }}>Connected channels</h3>
           <button className="link-btn" onClick={() => go('channels')}>How it works</button>
         </div>
         <p className="muted" style={{ fontSize: 13.5, marginBottom: 18 }}>Link your channels to one account so your cart, wishlist and orders stay in sync everywhere you shop.</p>

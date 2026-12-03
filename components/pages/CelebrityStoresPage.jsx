@@ -1,13 +1,8 @@
 'use client';
-/* LIMITRA, Celebrity Stores (public marketing/landing page) — the third of the three
-   "creator program" pages (see AffiliatePage.jsx, MicroStoresPage.jsx). There is no
-   celebrity-store backend yet (same situation as MicroStores — see lib/microstoresData.js),
-   so "Featured Celebrity Stores" below reuses the MicroStores demo data and its storefront
-   route rather than inventing a second, parallel demo dataset. */
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { celebrityStoresApi } from '@/lib/api/endpoints';
 import { Icon } from '@/components/icons/Icon';
-import { useStore } from '@/components/store/StoreProvider';
-import { Placeholder } from '@/components/ui/Shared';
-import { MICROSTORES } from '@/lib/microstoresData';
 import { CELEBRITY_TIERS, CELEBRITY_RATES, COMMISSION_CATEGORIES, STORE_ADVANTAGE, ORDERS_COUNT_YES, ORDERS_COUNT_NO } from '@/lib/creatorPrograms';
 import { CreatorProgramSwitcher, PerformanceTierBlock, CommissionTable, WhichOrdersCount, ApplySection } from '@/components/pages/CreatorPrograms';
 
@@ -16,25 +11,6 @@ const CS_STEPS = [
   ['cart', 'Choose products', 'Pick from millions of products across every category on Limitra.'],
   ['share', 'Share your store', 'Share one link on WhatsApp, TikTok, Instagram & more.'],
   ['dollar', 'Earn', 'Get paid out when your orders are successfully delivered.'],
-];
-
-const FEATURED_STORES = MICROSTORES.slice(0, 4);
-
-// Spotlight cards on the advantage section — real partner photos and product
-// shots, but still routes to the matching MICROSTORES demo store (see file
-// header: no celebrity-store backend yet) since "Jay"/"Beauty" aren't real
-// storefronts to link to.
-const CELEBRITY_SPOTLIGHT = [
-  {
-    displayName: 'Jay', role: 'Content creator & Entertainer', photo: '/assets/img/celebrity-jay.jpg',
-    products: ['/assets/img/celebrity-spotlight-product-1.jpg', '/assets/img/celebrity-spotlight-product-2.jpg', '/assets/img/celebrity-spotlight-product-3.jpg'],
-    store: MICROSTORES.find(s => s.slug === 'megagaming'),
-  },
-  {
-    displayName: 'Beauty', role: 'Content creator & Entertainer', photo: '/assets/img/celebrity-beauty.jpg',
-    products: ['/assets/img/celebrity-spotlight-product-1.jpg', '/assets/img/celebrity-spotlight-product-2.jpg', '/assets/img/celebrity-spotlight-product-3.jpg'],
-    store: MICROSTORES.find(s => s.slug === 'glowbeauty'),
-  },
 ];
 
 const FAQS = [
@@ -47,7 +23,14 @@ const FAQS = [
 ];
 
 export function CelebrityStoresPage() {
-  const { go } = useStore();
+  const [featuredStores, setFeaturedStores] = useState([]);
+  useEffect(() => {
+    let active = true;
+    celebrityStoresApi.list({ featured: 1, per_page: 4 })
+      .then((result) => { if (active) setFeaturedStores(result?.items ?? []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
   const scrollToApply = () => {
     const el = document.getElementById('apply');
     if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' });
@@ -113,34 +96,6 @@ export function CelebrityStoresPage() {
         </div>
       </section>
 
-      {/* celebrity spotlight */}
-      <section className="sec" style={{ paddingTop: 8 }}>
-        <div className="wrap">
-          <div className="sec-head"><h2>Featured Celebrity Stores</h2></div>
-          <div className="cs-spotlight">
-            {CELEBRITY_SPOTLIGHT.map(c => (
-              <div key={c.displayName} className="cs-spotlight-card" onClick={() => go('microstore', c.store.slug)}>
-                <div className="cs-spotlight-photo">
-                  <img src={c.photo} alt={c.displayName} />
-                  <div className="cs-spotlight-caption"><b>{c.displayName}</b><small>{c.role}</small></div>
-                </div>
-                <div className="cs-spotlight-body">
-                  <a className="link-btn" onClick={(e) => { e.stopPropagation(); go('microstore', c.store.slug); }}>Shop {c.displayName}&rsquo;s Picks <Icon name="arrowr" size={13} /></a>
-                </div>
-                <div className="cs-spotlight-thumbs">
-                  {c.products.map(src => <div key={src} className="ms-store-thumb"><img src={src} alt="" /></div>)}
-                </div>
-              </div>
-            ))}
-            <div className="cs-spotlight-card cs-spotlight-soon">
-              <span className="cs-spotlight-soon-ic"><img src="/assets/img/celebrity-soon-icon.png" alt="" /></span>
-              <b>More Coming Soon</b>
-              <small>Stay Tuned</small>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <PerformanceTierBlock tiers={CELEBRITY_TIERS} />
 
       {/* how it works */}
@@ -171,22 +126,18 @@ export function CelebrityStoresPage() {
               <div className="eyebrow">Explore</div>
               <h2>Featured Celebrity Stores</h2>
             </div>
-            <a className="see-all" onClick={() => go('microstoresExplore')} style={{ cursor: 'pointer' }}>Explore <Icon name="arrowr" size={15} /></a>
+            <Link className="see-all" href="/celebrity-stores/explore">Explore <Icon name="arrowr" size={15} /></Link>
           </div>
-          <div className="ms-stores">
-            {FEATURED_STORES.map(s => (
-              <div key={s.slug} className="ms-store-card card">
-                <div className="ms-store-head">
-                  <span className="ms-store-avatar" style={{ background: s.color }}><Icon name="star" size={18} /></span>
-                  <div><b>{s.name}</b><small>limitra.com.ng/{s.slug}</small></div>
+          {featuredStores.length > 0 && <div className="cs-spotlight">
+            {featuredStores.map((store) => (
+              <Link key={store.slug} className="cs-spotlight-card" href={'/celebrity-stores/' + encodeURIComponent(store.slug)}>
+                <div className="cs-spotlight-photo">
+                  <img src={store.banner_url || store.logo_url || '/assets/img/hero-microstores.jpg'} alt="" />
+                  <div className="cs-spotlight-caption"><b>{store.name}</b>{store.tagline && <small>{store.tagline}</small>}</div>
                 </div>
-                <div className="ms-store-thumbs">
-                  {s.products.slice(0, 4).map(p => <div key={p.id} className="ms-store-thumb"><Placeholder label={p.name.split(' ')[0]} product={{ tint: p.tint }} /></div>)}
-                </div>
-                <button className="btn btn-outline btn-sm btn-block" onClick={() => go('microstore', s.slug)}>View Store <Icon name="arrowr" size={14} /></button>
-              </div>
+              </Link>
             ))}
-          </div>
+          </div>}
         </div>
       </section>
 

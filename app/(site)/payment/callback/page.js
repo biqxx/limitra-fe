@@ -14,7 +14,7 @@ const FAILED_STATUSES = new Set(['failed', 'cancelled', 'canceled', 'abandoned',
 
 function PaymentCallbackContent() {
   const searchParams = useSearchParams();
-  const { clearCart, loadWallet } = useStore();
+  const { loadWallet } = useStore();
   const ref = searchParams.get('reference') || searchParams.get('trxref') || searchParams.get('transaction_id') || searchParams.get('tx_ref') || '';
   const kindParam = searchParams.get('kind');
   const orderId = searchParams.get('order_id');
@@ -61,10 +61,9 @@ function PaymentCallbackContent() {
             reference: data?.reference || ref,
             amount: data?.amount ?? null,
             status,
-            orderId: orderId || data?.order_id,
+            orderId: data?.order_id || orderId,
           });
           if (SUCCESS_STATUSES.has(status)) {
-            await clearCart?.().catch(() => {});
             setState('success');
           } else if (FAILED_STATUSES.has(status)) {
             setState('failed');
@@ -80,7 +79,7 @@ function PaymentCallbackContent() {
     })();
 
     return () => { cancelled = true; };
-  }, [ref, isDeposit, orderId, clearCart, loadWallet]);
+  }, [ref, isDeposit, orderId, loadWallet]);
 
   const iconName = state === 'success' ? 'check' : state === 'loading' || state === 'pending' ? 'clock' : 'info';
   const title =

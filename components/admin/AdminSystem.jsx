@@ -3,6 +3,7 @@
    legacy/admin-sections.jsx. `window.admToast` calls replaced with `useAdminToast()`. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HelpFaqEditor } from './HelpFaqEditor';
+import { downloadBlob } from '@/lib/download';
 import { Icon } from '@/components/icons/Icon';
 import { adminRolesApi, adminUsersApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, DEFAULT_AUTH_MODAL, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, AUTH_MODAL_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards, parseAuthModal } from '@/lib/heroSlides';
@@ -683,6 +684,10 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
   const [description, setDescription] = useState(role?.description || '');
   const [selectedPerms, setSelectedPerms] = useState(() => new Set((role?.permissions || []).map(permKey)));
   const [members, setMembers] = useState([]);
+  const [memberPage, setMemberPage] = useState(1);
+  const [memberFilter, setMemberFilter] = useState('');
+  const [memberMeta, setMemberMeta] = useState(null);
+  const [memberRevision, setMemberRevision] = useState(0);
   const [loadingMembers, setLoadingMembers] = useState(!isNew);
   const [memberQuery, setMemberQuery] = useState('');
   const [userMatches, setUserMatches] = useState([]);
@@ -694,12 +699,20 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
   useEffect(() => {
     if (isNew) return;
     let active = true;
-    adminRolesApi.members(role.id)
-      .then(res => { if (active) setMembers(asList(res)); })
-      .catch(() => {})
+    adminRolesApi.members(role.id, { page: memberPage, q: memberFilter.trim() || undefined })
+      .then(res => {
+        if (!active) return;
+        if (memberPage > res.meta.last_page) {
+          setMemberPage(res.meta.last_page);
+          return;
+        }
+        setMembers(asList(res));
+        setMemberMeta(res.meta);
+      })
+      .catch(error => { if (active) addToast(messageFrom(error)); })
       .finally(() => { if (active) setLoadingMembers(false); });
     return () => { active = false; };
-  }, [isNew, role?.id]);
+  }, [isNew, role?.id, memberPage, memberFilter, memberRevision, addToast]);
 
   useEffect(() => {
     if (isNew) return;
@@ -764,8 +777,10 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
     if ((!user?.id && !email) || isNew || assigningMember) return;
     setAssigningMember(true);
     try {
-      const member = await adminRolesApi.addMember(role.id, user?.id ? { user_id: user.id } : { email });
-      setMembers((current) => [member, ...current.filter((item) => item.id !== member.id)]);
+      await adminRolesApi.addMember(role.id, user?.id ? { user_id: user.id } : { email });
+      setMemberPage(1);
+      setMemberFilter('');
+      setMemberRevision((value) => value + 1);
       setMemberQuery('');
       setUserMatches([]);
       await onSaved();
@@ -791,6 +806,7 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
     try {
       await adminRolesApi.removeMember(role.id, userId);
       setMembers(prev => prev.filter(m => m.id !== userId));
+      setMemberRevision((value) => value + 1);
       await onSaved();
       addToast('Member removed');
     } catch (error) {
@@ -819,7 +835,7 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
           {!isNew && (
             <div className="adm-field">
               <div className="row between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
-                <span>Members ({members.length})</span>
+                <span>Members{memberMeta && !memberFilter ? ` (${memberMeta.total})` : ''}</span>
                 <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 320 }}>
                   <div className="row" style={{ gap: 6 }}>
                     <input
@@ -854,6 +870,7 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
                   )}
                 </div>
               </div>
+              <input type="search" aria-label="Filter assigned members" placeholder="Filter assigned members" maxLength={100} value={memberFilter} onChange={(event) => { setMemberFilter(event.target.value); setMemberPage(1); }} />
               {loadingMembers ? <small className="muted">Loading members…</small>
                 : members.length === 0 ? <div className="role-members-empty">No members assigned to this role yet.</div>
                 : (
@@ -867,6 +884,7 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
                     ))}
                   </div>
                 )}
+              {memberMeta?.last_page > 1 && <Pager page={memberPage} pages={memberMeta.last_page} onPage={setMemberPage} />}
             </div>
           )}
 
@@ -1129,6 +1147,19 @@ export function AdminReports() {
   const addToast = useAdminToast();
   const [exportsList, setExportsList] = useState([]);
   const [busyKey, setBusyKey] = useState('');
+  const downloadReport = async (report) => {
+    try {
+      const detail = await adminReportsApi.get(report.id);
+      if (!detail?.download_url) {
+        addToast('This report is not ready to download.');
+        return;
+      }
+      const file = await adminReportsApi.download(detail.download_url);
+      downloadBlob(file, `report-${report.id}.${detail.report?.format || report.format || 'csv'}`);
+    } catch (error) {
+      addToast(messageFrom(error));
+    }
+  };
 
   const loadReports = useCallback(async () => {
     try {
@@ -1149,9 +1180,7 @@ export function AdminReports() {
       const res = await adminReportsApi.create({ type, format });
       const created = res?.data ?? res;
       addToast(`${type} ${format.toUpperCase()} report queued`);
-      if (created?.download_url) {
-        window.open(created.download_url, '_blank', 'noopener');
-      }
+      if (created?.download_url) await downloadReport(created);
       await loadReports();
     } catch (err) {
       addToast(messageFrom(err));
@@ -1161,11 +1190,10 @@ export function AdminReports() {
   };
 
   const reports = [
-    ['sales', 'Sales report', 'Revenue, AOV, refunds', 'dollar'],
+    ['revenue', 'Revenue report', 'Revenue, AOV, refunds', 'dollar'],
     ['orders', 'Orders report', 'All orders & statuses', 'truck'],
     ['customers', 'Customers report', 'Acquisition & retention', 'user'],
     ['affiliates', 'Affiliates report', 'Earnings & payouts', 'share'],
-    ['referrals', 'Referrals report', 'Lim Cash issued', 'gift'],
     ['inventory', 'Inventory report', 'Stock movements', 'package'],
   ];
 
@@ -1181,7 +1209,7 @@ export function AdminReports() {
             <h3 style={{ margin: '12px 0 4px', fontSize: 16 }}>{title}</h3>
             <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>{desc}</p>
             <div className="row" style={{ gap: 8 }}>
-              {['csv', 'xlsx', 'pdf'].map((fmt) => (
+              {['csv', 'xlsx'].map((fmt) => (
                 <button
                   key={fmt}
                   className="adm-btn ghost"
@@ -1212,7 +1240,7 @@ export function AdminReports() {
                     <td>
                       <div className="adm-rowact">
                         {(rep.download_url || rep.status === 'completed' || rep.status === 'ready') && (
-                          <button title="Download" onClick={() => window.open(rep.download_url || adminReportsApi.downloadUrl(rep.id), '_blank', 'noopener')}><Icon name="download" size={15} /></button>
+                          <button title="Download" onClick={() => downloadReport(rep)}><Icon name="download" size={15} /></button>
                         )}
                         {rep.status === 'failed' && (
                           <button title="Retry" onClick={async () => { try { await adminReportsApi.retry(rep.id); addToast('Retrying report'); loadReports(); } catch (e) { addToast(messageFrom(e)); } }}><Icon name="refresh" size={15} /></button>

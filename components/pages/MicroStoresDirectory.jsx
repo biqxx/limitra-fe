@@ -1,18 +1,10 @@
 'use client';
-/* LIMITRA, MicroStores directory — browse all MicroStore Partners.
-   Wired to the real backend: GET /microstores (microstoresApi.list). That
-   endpoint only documents page/per_page params — no server-side search,
-   category or sort — so this fetches one page (per_page: 100) and filters/
-   sorts client-side, same approach as ShopPage/MicroStorePage. Response
-   field names aren't documented either; read defensively, same fields
-   MicroStorePage already reads for a single store. There's no tags/category
-   field on a real store, so (unlike the old demo-data version) this has no
-   category filter — it would have nothing real to filter by. */
-import { useEffect, useMemo, useState } from 'react';
+
+import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs } from '@/components/ui/Shared';
-import { microstoresApi } from '@/lib/api/endpoints';
+import { celebrityStoresApi, microstoresApi } from '@/lib/api/endpoints';
 
 const SORTS = [['popular', 'Most popular'], ['rating', 'Top rated'], ['az', 'Name: A → Z']];
 const TINTS = ['#0438B6', '#F67208', '#107A45', '#8E55E6', '#E5484D', '#C9890A'];
@@ -37,11 +29,12 @@ function normalizeStore(s, i) {
   };
 }
 
-function StoreCard({ store }) {
-  const { go, toast } = useStore();
+function StoreCard({ store, celebrity }) {
+  const { go } = useStore();
   const openStore = () => {
-    microstoresApi.trackClick(store.slug, { source: 'directory' }).catch(() => {});
-    go('microstore', store.slug);
+    const api = celebrity ? celebrityStoresApi : microstoresApi;
+    api.trackClick(store.slug, { source: 'directory' }).catch(() => {});
+    go(celebrity ? 'celebrityStore' : 'microstore', store.slug);
   };
   return (
     <div className="ms-dir-card card">
@@ -62,48 +55,43 @@ function StoreCard({ store }) {
           {store.rating != null && <span><Icon name="star" size={13} fill="var(--gold)" /> {Number(store.rating).toFixed(1)} {store.reviews != null && <small>({store.reviews})</small>}</span>}
           {store.verified && <span className="ms-dir-verified"><Icon name="shield" size={13} /> Verified</span>}
         </div>
-        <button className="btn btn-primary btn-sm btn-block" onClick={() => toast('Following ' + store.name)}>Follow Store</button>
+        <button className="btn btn-primary btn-sm btn-block" onClick={openStore}>View store</button>
       </div>
     </div>
   );
 }
 
-export function MicroStoresDirectory() {
-  const { go, toast } = useStore();
-  const [stores, setStores] = useState([]);
-  const [loading, setLoading] = useState(true);
+export function MicroStoresDirectory({ celebrity = false }) {
+  const { go } = useStore();
   const [q, setQ] = useState('');
-  const [status, setStatus] = useState('all');
   const [sort, setSort] = useState('popular');
+  const [page, setPage] = useState(1);
+  const [result, setResult] = useState(null);
+  const api = celebrity ? celebrityStoresApi : microstoresApi;
+  const label = celebrity ? 'Celebrity Stores' : 'MicroStores';
+  const key = JSON.stringify([q, sort, page]);
 
   useEffect(() => {
-    microstoresApi.list({ per_page: 100 })
-      .then((res) => setStores(unwrapStores(res).map(normalizeStore)))
-      .catch((e) => toast('Could not load MicroStores'))
-      .finally(() => setLoading(false));
-  }, [toast]);
+    let active = true;
+    const timer = setTimeout(() => {
+      api.list({ search: q.trim() || undefined, sort, page, per_page: 24 })
+        .then((response) => { if (active) setResult({ key, response }); })
+        .catch(() => { if (active) setResult({ key, failed: true }); });
+    }, 180);
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, key, q, sort, page]);
 
-  const list = useMemo(() => {
-    let r = stores.filter((s) =>
-      (!q || s.name.toLowerCase().includes(q.toLowerCase())) &&
-      (status === 'all' || (status === 'verified' && s.verified) || (status === 'top' && (s.rating ?? 0) >= 4.7))
-    );
-    r = [...r].sort((a, b) => {
-      if (sort === 'rating') return (b.rating ?? 0) - (a.rating ?? 0);
-      if (sort === 'az') return a.name.localeCompare(b.name);
-      return (b.reviews ?? 0) - (a.reviews ?? 0);
-    });
-    return r;
-  }, [stores, q, status, sort]);
-
+  const current = result?.key === key ? result : null;
+  const list = unwrapStores(current?.response).map(normalizeStore);
+  const pages = current?.response?.pagination?.last_page ?? 1;
   return (
     <div className="page page-fade">
-      <div className="wrap"><Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'MicroStores', to: ['microstores'] }, { label: 'Explore' }]} /></div>
+      <div className="wrap"><Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label, to: [celebrity ? 'celebrityStores' : 'microstores'] }, { label: 'Explore' }]} /></div>
 
       <section className="sec" style={{ paddingTop: 10 }}>
         <div className="wrap">
           <div className="ms-explore-hero">
-            <span className="eyebrow">Limitra MicroStores</span>
+            <span className="eyebrow">Limitra {label}</span>
             <h1>Explore Amazing Stores <span className="hl">on Limitra</span></h1>
             <p className="muted">Discover MicroStore Partners, support independent sellers and find exactly what you need — all in one place.</p>
             <div className="ms-hero-trust" style={{ marginTop: 20, maxWidth: 600 }}>
@@ -121,21 +109,12 @@ export function MicroStoresDirectory() {
           <aside className="ms-dir-side">
             <div className="ms-search">
               <Icon name="search" size={16} className="muted" />
-              <input className="input" placeholder="Search stores…" value={q} onChange={e => setQ(e.target.value)} />
-            </div>
-            <div className="filter-block">
-              <h5>Store status</h5>
-              {[['all', 'All stores'], ['verified', 'Verified stores'], ['top', 'Top rated']].map(([v, l]) => (
-                <label key={v} className="check">
-                  <input type="radio" name="dirstatus" checked={status === v} onChange={() => setStatus(v)} />
-                  <span className="cbox round"><Icon name="check" size={12} stroke={3} /></span>{l}
-                </label>
-              ))}
+              <input className="input" placeholder="Search stores…" maxLength={100} value={q} onChange={e => { setQ(e.target.value); setPage(1); }} />
             </div>
             <div className="filter-block">
               <h5>Sort by</h5>
               <div className="sort-wrap" style={{ width: '100%', borderRadius: 'var(--r-sm)' }}>
-                <select className="sort-sel" style={{ width: '100%' }} value={sort} onChange={e => setSort(e.target.value)}>
+                <select className="sort-sel" style={{ width: '100%' }} value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
                   {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
                 <Icon name="chevdown" size={15} className="muted sort-chev" />
@@ -144,17 +123,22 @@ export function MicroStoresDirectory() {
           </aside>
 
           <div>
-            {loading ? (
+            {!current ? (
               <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>Loading stores…</div>
-            ) : stores.length === 0 ? (
+            ) : current.failed ? (
               <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>No MicroStores have opened yet — check back soon.</div>
             ) : list.length === 0 ? (
               <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>No stores match your filters.</div>
             ) : (
               <div className="ms-dir-grid">
-                {list.map(s => <StoreCard key={s.slug} store={s} />)}
+                {list.map(s => <StoreCard key={s.slug} store={s} celebrity={celebrity} />)}
               </div>
             )}
+            {pages > 1 && <nav className="row" style={{ gap: 12, marginTop: 20 }} aria-label="Store pages">
+              <button className="btn btn-outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+              <span>Page {page} of {pages}</span>
+              <button className="btn btn-outline" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+            </nav>}
           </div>
         </div>
       </section>
@@ -163,8 +147,8 @@ export function MicroStoresDirectory() {
         <div className="wrap">
           <div className="ms-sell-banner">
             <span className="ms-sell-ic"><Icon name="store" size={22} /></span>
-            <div><b>Want to sell on Limitra?</b><p>Start your own MicroStore, earn commissions and reach thousands of customers.</p></div>
-            <button className="btn btn-accent" onClick={() => go('microstores')}>Create your own MicroStore</button>
+            <div><b>Want to sell on Limitra?</b><p>Start a store and earn commissions.</p></div>
+            <button className="btn btn-accent" onClick={() => go(celebrity ? 'becomeCelebrity' : 'startMicrostore')}>Create a store</button>
           </div>
         </div>
       </section>

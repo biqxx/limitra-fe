@@ -9,6 +9,7 @@ import { Thumb, REAL_IMG, QtyStepper, Breadcrumbs, EmptyState } from '@/componen
 import { naira, byId, unitPriceOf } from '@/lib/data';
 import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
+import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
 
 // Real payment_method values the backend accepts (POST /checkout/quote) — the
 // UI's own radio values (card/transfer) map to these at submit time.
@@ -16,14 +17,6 @@ const PAYMENT_METHOD_API = { card: 'card', transfer: 'bank_transfer' };
 
 const SHIP_FEE = 3500;
 const FREE_SHIP = 150000;
-
-// Pickup only reliably works today when every pickup location is shown
-// regardless of delivery-zone matching (zone/method admin config is still
-// being set up and GET /delivery/options often comes back empty) — so it's
-// offered as its own always-visible option alongside whatever real options
-// /delivery/options returns, not gated behind one of those options being a
-// zone-matched pickup method.
-const PICKUP_METHOD_VALUE = '__pickup__';
 
 function promoDiscount(promo, sub) {
   if (!promo) return 0;
@@ -262,10 +255,11 @@ function Stepper({ step }) {
 }
 
 export function CheckoutPage() {
-  const { cart, cartTotal, cartId, clearCart, go, toast, addresses, saveAddress, walletBalance, promo, user, isAuthenticated } = useStore();
+  const { cart, cartTotal, cartId, refreshCart, go, toast, addresses, saveAddress, walletBalance, promo, user, isAuthenticated, cards } = useStore();
   const searchParams = useSearchParams();
   const [step, setStep] = useState(0);
   const [orderId, setOrderId] = useState(null);
+  const [paymentPending, setPaymentPending] = useState(false);
   const [orderPublicId, setOrderPublicId] = useState(null);
   const [transferInfo, setTransferInfo] = useState(null); // real bank_transfer details, once we have them
   const [placing, setPlacing] = useState(false);
@@ -286,13 +280,15 @@ export function CheckoutPage() {
   const [pickupError, setPickupError] = useState('');
   const [selectedPickup, setSelectedPickup] = useState(null);
   const [payMethod, setPayMethod] = useState('card');
+  const [savedCardId, setSavedCardId] = useState('');
+  const usableCards = cards.filter(card => card.reusable && !card.is_expired && card.provider === 'paystack');
+  const selectedSavedCard = usableCards.find(card => String(card.id) === savedCardId);
   const [addrModal, setAddrModal] = useState(false);
   const [errs, setErrs] = useState({});
 
   const activeAddr = addresses.find(a => a.id === selAddr);
   const selectedOption = deliveryOptions.find(o => o.value === method);
-  const hasRealPickup = deliveryOptions.some(o => o.isPickup);
-  const isPickupMode = method === PICKUP_METHOD_VALUE || !!selectedOption?.isPickup;
+  const isPickupMode = !!selectedOption?.isPickup;
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [step]);
 
@@ -365,12 +361,8 @@ export function CheckoutPage() {
     return () => { cancelled = true; };
   }, [cartId, selAddr, activeAddr?.country, activeAddr?.state, activeAddr?.city]);
 
-  // Every pickup location is fetched unconditionally, with no address/zone
-  // filter — delivery-zone/method admin config is still being set up and
-  // GET /delivery/options often comes back empty, so pickup is offered as
-  // its own standalone option (see PICKUP_METHOD_VALUE) rather than gated
-  // behind a zone-matched pickup method actually showing up there.
   useEffect(() => {
+    if (!isPickupMode) return;
     let cancelled = false;
     (async () => {
       setPickupLoading(true);
@@ -396,7 +388,7 @@ export function CheckoutPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [isPickupMode]);
 
   // Returning from a payment gateway's hosted page (card/bank_transfer
   // redirect via `callback_url`). The exact query param a gateway appends
@@ -412,14 +404,10 @@ export function CheckoutPage() {
       setResolvingReturn(true);
       try {
         const status = await paymentsApi.statusByReference(ref);
-        const raw = String(status?.status ?? status?.data?.status ?? '').toLowerCase();
-        const ok = ['success', 'successful', 'succeeded', 'completed', 'paid'].includes(raw);
-        if (ok) {
-          await clearCart();
-          setOrderId(retOrderId || status?.order_id || ref);
-        } else {
-          setPlaceError(raw ? `Payment ${raw} — you can try again from your cart.` : 'We couldn’t confirm this payment. Check your orders page or try again.');
-        }
+        const raw = String(status?.status ?? '').toLowerCase();
+        setOrderId(status?.order_id || retOrderId);
+        setPaymentPending(!isPaid(raw));
+        if (paymentFailed(raw)) setPlaceError('Payment failed. You can retry from My orders.');
       } catch (e) {
         setPlaceError(messageFrom(e));
       } finally {
@@ -468,6 +456,43 @@ export function CheckoutPage() {
     setStep(s => s + 1);
   };
 
+  async function payOrder(order, savedCardId) {
+    setPlaceError('');
+    setTransferInfo(null);
+    if (order.payment_status === 'paid') {
+      setPaymentPending(false);
+      return;
+    }
+
+    const payment = await startOrderPayment(order, savedCardId);
+    if (paymentRedirect(payment)) return;
+    setPaymentPending(!isPaid(payment.status));
+    if (paymentFailed(payment.status)) {
+      setPlaceError(payment.failure_message || 'Payment failed. You can retry this order.');
+    }
+    if (payment.account_number) {
+      setTransferInfo({
+        bank: payment.bank_name,
+        account: payment.account_number,
+        name: payment.account_name,
+        amount: payment.amount,
+        reference: payment.reference,
+      });
+    }
+  }
+
+  async function retryOrderPayment() {
+    if (placing) return;
+    setPlacing(true);
+    try {
+      await payOrder(await ordersApi.get(orderId));
+    } catch (error) {
+      setPlaceError(messageFrom(error));
+    } finally {
+      setPlacing(false);
+    }
+  }
+
   const placeOrder = async () => {
     if (placing) return;
     setPlacing(true);
@@ -482,12 +507,7 @@ export function CheckoutPage() {
       const quote = await checkoutApi.quote({
         cart_id: cartId,
         address_id: selAddr,
-        // PICKUP_METHOD_VALUE is a local sentinel (no zone-matched pickup
-        // method is guaranteed to exist) — 'pickup' is sent instead, matching
-        // the `type` value confirmed required on admin delivery methods.
-        delivery_method: method === PICKUP_METHOD_VALUE ? 'pickup' : method,
-        // Not in the documented quote schema, but sent defensively when a
-        // pickup-type method is selected — see the pickup-locations effect.
+        delivery_method: method,
         pickup_location_id: isPickupMode ? selectedPickup || undefined : undefined,
         payment_method: apiMethod,
         promotion_code: promo?.code || undefined,
@@ -499,61 +519,13 @@ export function CheckoutPage() {
         payment_method: apiMethod,
         contact_email: email,
       }, idemKey);
-      const newOrderId = order?.id ?? order?.order_id ?? order?.order_number ?? order?.data?.id ?? null;
-      setOrderPublicId(order?.public_id ?? order?.data?.public_id ?? null);
-
-      // The order exists from here on regardless of payment outcome — the
-      // cart's job is done (re-quoting the same items into a second order
-      // would be wrong), so it's cleared now rather than only on confirmed
-      // payment.
-      await clearCart();
-
-      const callbackUrl = new URL('/payment/callback', window.location.origin);
-      callbackUrl.searchParams.set('kind', 'order');
-      if (newOrderId) callbackUrl.searchParams.set('order_id', newOrderId);
-      // Response shape isn't documented (generic SuccessResponse) — read a
-      // hosted-page redirect URL defensively under any plausible field name.
-      const payment = await paymentsApi.initialize({
-        order_id: newOrderId,
-        method: apiMethod,
-        callback_url: callbackUrl.toString(),
-      }, idemKey + '-pay');
-      const redirectUrl = payment?.authorization_url ?? payment?.payment_url ?? payment?.checkout_url ?? payment?.url ?? payment?.data?.authorization_url;
-      if (redirectUrl) {
-        try {
-          const parsed = new URL(String(redirectUrl), window.location.origin);
-          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-            window.location.href = parsed.toString();
-            return; // navigating away
-          }
-        } catch (e) {
-          // ignore malformed redirect URL
-        }
-      }
-
-      if (apiMethod === 'bank_transfer') {
-        const info = {
-          bank: payment?.bank_name ?? payment?.account?.bank_name,
-          account: payment?.account_number ?? payment?.account?.account_number,
-          name: payment?.account_name ?? payment?.account?.account_name,
-          amount: payment?.amount ?? payment?.data?.amount,
-          reference: payment?.reference ?? payment?.payment_reference ?? payment?.data?.reference,
-        };
-        if (info.account) {
-          setTransferInfo(info);
-          setOrderId(newOrderId ?? idemKey);
-          return;
-        }
-      }
-
-      // The order itself was created successfully (and the cart's already
-      // cleared above) even though we got neither a payment redirect nor
-      // usable transfer details back — show the real confirmation rather
-      // than leave the customer on a now-empty checkout page with only an
-      // error banner. Payment can still be completed later from the orders
-      // page; Idempotency-Key means retrying "Place order" won't double-create it.
-      setOrderId(newOrderId ?? idemKey);
-      toast('Order placed successfully!');
+      if (!order?.id) throw new Error('The order response is missing its identifier.');
+      setOrderId(order.id);
+      setOrderPublicId(order.public_id);
+      setPaymentPending(order.payment_status !== 'paid');
+      // Laravel checks out the quoted cart atomically with the order.
+      refreshCart().catch(() => {});
+      await payOrder(order, selectedSavedCard?.id);
     } catch (err) {
       setPlaceError(messageFrom(err));
     } finally {
@@ -561,10 +533,10 @@ export function CheckoutPage() {
     }
   };
 
-  if (orderId) return <OrderSuccess orderId={orderId} trackingId={orderPublicId ?? orderId} email={email} eta={isPickupMode ? 'Ready for pickup' : selectedOption?.sub} pending={!!transferInfo} transferInfo={transferInfo} />;
+  if (orderId) return <OrderSuccess orderId={orderId} trackingId={orderPublicId ?? orderId} email={email} eta={isPickupMode ? 'Ready for pickup' : selectedOption?.sub} pending={paymentPending} transferInfo={transferInfo} paymentError={placeError} paying={placing} onPay={retryOrderPayment} />;
 
-  const shipFee = isPickupMode ? 0 : (selectedOption?.fee ?? 0);
-  const methodLabel = isPickupMode ? 'Pickup station (Free)' : (selectedOption ? `${selectedOption.label}${selectedOption.sub ? ' · ' + selectedOption.sub : ''}${selectedOption.fee === 0 ? ' (Free)' : ''}` : '');
+  const shipFee = selectedOption?.fee ?? 0;
+  const methodLabel = selectedOption ? `${selectedOption.label}${selectedOption.sub ? ' · ' + selectedOption.sub : ''}${shipFee === 0 ? ' (Free)' : ''}` : '';
 
   return (
     <div className="page page-fade"><div className="wrap page-narrow">
@@ -612,13 +584,13 @@ export function CheckoutPage() {
                   <Icon name="info" size={17} />{deliveryError}
                 </div>
               )}
-              {activeAddr && (!activeAddr.redstar_city_code || !activeAddr.redstar_town_id) && !deliveryLoading ? (
+              {activeAddr && !deliveryOptions.length && (!activeAddr.redstar_city_code || !activeAddr.redstar_town_id) && !deliveryLoading ? (
                 <div className="co-note" style={{ marginBottom: 10 }}>
                   <Icon name="info" size={17} />
                   <span>This saved address needs a Red Star city and delivery town before shipping can be calculated.</span>
                   <button type="button" className="link-btn" onClick={() => setAddrModal(activeAddr)} style={{ marginLeft: 8 }}>Update address</button>
                 </div>
-              ) : deliveryOptions.length === 0 && pickupLocations.length === 0 && !deliveryLoading && !pickupLoading ? (
+              ) : deliveryOptions.length === 0 && !deliveryLoading ? (
                 <p className="muted">No delivery options are available for this address.</p>
               ) : (
                 <div className="radio-cards">
@@ -630,14 +602,6 @@ export function CheckoutPage() {
                       {o.disabled ? <span className="rc-soon">Unavailable</span> : <span className="rc-price">{o.fee === 0 ? 'Free' : naira(o.fee)}</span>}
                     </label>
                   ))}
-                  {!hasRealPickup && pickupLocations.length > 0 && (
-                    <label className={'radio-card' + (method === PICKUP_METHOD_VALUE ? ' on' : '')}>
-                      <input type="radio" name="ship" checked={method === PICKUP_METHOD_VALUE} onChange={() => setMethod(PICKUP_METHOD_VALUE)} />
-                      <span className="rc-radio" />
-                      <div className="rc-body"><b>Pickup station</b><small>Collect from any available location</small></div>
-                      <span className="rc-price">Free</span>
-                    </label>
-                  )}
                 </div>
               )}
 
@@ -684,7 +648,19 @@ export function CheckoutPage() {
               </div>
 
               {payMethod === 'card' && (
-                <div className="co-note" style={{ marginTop: 18 }}><Icon name="lock" size={17} />You’ll securely enter your card details on the next screen.</div>
+                <>
+                  {usableCards.length > 0 && (
+                    <label className="co-note" style={{ marginTop: 18 }}>
+                      <span>Card to charge</span>
+                      <select value={selectedSavedCard ? savedCardId : ''} onChange={event => setSavedCardId(event.target.value)}>
+                        <option value="">Enter a card on the secure payment page</option>
+                        {usableCards.map(card => <option key={card.id} value={card.id}>{card.brand} ending in {card.last}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {!selectedSavedCard && <div className="co-note" style={{ marginTop: 18 }}><Icon name="lock" size={17} />You can enter your card details on the secure payment page.</div>}
+                  {selectedSavedCard && <p className="co-note">Placing the order authorizes charging the saved card ending in {selectedSavedCard.last}.</p>}
+                </>
               )}
               {payMethod === 'transfer' && (
                 <div className="co-note" style={{ marginTop: 18 }}><Icon name="info" size={17} />You’ll get the account details to transfer to once you place your order.</div>
@@ -703,7 +679,7 @@ export function CheckoutPage() {
               </div>
               <div className="review-block">
                 <div className="rb-head"><span><Icon name="card" size={16} /> Payment</span><button className="link-btn" onClick={() => setStep(1)}>Edit</button></div>
-                <p>{{ card: 'Credit / Debit card', transfer: 'Bank transfer' }[payMethod] || 'Credit / Debit card'}</p>
+                <p>{payMethod === 'transfer' ? 'Bank transfer' : selectedSavedCard ? 'Charge saved card ending in ' + selectedSavedCard.last : 'Credit / Debit card'}</p>
               </div>
               <div className="review-block">
                 <div className="rb-head"><span><Icon name="bag" size={16} /> {cart.reduce((s, i) => s + i.qty, 0)} items</span><button className="link-btn" onClick={() => go('cart')}>Edit cart</button></div>
@@ -761,7 +737,7 @@ export function CheckoutPage() {
   );
 }
 
-export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pending, transferInfo }) {
+export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pending, transferInfo, paymentError, paying, onPay }) {
   const { go, toast } = useStore();
   const [copied, setCopied] = useState('');
   eta = eta || 'Delivery timing will be confirmed on your order page';
@@ -770,10 +746,11 @@ export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pendin
     <div className="page page-fade"><div className="wrap">
       <div className="success-screen">
         <div className="success-check"><Icon name={pending ? 'info' : 'check'} size={48} stroke={3} /></div>
-        <h1>{pending ? 'Order placed — awaiting payment' : 'Order confirmed!'}</h1>
+        <h1>{pending ? (paymentError ? 'Order placed — payment incomplete' : 'Order placed — awaiting payment') : 'Order confirmed!'}</h1>
         <p className="muted">{pending
           ? 'We’ll process your order as soon as your bank transfer is confirmed.'
           : <>Thank you for your order. A confirmation has been sent to <b>{email || 'your email'}</b>.</>}</p>
+        {paymentError && <p role="alert">{paymentError}</p>}
         {pending && transferInfo && (
           <div className="success-card card" style={{ textAlign: 'left', marginBottom: 16 }}>
             <p className="muted" style={{ marginBottom: 10 }}>Transfer the exact amount to:</p>
@@ -799,7 +776,10 @@ export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pendin
           {!pending && <div className="row between" style={{ marginTop: 12 }}><span className="muted">Estimated delivery</span><b style={{ color: 'var(--success)' }}>{eta}</b></div>}
         </div>
         <div className="row" style={{ gap: 12, justifyContent: 'center', marginTop: 26, flexWrap: 'wrap' }}>
-          <button className="btn btn-primary btn-lg" onClick={() => go('tracking', trackingId)}><Icon name="truck" size={18} /> Track order</button>
+          {pending && onPay && <button className="btn btn-primary btn-lg" disabled={paying} onClick={onPay}>{paying ? 'Checking payment…' : 'Continue payment'}</button>}
+          {pending
+            ? <button className="btn btn-primary btn-lg" onClick={() => go('orders')}>My orders</button>
+            : <button className="btn btn-primary btn-lg" onClick={() => go('tracking', trackingId)}><Icon name="truck" size={18} /> Track order</button>}
           <button className="btn btn-outline btn-lg" onClick={() => go('shop', 'all')}>Continue shopping</button>
         </div>
       </div>

@@ -1,6 +1,7 @@
 'use client';
 /* LIMITRA, Channels: where you can shop & how to connect them — ported from legacy/pages-channels.jsx */
 import { useState } from 'react';
+import Link from 'next/link';
 import { Icon } from '@/components/icons/Icon';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { useStore } from '@/components/store/StoreProvider';
@@ -62,7 +63,7 @@ const CAP_LABELS = {
 const CAP_ORDER = ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'];
 
 export function ChannelsPage() {
-  const { go, toast } = useStore();
+  const { go } = useStore();
   const [active, setActive] = useState('WhatsApp');
 
   const steps = [
@@ -184,10 +185,12 @@ export function ChannelsPage() {
               <div className="ch-how-icon"><span className={'ch-ic ' + c.cls}>{c.glyph ? <ChGlyph name={c.key} size={26} /> : <Icon name={c.icon} size={26} />}</span></div>
               <div>
                 <h3>Connect {c.name}</h3>
-                <p className="muted">{c.how}</p>
+                <details>
+                  <summary>Setup instructions for {c.name}</summary>
+                  <p className="muted">{c.how}</p>
+                </details>
                 <div className="ch-how-actions">
-                  <button className="btn btn-primary" onClick={() => go('account', 'profile')}>Link in profile settings <Icon name="arrowr" size={16} /></button>
-                  <button className="btn btn-ghost" onClick={() => toast('We’ll guide you through linking ' + c.name.replace(' (Twitter)', ''))}>Learn more</button>
+                  <Link className="btn btn-primary" href="/account/profile#connected-channels">Link in profile settings <Icon name="arrowr" size={16} /></Link>
                 </div>
               </div>
             </div>

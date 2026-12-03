@@ -1,5 +1,7 @@
 import { HelpPage } from '@/components/pages/Account';
 import { buildMetadata } from '@/lib/seo';
+import { redirect } from 'next/navigation';
+import { POLICY_PATHS } from '@/lib/policyRoutes';
 
 export const metadata = buildMetadata({
   title: 'Help Center & Customer Support',
@@ -9,5 +11,6 @@ export const metadata = buildMetadata({
 
 export default async function HelpSectionPage({ params }) {
   const { section } = await params;
+  if (Object.hasOwn(POLICY_PATHS, section)) redirect(POLICY_PATHS[section]);
   return <HelpPage section={section} />;
 }

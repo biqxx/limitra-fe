@@ -1,4 +1,5 @@
 import { ProductPage } from '@/components/pages/ProductPage';
+import { notFound } from 'next/navigation';
 import {
   JsonLd,
   SITE_NAME,
@@ -17,7 +18,7 @@ function extractImageUrls(product) {
 
 async function getProduct(id) {
   if (!id) return null;
-  return fetchApiJson(`/products/${encodeURIComponent(id)}`, { revalidate: 300 });
+  return fetchApiJson(`/products/${encodeURIComponent(id)}`, { revalidate: 300, requireSuccess: true });
 }
 
 export async function generateMetadata({ params }) {
@@ -25,12 +26,7 @@ export async function generateMetadata({ params }) {
   const product = await getProduct(id);
 
   if (!product) {
-    return buildMetadata({
-      title: 'Product Details',
-      noindex: true,
-      description: 'Explore curated products on Limitra with fast nationwide delivery.',
-      path: `/product/${encodeURIComponent(id)}`,
-    });
+    notFound();
   }
 
   const slugOrId = product.slug || product.id || id;
@@ -70,6 +66,7 @@ export async function generateMetadata({ params }) {
 export default async function ProductRoutePage({ params }) {
   const { id } = await params;
   const product = await getProduct(id);
+  if (!product) notFound();
 
   let jsonLd = null;
   if (product) {

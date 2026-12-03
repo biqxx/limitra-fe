@@ -12,6 +12,7 @@ import { naira, PRODUCTS, CATEGORIES } from '@/lib/data';
 import { getVariants, setVariants, applyStoredVariants } from '@/lib/variantsStore';
 import { cartesianCombos, defaultSku, groupsFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
 import { productsApi, categoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
+import { downloadCsv } from '@/lib/download';
 import { hasPermission } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
 import { Kpi } from '@/components/charts/Charts';
@@ -1184,6 +1185,7 @@ export function AdminOrders() {
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [bulkStatus, setBulkStatus] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   const loadOrders = useCallback(async () => {
     try {
@@ -1203,14 +1205,39 @@ export function AdminOrders() {
 
   const tabs = ['All', ...ORDER_STATUSES];
   const O = orders;
-  let list = O.filter(o => (status === 'All' || o.status === status) && (!q || String(o.id).toLowerCase().includes(q.toLowerCase()) || (o.customer || '').toLowerCase().includes(q.toLowerCase())));
-  list = [...list].sort((a, b) => {
+  const matchesOrder = (o) => (status === 'All' || o.status === status) && (!q || String(o.id).toLowerCase().includes(q.toLowerCase()) || (o.customer || '').toLowerCase().includes(q.toLowerCase()));
+  const sortOrder = (a, b) => {
     if (sort === 'total-high') return b.total - a.total;
     if (sort === 'total-low') return a.total - b.total;
     if (sort === 'items') return b.itemCount - a.itemCount;
     if (sort === 'oldest') return new Date(a.date) - new Date(b.date);
     return new Date(b.date) - new Date(a.date);
-  });
+  };
+  const list = O.filter(matchesOrder).sort(sortOrder);
+  const exportOrders = async () => {
+    setExporting(true);
+    try {
+      const rows = [];
+      let page = 1;
+      let lastPage;
+      do {
+        const response = await adminOrdersApi.list({ page, per_page: 100, status: status === 'All' ? undefined : status });
+        rows.push(...response.items.map(normalizeAdminOrder));
+        lastPage = response.pagination.last_page;
+        page++;
+      } while (page <= lastPage);
+      downloadCsv([
+        ['Order ID', 'Order number', 'Customer', 'Status', 'Payment status', 'Date', 'Items', 'Total'],
+        ...rows.filter(matchesOrder).sort(sortOrder).map((order) => [
+          order.id, order.raw.number, order.customer, order.status, order.paymentStatus, order.date, order.itemCount, order.total,
+        ]),
+      ], 'limitra-orders.csv');
+    } catch (error) {
+      toast(messageFrom(error));
+    } finally {
+      setExporting(false);
+    }
+  };
   const { shown: oShown, pagerProps: oPager } = usePager(list, q + status + sort);
   const toggleSelected = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const pageAllSelected = oShown.length > 0 && oShown.every(o => selected.has(o.id));
@@ -1272,7 +1299,7 @@ export function AdminOrders() {
   return (
     <>
       <AdmHead title="Orders" sub={`${O.length} total orders`}>
-        <button className="adm-btn ghost"><Icon name="download" size={15} /> Export CSV</button>
+        <button className="adm-btn ghost" onClick={exportOrders} disabled={exporting}><Icon name="download" size={15} /> {exporting ? 'Exporting…' : 'Export filtered CSV'}</button>
       </AdmHead>
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search order # or customer…" value={q} onChange={e => setQ(e.target.value)} /></div>

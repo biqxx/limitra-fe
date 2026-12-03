@@ -1,5 +1,7 @@
 'use client';
 
+import { downloadBlob } from '@/lib/download';
+
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import {
@@ -123,12 +125,18 @@ export function AdminCareers() {
                   <td className="muted">{it.job?.title || `Job #${it.job_id}`}</td>
                   <td><span className="adm-pill info">{it.status || 'pending'}</span></td>
                   <td className="muted">{it.created_at ? String(it.created_at).slice(0, 10) : '—'}</td>
-                  <td>{canManage && (
+                  <td>
                     <div className="adm-rowact">
-                      <button title="Download CV" onClick={() => window.open(adminCareersApi.applicationCvUrl(it.id), '_blank', 'noopener')}><Icon name="download" size={15} /></button>
-                      <button title="Shortlist" onClick={async () => { try { await adminCareersApi.updateApplicationStatus(it.id, { status: 'shortlisted' }); addToast('Shortlisted'); load(); } catch (e) { addToast(messageFrom(e)); } }}><Icon name="check" size={15} /></button>
+                      <button title="Download CV" onClick={async () => {
+                        try {
+                          const cv = await adminCareersApi.downloadApplicationCv(it.id);
+                          const ext = cv.type === 'application/msword' ? 'doc' : cv.type.includes('officedocument') ? 'docx' : 'pdf';
+                          downloadBlob(cv, `application-${it.id}-cv.${ext}`);
+                        } catch (error) { addToast(messageFrom(error)); }
+                      }}><Icon name="download" size={15} /></button>
+                      {canManage && <button title="Shortlist" onClick={async () => { try { await adminCareersApi.updateApplicationStatus(it.id, { status: 'shortlisted' }); addToast('Shortlisted'); load(); } catch (e) { addToast(messageFrom(e)); } }}><Icon name="check" size={15} /></button>}
                     </div>
-                  )}</td>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -173,13 +181,29 @@ export function AdminQueues() {
   const [status, setStatus] = useState(null);
   const [failed, setFailed] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [cursor, setCursor] = useState(null);
+  const [failureError, setFailureError] = useState('');
+  const [loadingJobs, setLoadingJobs] = useState(false);
+
+  const loadJobs = useCallback(async (startingAt) => {
+    setLoadingJobs(true);
+    setFailureError('');
+    try {
+      const result = await adminQueuesApi.failed({ starting_at: startingAt });
+      setFailed((current) => startingAt == null ? asList(result) : [...current, ...asList(result)]);
+      setCursor(result.next_starting_at ?? null);
+    } catch (error) {
+      setFailureError(messageFrom(error));
+    } finally {
+      setLoaded(true);
+      setLoadingJobs(false);
+    }
+  }, []);
 
   const load = useCallback(async () => {
-    const [sRes, fRes] = await Promise.allSettled([adminQueuesApi.status(), adminQueuesApi.failed({ per_page: 100 })]);
+    const [sRes] = await Promise.allSettled([adminQueuesApi.status(), loadJobs()]);
     if (sRes.status === 'fulfilled') setStatus(sRes.value);
-    if (fRes.status === 'fulfilled') setFailed(asList(fRes.value));
-    setLoaded(true);
-  }, []);
+  }, [loadJobs]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
@@ -189,7 +213,7 @@ export function AdminQueues() {
   return (
     <>
       <AdmHead title="Queue Monitor" sub="Inspect background worker queues and retry failed jobs.">
-        <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
+        <button className="adm-btn ghost" disabled={loadingJobs} onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
       {status && (
         <div className="adm-note" style={{ marginBottom: 16 }}>
@@ -199,17 +223,17 @@ export function AdminQueues() {
       <div className="panel" style={{ padding: 0 }}>
         <div className="adm-table-wrap">
           <table className="adm-table">
-            <thead><tr><th>Job ID</th><th>Queue</th><th>Exception</th><th>Failed at</th><th></th></tr></thead>
+            <thead><tr><th>Job ID</th><th>Queue</th><th>Job</th><th>Failed at</th><th></th></tr></thead>
             <tbody>
               {!loaded ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading failed jobs…</td></tr>
-              ) : shown.length === 0 ? (
+              ) : shown.length === 0 && !failureError ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No failed jobs.</td></tr>
               ) : shown.map((j) => (
                 <tr key={j.id || j.uuid}>
                   <td><b>#{j.id || j.uuid}</b></td>
                   <td className="muted">{j.queue || 'default'}</td>
-                  <td className="muted" style={{ maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.exception || j.payload || '—'}</td>
+                  <td className="muted">{j.name || '—'}</td>
                   <td className="muted">{j.failed_at ? String(j.failed_at).slice(0, 19) : '—'}</td>
                   <td>{canRetry && (
                     <div className="adm-rowact">
@@ -221,6 +245,8 @@ export function AdminQueues() {
             </tbody>
           </table>
           <Pager {...pagerProps} />
+          {failureError && <p role="alert" style={{ padding: 16 }}>{failureError}</p>}
+          {cursor !== null && <button className="adm-btn ghost" style={{ margin: 16 }} disabled={loadingJobs} onClick={() => loadJobs(cursor)}>{loadingJobs ? 'Loading…' : 'Load older failed jobs'}</button>}
         </div>
       </div>
     </>

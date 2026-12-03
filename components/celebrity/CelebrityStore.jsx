@@ -40,7 +40,7 @@ const CS_STATUS_UPDATE_OPTIONS = ['processing', 'shipped', 'in_transit', 'delive
 export const CS_NAV = [
   ['Overview', [['dashboard', 'Dashboard', 'grid']]],
   ['Sales', [['orders', 'Orders', 'cart'], ['products', 'Products', 'bag'], ['inventory', 'Inventory', 'package'], ['customers', 'Customers', 'user'], ['messages', 'Messages', 'chat']]],
-  ['Growth', [['analytics', 'Analytics', 'spark'], ['promotion', 'Promotion', 'gift'], ['reviews', 'Reviews', 'star']]],
+  ['Growth', [['analytics', 'Analytics', 'spark'], ['reviews', 'Reviews', 'star']]],
   ['Finance', [['earnings', 'Earnings', 'dollar'], ['withdrawals', 'Withdrawals', 'wallet'], ['transactions', 'Transactions', 'list']]],
   ['Store', [['storefront', 'Storefront', 'store'], ['settings', 'Store Settings', 'lock']]],
 ];

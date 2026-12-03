@@ -1,4 +1,5 @@
 'use client';
+import { POLICY_PATHS } from '@/lib/policyRoutes';
 /* LIMITRA chrome, header, mega menu, mini-cart, footer, mobile nav — ported from legacy/chrome.jsx */
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -794,7 +795,7 @@ Fast nationwide delivery.</p>
       </div>
       <div className="foot-bottom wrap">
         <span>© 2026 Limitra Ltd. All rights reserved.</span>
-        <span className="row" style={{ gap: 20 }}><Link href="/help/privacy">Privacy</Link><Link href="/help/terms">Terms</Link><Link href="/help/cookies">Cookies</Link></span>
+        <span className="row" style={{ gap: 20 }}><Link href={POLICY_PATHS.privacy}>Privacy</Link><Link href={POLICY_PATHS.terms}>Terms</Link><Link href={POLICY_PATHS.cookies}>Cookies</Link></span>
       </div>
     </footer>);
 

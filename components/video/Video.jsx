@@ -29,7 +29,6 @@ export const VIDEOS = [
   { id: 'v9', title: 'Flash Sale, Don’t Miss Out', desc: 'Up to 40% off this week only.', cat: 'Promo', dur: '0:30', views: 71200, likes: 6240, vertical: true, products: [] },
 ];
 
-const VID_CATS = ['All', 'Demos', 'Unboxing', 'Reviews', 'How-to', 'Lookbook', 'Brand', 'Promo'];
 export const fmtViews = (n) => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'K' : '' + n;
 export const fmtDuration = (secs) => {
   const s = Math.max(0, Math.round(Number(secs) || 0));
@@ -301,25 +300,31 @@ export function VideosPage() {
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [cat, setCat] = useState('All');
+  const [categories, setCategories] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [error, setError] = useState(false);
   const [modal, setModal] = useState(null);
   const [reels, setReels] = useState(null);
 
   useEffect(() => {
     let active = true;
-    videosApi.list({ per_page: 50 })
+    videosApi.list({ per_page: 24, page, category: cat === 'All' ? undefined : cat })
       .then((res) => {
         if (!active) return;
         const items = res?.items ?? res?.data?.items ?? res?.data ?? [];
         const mapped = Array.isArray(items) ? items.map(normalizeVideo).filter(Boolean) : [];
         setVideos(mapped);
+        setPages(res?.pagination?.last_page ?? 1);
+        setCategories(res?.categories ?? []);
       })
-      .catch(() => {})
+      .catch(() => { if (active) setError(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [cat, page]);
 
-  const cats = ['All', ...new Set([...VID_CATS.slice(1), ...videos.map(v => v.cat).filter(Boolean)])];
-  const list = cat === 'All' ? videos : videos.filter(v => v.cat === cat);
+  const cats = ['All', ...new Set([...categories, ...videos.map(v => v.cat).filter(Boolean)])];
+  const changePage = (value) => { setLoading(true); setError(false); setPage(value); };
   const reelCount = videos.filter(v => v.vertical).length || videos.length;
   return (
     <div className="page page-fade">
@@ -336,21 +341,43 @@ export function VideosPage() {
       </section>
       <div className="wrap">
         <div className="vcat-tabs">
-          {cats.map(c => <button key={c} className={'vcat-tab' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>{c}</button>)}
+          {cats.map(c => <button key={c} className={'vcat-tab' + (cat === c ? ' on' : '')} onClick={() => { if (c !== cat) { setCat(c); changePage(1); } }}>{c}</button>)}
         </div>
         {loading ? (
           <div className="page-loader" style={{ minHeight: '35vh' }}><div className="page-loader-spinner" /><span>Loading videos…</span></div>
-        ) : list.length === 0 ? (
+        ) : error ? (
+          <p role="alert">Videos could not be loaded. Refresh the page to try again.</p>
+        ) : videos.length === 0 ? (
           <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>No videos available yet.</p>
         ) : (
           <div className="vgrid">
-            {list.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
+            {videos.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
           </div>
+        )}
+        {pages > 1 && (
+          <nav className="row" style={{ gap: 12, justifyContent: 'center', margin: '20px 0' }} aria-label="Video pages">
+            <button className="btn btn-outline" disabled={loading || page <= 1} onClick={() => changePage(page - 1)}>Previous</button>
+            <span>Page {page} of {pages}</span>
+            <button className="btn btn-outline" disabled={loading || page >= pages} onClick={() => changePage(page + 1)}>Next</button>
+          </nav>
         )}
       </div>
       {modal && <VideoModal video={modal} onClose={() => setModal(null)} />}
       {reels && <ReelsFeed videos={videos} startId={reels.start} onClose={() => setReels(null)} />}
     </div>
+  );
+}
+
+export function VideoDetail({ record }) {
+  const video = normalizeVideo(record);
+  return (
+    <section className="wrap sec">
+      <h1>{video.title}</h1>
+      <VideoStage video={video} />
+      {video.desc && <p>{video.desc}</p>}
+      <VideoProductTags ids={video.products} />
+      <VideoShare video={video} />
+    </section>
   );
 }
 

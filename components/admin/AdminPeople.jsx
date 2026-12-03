@@ -474,6 +474,8 @@ export function AdminAffiliates() {
   const [selComms, setSelComms] = useState([]);
   const [appDetail, setAppDetail] = useState(null);
   const [newRes, setNewRes] = useState(null);
+  const [payout, setPayout] = useState(null);
+  const [settling, setSettling] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState(null);
   const [invite, setInvite] = useState(false);
@@ -550,13 +552,13 @@ export function AdminAffiliates() {
   const filteredRows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return activeRows.filter(item => {
-      const st = String(item.status || 'active').toLowerCase();
+      const st = String(item.payment_status && section === 'commissions' ? item.payment_status : item.status || 'active').toLowerCase();
       if (tab !== 'all' && st !== tab) return false;
       if (!needle) return true;
       const text = `${item.user?.name || ''} ${item.user?.email || ''} ${item.name || ''} ${item.email || ''} ${item.code || ''} ${item.channel || ''}`.toLowerCase();
       return text.includes(needle);
     });
-  }, [activeRows, q, tab]);
+  }, [activeRows, q, section, tab]);
 
   const { shown, pagerProps } = usePager(filteredRows, q + tab + section);
 
@@ -592,7 +594,30 @@ export function AdminAffiliates() {
 
   const tabs = section === 'partners'
     ? ['all', 'active', 'suspended']
-    : ['all', 'pending', 'approved', 'rejected'];
+    : section === 'commissions' || section === 'withdrawals'
+      ? ['all', 'pending', 'approved', 'paid', 'rejected', ...(section === 'withdrawals' ? ['processing'] : [])]
+      : ['all', 'pending', 'approved', 'rejected'];
+
+  const selectedCommissions = commissions.filter((commission) => selComms.includes(commission.id));
+  const canApproveCommissions = selectedCommissions.every((commission) => ['pending', 'rejected'].includes(commission.payment_status));
+  const canPayCommissions = selectedCommissions.every((commission) => commission.payment_status === 'approved');
+
+  async function settleWithdrawal(event) {
+    event.preventDefault();
+    const reference = payout.reference.trim();
+    if (!reference || settling) return;
+    setSettling(true);
+    try {
+      await adminAffiliatesApi.markPaidWithdrawal(payout.id, { provider_reference: reference });
+      setPayout(null);
+      addToast('Withdrawal marked paid');
+      await loadAll();
+    } catch (error) {
+      setPayout((current) => ({ ...current, error: messageFrom(error) }));
+    } finally {
+      setSettling(false);
+    }
+  }
 
   return (
     <>
@@ -712,11 +737,11 @@ export function AdminAffiliates() {
                           {st === 'approved' && (
                             <>
                               <button title="Start processing" onClick={() => act(() => adminAffiliatesApi.startProcessingWithdrawal(wd.id), 'Withdrawal processing started')}><Icon name="refresh" size={15} /></button>
-                              <button title="Mark paid" onClick={() => act(() => adminAffiliatesApi.markPaidWithdrawal(wd.id), 'Marked as paid')}><Icon name="dollar" size={15} /></button>
+                              <button title="Mark paid" onClick={() => setPayout({ id: wd.id, reference: '' })}><Icon name="dollar" size={15} /></button>
                             </>
                           )}
                           {st === 'processing' && (
-                            <button title="Mark paid" onClick={() => act(() => adminAffiliatesApi.markPaidWithdrawal(wd.id), 'Marked as paid')}><Icon name="dollar" size={15} /></button>
+                            <button title="Mark paid" onClick={() => setPayout({ id: wd.id, reference: '' })}><Icon name="dollar" size={15} /></button>
                           )}
                         </div>
                       </td>
@@ -733,8 +758,8 @@ export function AdminAffiliates() {
                 <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
                   <small><b>{selComms.length}</b> commission(s) selected</small>
                   <div className="row" style={{ gap: 8 }}>
-                    <button className="adm-btn primary" onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ commission_ids: selComms, status: 'approved' }); setSelComms([]); }, 'Commissions approved')}>Approve selected</button>
-                    <button className="adm-btn ghost" onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ commission_ids: selComms, status: 'paid' }); setSelComms([]); }, 'Commissions marked paid')}>Mark paid</button>
+                    <button className="adm-btn primary" disabled={!canApproveCommissions} onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ ids: selComms, payment_status: 'approved' }); setSelComms([]); }, 'Commissions approved')}>Approve selected</button>
+                    <button className="adm-btn ghost" disabled={!canPayCommissions} onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ ids: selComms, payment_status: 'paid' }); setSelComms([]); }, 'Commissions marked paid')}>Mark paid</button>
                   </div>
                 </div>
               )}
@@ -747,14 +772,14 @@ export function AdminAffiliates() {
                       <td><b>{c.affiliate?.user?.name || c.affiliate?.code || `Affiliate #${c.affiliate_id}`}</b></td>
                       <td className="muted">#{c.order_id || '—'}</td>
                       <td><b>{naira(c.commission_amount ?? c.amount ?? 0)}</b></td>
-                      <td><span className={'adm-pill ' + (c.status === 'paid' || c.status === 'approved' ? 'ok' : c.status === 'rejected' ? 'bad' : 'warn')}>{c.status || 'pending'}</span></td>
+                      <td><span className={'adm-pill ' + (c.payment_status === 'paid' || c.payment_status === 'approved' ? 'ok' : c.payment_status === 'rejected' ? 'bad' : 'warn')}>{c.payment_status || 'Unknown'}</span></td>
                       <td>
                         <div className="adm-rowact">
                           <button title="Inspect" onClick={async () => {
-                            try { const d = await adminAffiliatesApi.getCommission(c.id); addToast(`Commission #${d.id}: ${d.status} (${naira(d.commission_amount ?? 0)})`); }
+                            try { const d = await adminAffiliatesApi.getCommission(c.id); addToast(`Commission #${d.id}: ${d.payment_status} (${naira(d.commission_amount ?? 0)})`); }
                             catch (err) { addToast(messageFrom(err)); }
                           }}><Icon name="eye" size={15} /></button>
-                          {c.status !== 'approved' && <button title="Approve" onClick={() => act(() => adminAffiliatesApi.updateCommission(c.id, { status: 'approved' }), 'Commission approved')}><Icon name="check" size={15} /></button>}
+                          {['pending', 'rejected'].includes(c.payment_status) && <button title="Approve" onClick={() => act(() => adminAffiliatesApi.updateCommission(c.id, { payment_status: 'approved' }), 'Commission approved')}><Icon name="check" size={15} /></button>}
                         </div>
                       </td>
                     </tr>
@@ -814,6 +839,21 @@ export function AdminAffiliates() {
       </div>
 
       {view && <AffiliateDrawer aff={view} onAction={loadAll} onClose={() => setView(null)} />}
+      {payout && (
+        <div className="role-modal-overlay">
+          <form className="role-modal" onSubmit={settleWithdrawal} role="dialog" aria-modal="true" aria-labelledby="payout-heading">
+            <div className="role-modal-h"><h3 id="payout-heading">Mark withdrawal paid</h3></div>
+            <div className="role-modal-b">
+              <label className="adm-field"><span>Payout provider reference</span><input required maxLength={100} disabled={settling} value={payout.reference} onChange={(event) => setPayout({ ...payout, reference: event.target.value, error: '' })} /></label>
+              {payout.error && <p role="alert">{payout.error}</p>}
+            </div>
+            <div className="role-modal-f">
+              <button type="button" className="adm-btn ghost" disabled={settling} onClick={() => setPayout(null)}>Cancel</button>
+              <button className="adm-btn primary" disabled={settling || !payout.reference.trim()}>{settling ? 'Saving…' : 'Mark paid'}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {invite && <InviteAffiliateDrawer onCreated={loadAll} onClose={() => setInvite(false)} />}
       {appDetail && (
         <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setAppDetail(null); }}>

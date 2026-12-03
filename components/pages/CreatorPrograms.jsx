@@ -1,4 +1,5 @@
 'use client';
+import { POLICY_PATHS } from '@/lib/policyRoutes';
 /* Shared building blocks for Limitra's three "creator program" marketing pages
    (AffiliatePage.jsx, MicroStoresPage.jsx, CelebrityStoresPage.jsx) — the
    program-switcher cards, the 90-day performance-tier block, the per-category
@@ -354,7 +355,7 @@ export function CreatorApplyForm({ rateNote = 'Free to join · earn commissions 
         </div>
       </div>
       <button className="btn btn-primary btn-block btn-lg" type="submit" style={{ marginTop: 18 }}>Submit application <Icon name="arrowr" size={18} /></button>
-      <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>By applying you agree to the {termsLabel} <Link href="/help/terms" className="link-btn" style={{ display: 'inline' }}>Terms</Link>.</p>
+      <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>By applying you agree to the {termsLabel} <Link href={POLICY_PATHS.terms} className="link-btn" style={{ display: 'inline' }}>Terms</Link>.</p>
     </form>
   );
 }

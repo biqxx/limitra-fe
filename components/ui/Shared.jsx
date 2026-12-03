@@ -218,13 +218,13 @@ function QuickView({ product, onClose }) {
   );
 }
 
-export function QtyStepper({ value, onChange, size = 'md' }) {
+export function QtyStepper({ value, onChange, size = 'md', min, max }) {
   const pad = size === 'sm' ? '6px' : '9px';
   return (
     <div className="row" style={{ border: '1.5px solid var(--border)', borderRadius: 'var(--r-pill)', overflow: 'hidden', background: 'var(--surface)' }}>
-      <button style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value - 1)} aria-label="decrease"><Icon name="minus" size={16} /></button>
+      <button type="button" disabled={min != null && value <= min} style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value - 1)} aria-label="decrease"><Icon name="minus" size={16} /></button>
       <span style={{ minWidth: 30, textAlign: 'center', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 15 }}>{value}</span>
-      <button style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value + 1)} aria-label="increase"><Icon name="plus" size={16} /></button>
+      <button type="button" disabled={max != null && value >= max} style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value + 1)} aria-label="increase"><Icon name="plus" size={16} /></button>
     </div>
   );
 }
