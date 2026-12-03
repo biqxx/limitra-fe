@@ -2,7 +2,7 @@
 /* LIMITRA store — global cart/wishlist/theme/etc state, ported from legacy/store.jsx.
    Routing changes from a hash router to next/navigation; everything else is unchanged. */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setProducts, unitPriceOf } from '@/lib/data';
 import { applyStoredVariants } from '@/lib/variantsStore';
 import { groupsFromFlatVariants, stockMapFromFlatVariants, imageMapFromFlatVariants } from '@/lib/variants';
@@ -52,8 +52,7 @@ function defaultVariantFor(product) {
 export function StoreProvider({ children }) {
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const route = useMemo(() => parseRoute(pathname, searchParams), [pathname, searchParams]);
+  const route = useMemo(() => parseRoute(pathname), [pathname]);
 
   const [theme, setTheme] = useState('light');
   /* guest cart/wishlist — localStorage-backed. Once signed in, the backend cart
@@ -434,19 +433,18 @@ export function StoreProvider({ children }) {
 
       if (!_catalogPromise || force) {
         _catalogPromise = Promise.all([
-          categoriesApi.list().catch(() => []),
+          categoriesApi.list(),
           (async () => {
-            const firstRes = await productsApi.list({ per_page: 100, page: 1, summary: 1 }).catch(() => null);
             const extract = (r) => (Array.isArray(r) ? r : r?.items || r?.data?.items || r?.data || []);
-            const firstItems = extract(firstRes);
-            const lastPage = Math.min(Number(firstRes?.pagination?.last_page ?? firstRes?.data?.pagination?.last_page) || 1, 20);
-            if (lastPage <= 1) return firstItems;
-            const rest = await Promise.all(
-              Array.from({ length: lastPage - 1 }, (_, i) =>
-                productsApi.list({ per_page: 100, page: i + 2, summary: 1 }).then(extract).catch(() => [])
-              )
-            );
-            return [firstItems, ...rest].flat();
+            const fetchPage = (page) => productsApi.list({ per_page: 100, page, summary: 1 });
+            const firstRes = await fetchPage(1);
+            const products = [...extract(firstRes)];
+            const lastPage = Number(firstRes?.pagination?.last_page ?? firstRes?.data?.pagination?.last_page) || 1;
+            for (let page = 2; page <= lastPage; page += 5) {
+              const batch = await Promise.all(Array.from({ length: Math.min(5, lastPage - page + 1) }, (_, i) => fetchPage(page + i)));
+              products.push(...batch.flatMap(extract));
+            }
+            return products;
           })(),
         ]).finally(() => { _catalogPromise = null; });
       }
@@ -554,12 +552,12 @@ export function StoreProvider({ children }) {
       if (id) {
         const updated = await addressesApi.update(id, payload);
         const merged = { id, ...payload, ...updated };
-        setAddresses(list => list.map(a => a.id === id ? merged : (payload.is_default ? { ...a, is_default: false } : a)));
+        setAddresses(list => list.map(a => a.id === id ? merged : (merged.is_default && a.type === merged.type ? { ...a, is_default: false } : a)));
         toast('Address updated');
         return merged;
       }
       const created = await addressesApi.create(payload);
-      setAddresses(list => payload.is_default ? [...list.map(a => ({ ...a, is_default: false })), created] : [...list, created]);
+      setAddresses(list => created.is_default ? [...list.map(a => a.type === created.type ? { ...a, is_default: false } : a), created] : [...list, created]);
       toast('Address added');
       return created;
     } catch (e) {
@@ -579,7 +577,10 @@ export function StoreProvider({ children }) {
   const setPrimaryAddress = useCallback(async (id) => {
     try {
       await addressesApi.setDefault(id);
-      setAddresses(list => list.map(a => ({ ...a, is_default: a.id === id })));
+      setAddresses(list => {
+        const target = list.find(a => a.id === id);
+        return target ? list.map(a => a.type === target.type ? { ...a, is_default: a.id === id } : a) : list;
+      });
       toast('Default address updated');
     } catch (e) {
       toast(messageFrom(e), 'error');

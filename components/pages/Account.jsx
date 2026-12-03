@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Account, Wishlist, Order Tracking, Help — ported from legacy/pages-account.jsx */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useState, useEffect, useRef } from 'react';
 import { DEFAULT_FAQS, HELP_FAQ_SLUG, parseHelpFaq } from '@/lib/helpFaq';
 import { Icon } from '@/components/icons/Icon';
@@ -1363,6 +1364,7 @@ export function TrackingPage({ id }) {
 
 /* ---------------- HELP CENTER ---------------- */
 export function HelpPage({ section }) {
+  const copy = usePageCopy('help');
   const { go, toast, isAuthenticated } = useStore();
   const [open, setOpen] = useState(0);
   const [faqs, setFaqs] = useState(DEFAULT_FAQS);
@@ -1400,32 +1402,37 @@ export function HelpPage({ section }) {
     }
   }, [section]);
   const cats = [
-    ['package', 'Orders & delivery', 'Track, change or cancel orders'],
-    ['refresh', 'Returns & refunds', 'Return an item, refund status'],
-    ['card', 'Payments', 'Methods, promo codes, billing'],
-    ['user', 'Account', 'Login, profile, security'],
-    ['shield', 'Buyer protection', 'How you’re covered'],
-    ['store', 'Selling on Limitra', 'Become a verified seller'],
+    ['package', 'Orders', copy("cats.orders-delivery"), copy("cats.track-change-or-cancel-orders")],
+    ['refresh', 'Returns', copy("cats.returns-refunds"), copy("cats.return-an-item-refund-status")],
+    ['card', 'Payments', copy("cats.payments"), copy("cats.methods-promo-codes-billing")],
+    ['user', 'Account', copy("cats.account"), copy("cats.login-profile-security")],
+    ['shield', 'Buyer', copy("cats.buyer-protection"), copy("cats.how-you-re-covered")],
+    ['store', 'Selling', copy("cats.selling-on-limitra"), copy("cats.become-a-verified-seller")],
+  ];
+  const contact = [
+    ['headset', 'live-support', 'chat-description', 'start-chat', startChat],
+    ['mail', 'email-us', 'email-description', 'send-email', () => { window.location.href = 'mailto:support@limitra.com.ng'; }],
+    ['phone', 'call-us', 'phone-description', 'call-now', () => { window.location.href = 'tel:+234700546487'; }],
   ];
   return (
     <div className="page page-fade">
       <div className="help-hero">
         <div className="wrap" style={{ textAlign: 'center' }}>
-          <span className="badge badge-soft" style={{ marginBottom: 16 }}><Icon name="headset" size={14} /> Help Center</span>
-          <h1 style={{ fontSize: 38, marginBottom: 10 }}>How can we help?</h1>
-          <p className="muted" style={{ fontSize: 16, marginBottom: 24 }}>Search our knowledge base or browse popular topics below.</p>
+          <span className="badge badge-soft" style={{ marginBottom: 16 }}><Icon name="headset" size={14} />{" " + copy("help-center")}</span>
+          <h1 style={{ fontSize: 38, marginBottom: 10 }}>{copy("how-can-we-help")}</h1>
+          <p className="muted" style={{ fontSize: 16, marginBottom: 24 }}>{copy("search-our-knowledge-base-or-browse-popular")}</p>
           <div className="help-search">
             <Icon name="search" size={20} className="muted" />
-            <input className="sb-input" placeholder="Search help articles…" value={q} onChange={e => setQ(e.target.value)} />
-            <button className="sb-btn" type="button" onClick={() => document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' })}>Search</button>
+            <input className="sb-input" placeholder={copy("placeholder.search-help-articles")} value={q} onChange={e => setQ(e.target.value)} />
+            <button className="sb-btn" type="button" onClick={() => document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' })}>{copy("search")}</button>
           </div>
         </div>
       </div>
 
       <div className="wrap">
         <div className="help-cats">
-          {cats.map(([ic, t, sub]) => (
-            <button key={t} className="help-cat card" onClick={() => { setQ(t.split(' ')[0]); document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' }); }}>
+          {cats.map(([ic, keyword, t, sub]) => (
+            <button key={ic} className="help-cat card" onClick={() => { setQ(keyword); document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' }); }}>
               <span className="help-cat-ic"><Icon name={ic} size={22} /></span>
               <b>{t}</b><small className="muted">{sub}</small>
             </button>
@@ -1433,8 +1440,8 @@ export function HelpPage({ section }) {
         </div>
 
         <div className="help-faq" id="help-faq">
-          <h2 style={{ fontSize: 26, marginBottom: 6, textAlign: 'center' }}>Frequently asked questions</h2>
-          <p className="muted" style={{ textAlign: 'center', marginBottom: 30 }}>Quick answers to the questions we hear most.</p>
+          <h2 style={{ fontSize: 26, marginBottom: 6, textAlign: 'center' }}>{copy("frequently-asked-questions")}</h2>
+          <p className="muted" style={{ textAlign: 'center', marginBottom: 30 }}>{copy("quick-answers-to-the-questions-we-hear")}</p>
           <div className="faq-list">
             {faqs.filter(([qq, a]) => !q.trim() || qq.toLowerCase().includes(q.toLowerCase()) || a.toLowerCase().includes(q.toLowerCase())).map(([qq, a], i) => (
               <div key={i} className={'faq-item' + (open === i ? ' open' : '')}>
@@ -1449,11 +1456,11 @@ export function HelpPage({ section }) {
         </div>
 
         <div className="help-contact" id="help-contact">
-          {[['headset', '24/7 support', 'Chat with our team any time', 'Start chat', startChat], ['mail', 'Email us', 'support@limitra.com.ng · replies in 2 hrs', 'Send email', () => { window.location.href = 'mailto:support@limitra.com.ng'; }], ['phone', 'Call us', '+234 700 LIMITRA · 8am–8pm', 'Call now', () => { window.location.href = 'tel:+234700546487'; }]].map(([ic, t, sub, cta, onClick]) => (
-            <div key={t} className="contact-card card">
+          {contact.map(([ic, t, sub, cta, onClick]) => (
+            <div key={ic} className="contact-card card">
               <span className="contact-ic"><Icon name={ic} size={22} /></span>
-              <b>{t}</b><small className="muted">{sub}</small>
-              <button className="btn btn-outline btn-sm" style={{ marginTop: 12 }} onClick={onClick}>{cta}</button>
+              <b>{copy(`contact.${t}`)}</b><small className="muted">{copy(`contact.${sub}`)}</small>
+              <button className="btn btn-outline btn-sm" style={{ marginTop: 12 }} onClick={onClick}>{copy(`contact.${cta}`)}</button>
             </div>
           ))}
         </div>

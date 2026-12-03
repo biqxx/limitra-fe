@@ -3,6 +3,7 @@
    legacy/admin-sections.jsx. `window.admToast` calls replaced with `useAdminToast()`. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HelpFaqEditor } from './HelpFaqEditor';
+import { StaticPagesEditor } from './StaticPagesEditor';
 import { downloadBlob } from '@/lib/download';
 import { Icon } from '@/components/icons/Icon';
 import { adminRolesApi, adminUsersApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
@@ -361,11 +362,12 @@ export function AdminCMS() {
         {canReadCms && <button className={'adm-chip' + (tab === 'cards' ? ' on' : '')} onClick={() => setTab('cards')}>Home Cards (4)</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'auth' ? ' on' : '')} onClick={() => setTab('auth')}>Sign-In Modal</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'faq' ? ' on' : '')} onClick={() => setTab('faq')}>FAQ</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'pages' ? ' on' : '')} onClick={() => setTab('pages')}>Static pages</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'content' ? ' on' : '')} onClick={() => setTab('content')}>Content ({entries.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'blog' ? ' on' : '')} onClick={() => setTab('blog')}>Blog posts ({posts.length})</button>}
         {canReadMedia && <button className={'adm-chip' + (tab === 'media' ? ' on' : '')} onClick={() => setTab('media')}>Media ({media.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'newsletter' ? ' on' : '')} onClick={() => setTab('newsletter')}>Newsletter ({subscribers.length})</button>}
-        {tab !== 'hero' && tab !== 'cards' && tab !== 'auth' && tab !== 'faq' && (
+        {tab !== 'hero' && tab !== 'cards' && tab !== 'auth' && tab !== 'faq' && tab !== 'pages' && (
           <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
             <Icon name="search" size={15} className="muted" />
             <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
@@ -373,7 +375,9 @@ export function AdminCMS() {
         )}
       </div>
 
-      {tab === 'faq' ? (
+      {tab === 'pages' ? (
+        <StaticPagesEditor canManage={canManageCms} />
+      ) : tab === 'faq' ? (
         <HelpFaqEditor canManage={canManageCms} />
       ) : tab === 'hero' ? (
         <div style={{ display: 'grid', gap: 16 }}>

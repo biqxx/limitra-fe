@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, MicroStores (public marketing/landing page) */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Placeholder } from '@/components/ui/Shared';
@@ -7,35 +8,46 @@ import { MICROSTORES } from '@/lib/microstoresData';
 import { MICROSTORE_TIERS, MICROSTORE_RATES, COMMISSION_CATEGORIES, STORE_ADVANTAGE, ORDERS_COUNT_YES, ORDERS_COUNT_NO } from '@/lib/creatorPrograms';
 import { CreatorProgramSwitcher, PerformanceTierBlock, CommissionTable, WhichOrdersCount, ApplySection } from '@/components/pages/CreatorPrograms';
 
-const MS_TRUST = [
-  ['package', 'No inventory required'],
-  ['truck', 'Products, delivery & returns handled by Limitra'],
-  ['dollar', 'Earn on delivered sales'],
-  ['spark', 'AI content tools for your store'],
-];
 
-const MS_STEPS = [
-  ['store', 'Create your store', 'Pick a name and claim your unique, shareable store URL in seconds.'],
-  ['cart', 'Choose products', 'Pick from millions of products across every category on Limitra.'],
-  ['share', 'Share your store', 'Share one link on WhatsApp, TikTok, Instagram & more.'],
-  ['dollar', 'Earn', 'Get paid out when your orders are successfully delivered.'],
-];
 
-const AFFILIATE_PERKS = ['Share a single product link', 'Earn on tracked sales'];
-const STORE_PERKS = ['Personalized storefront', 'Choose your niche & products', 'AI content studio', 'Track sales & earnings', 'Build your brand'];
+
+
+
+
 
 const FEATURED_STORES = MICROSTORES.slice(0, 4);
 
-const FAQS = [
-  ['How is my commission rate decided?', 'Your rate is based on your qualifying sales within a rolling 90-day period: Creator, Pro Creator or Elite Creator, with the category commission applying on top. Everyone starts at the Creator rate.'],
-  ['What is the rolling 90-day window?', 'Rather than resetting quarterly, your performance is recalculated continuously using your most recent 90 days. Your tier can move up when you hit the next threshold, or down if recent activity falls below it.'],
-  ['Which orders count toward my rank and earnings?', 'Only valid, successfully delivered orders from genuine customers through your approved storefront. Cancelled, refunded, returned, failed, duplicate, self-referred or fraudulent orders do not count and may be reversed.'],
-  ['When is my commission paid?', 'Commission is payable only on valid qualifying orders confirmed by Limitra. Payouts may be held for review, reconciliation, fraud screening or return checks.'],
-  ['Can my rank go down or my account be removed?', 'Yes. Tier is not permanent, it adjusts automatically with your rolling 90-day results. Limitra may also pause or remove partners for fraud, impersonation or other policy violations.'],
-  ['Does it cost anything to join?', 'No. The Limitra MicroStores program is free to join, with no fees and no obligations.'],
-];
+
 
 export function MicroStoresPage() {
+  const copy = usePageCopy('microstores');
+  const MS_TRUST = [
+    ['package', copy("ms_trust.no-inventory-required")],
+    ['truck', copy("ms_trust.products-delivery-returns-handled-by-limitra")],
+    ['dollar', copy("ms_trust.earn-on-delivered-sales")],
+    ['spark', copy("ms_trust.ai-content-tools-for-your-store")],
+  ];
+
+  const MS_STEPS = [
+    ['store', copy("ms_steps.create-your-store"), copy("ms_steps.pick-a-name-and-claim-your-unique")],
+    ['cart', copy("ms_steps.choose-products"), copy("ms_steps.pick-from-millions-of-products-across-every")],
+    ['share', copy("ms_steps.share-your-store"), copy("ms_steps.share-one-link-on-whatsapp-tiktok-instagram")],
+    ['dollar', copy("ms_steps.earn"), copy("ms_steps.get-paid-out-when-your-orders-are")],
+  ];
+
+  const AFFILIATE_PERKS = [copy("affiliate_perks.share-a-single-product-link"), copy("affiliate_perks.earn-on-tracked-sales")];
+
+  const STORE_PERKS = [copy("store_perks.personalized-storefront"), copy("store_perks.choose-your-niche-products"), copy("store_perks.ai-content-studio"), copy("store_perks.track-sales-earnings"), copy("store_perks.build-your-brand")];
+
+  const FAQS = [
+    [copy("faqs.how-is-my-commission-rate-decided"), copy("faqs.your-rate-is-based-on-your-qualifying")],
+    [copy("faqs.what-is-the-rolling-90-day-window"), copy("faqs.rather-than-resetting-quarterly-your-performance-is")],
+    [copy("faqs.which-orders-count-toward-my-rank-and"), copy("faqs.only-valid-successfully-delivered-orders-from-genuine")],
+    [copy("faqs.when-is-my-commission-paid"), copy("faqs.commission-is-payable-only-on-valid-qualifying")],
+    [copy("faqs.can-my-rank-go-down-or-my"), copy("faqs.yes-tier-is-not-permanent-it-adjusts")],
+    [copy("faqs.does-it-cost-anything-to-join"), copy("faqs.no-the-limitra-microstores-program-is-free")],
+  ];
+
   const { go } = useStore();
 
   return (
@@ -44,12 +56,12 @@ export function MicroStoresPage() {
       <section className="ms-hero">
         <div className="wrap ms-hero-grid">
           <div className="ms-hero-copy">
-            <span className="badge badge-soft">Limitra MicroStores™</span>
-            <h1>Become a Limitra<br /><span className="hl">MicroStore Partner</span></h1>
-            <p>Curate products, share your own storefront and earn on every delivered sale. Limitra still handles inventory, pricing, checkout, payment, fulfillment and returns&hellip; you just build the audience. Earn <b>commissions</b> on valid orders.</p>
+            <span className="badge badge-soft">{copy("limitra-microstorestm")}</span>
+            <h1>{copy("become-a-limitra")}<br /><span className="hl">{copy("microstore-partner")}</span></h1>
+            <p>{copy("curate-products-share-your-own-storefront-and") + " "}<b>{copy("commissions")}</b>{" " + copy("on-valid-orders")}</p>
             <div className="hero-cta">
-              <button className="btn btn-accent btn-lg" onClick={() => go('startMicrostore')}>Become a MicroStore Partner <Icon name="arrowr" size={18} /></button>
-              <button className="btn btn-ghost-light btn-lg" onClick={() => go('microstoresExplore')}>Explore MicroStores</button>
+              <button className="btn btn-accent btn-lg" onClick={() => go('startMicrostore')}>{copy("become-a-microstore-partner") + " "}<Icon name="arrowr" size={18} /></button>
+              <button className="btn btn-ghost-light btn-lg" onClick={() => go('microstoresExplore')}>{copy("explore-microstores")}</button>
             </div>
             <div className="ms-hero-trust">
               {MS_TRUST.map(([ic, label]) => (
@@ -70,16 +82,16 @@ export function MicroStoresPage() {
       <section className="sec" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head" style={{ maxWidth: 680 }}>
-            <span className="eyebrow">The MicroStores advantage</span>
-            <h2>More than commissions. It&rsquo;s your brand.</h2>
-            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>With Limitra MicroStores, you get the tools, support and flexibility to turn your audience into a thriving online business. Not just a link.</p>
+            <span className="eyebrow">{copy("the-microstores-advantage")}</span>
+            <h2>{copy("more-than-commissions-it-s-your-brand")}</h2>
+            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("with-limitra-microstores-you-get-the-tools")}</p>
           </div>
           <div className="aff-perks five">
-            {STORE_ADVANTAGE.map(([ic, t, b]) => (
+            {STORE_ADVANTAGE.map(([ic, t], index) => (
               <div key={t} className="aff-perk card">
                 <span className="aff-perk-ic"><Icon name={ic} size={20} /></span>
-                <b>{t}</b>
-                <p className="muted">{b}</p>
+                <b>{copy(`advantages.title-${index + 1}`)}</b>
+                <p className="muted">{copy(`advantages.description-${index + 1}`)}</p>
               </div>
             ))}
           </div>
@@ -92,8 +104,8 @@ export function MicroStoresPage() {
       <section className="sec" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head">
-            <span className="eyebrow">How it works</span>
-            <h2>From idea to income in four steps</h2>
+            <span className="eyebrow">{copy("how-it-works")}</span>
+            <h2>{copy("from-idea-to-income-in-four-steps")}</h2>
           </div>
           <div className="aff-steps">
             {MS_STEPS.map(([ic, t, b], i) => (
@@ -112,30 +124,30 @@ export function MicroStoresPage() {
       <section className="sec" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head">
-            <span className="eyebrow">Two ways to earn</span>
-            <h2>Affiliate <span className="hl">vs</span> MicroStore Partner</h2>
-            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>An Affiliate promotes individual product links. A MicroStore Partner builds and promotes an actual storefront — Limitra still controls inventory, pricing, checkout, payment, fulfillment, logistics and returns.</p>
+            <span className="eyebrow">{copy("two-ways-to-earn")}</span>
+            <h2>{copy("affiliate") + " "}<span className="hl">{copy("vs")}</span>{" " + copy("microstore-partner-2")}</h2>
+            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("an-affiliate-promotes-individual-product-links-a")}</p>
           </div>
           <div className="ms-compare">
             <div className="ms-compare-card plain">
               <div className="ms-compare-top">
                 <span className="ms-compare-ic"><Icon name="share" size={20} /></span>
-                <div><b>Affiliate</b><p>Shares a product link. Earns on tracked sales.</p></div>
+                <div><b>{copy("affiliate-2")}</b><p>{copy("shares-a-product-link-earns-on-tracked")}</p></div>
               </div>
-              <div className="ms-url-pill"><span>limitra.com.ng/product/123</span><Icon name="copy" size={15} /></div>
+              <div className="ms-url-pill"><span>{copy("limitra-com-ng-product-123")}</span><Icon name="copy" size={15} /></div>
               <div className="ms-check-list">
                 {AFFILIATE_PERKS.map(p => <span key={p}><Icon name="check" size={13} stroke={3} /> {p}</span>)}
               </div>
             </div>
 
-            <span className="ms-vs-badge">VS</span>
+            <span className="ms-vs-badge">{copy("vs-2")}</span>
 
             <div className="ms-compare-card highlight">
               <div className="ms-compare-top">
                 <span className="ms-compare-ic"><Icon name="store" size={20} /></span>
-                <div><b>MicroStore Partner</b><p>Operates a personalized Limitra storefront, builds an audience, promotes products, and earns from sales.</p></div>
+                <div><b>{copy("microstore-partner-3")}</b><p>{copy("operates-a-personalized-limitra-storefront-builds-an")}</p></div>
               </div>
-              <div className="ms-url-pill"><span>limitra.com.ng/amara</span><Icon name="copy" size={15} /></div>
+              <div className="ms-url-pill"><span>{copy("limitra-com-ng-amara")}</span><Icon name="copy" size={15} /></div>
               <div className="ms-check-list">
                 {STORE_PERKS.map(p => <span key={p}><Icon name="check" size={13} stroke={3} /> {p}</span>)}
               </div>
@@ -149,22 +161,22 @@ export function MicroStoresPage() {
         <div className="wrap">
           <div className="sec-head">
             <div>
-              <div className="eyebrow">Explore</div>
-              <h2>Featured MicroStores</h2>
+              <div className="eyebrow">{copy("explore")}</div>
+              <h2>{copy("featured-microstores")}</h2>
             </div>
-            <a className="see-all" onClick={() => go('microstoresExplore')} style={{ cursor: 'pointer' }}>See all <Icon name="arrowr" size={15} /></a>
+            <a className="see-all" onClick={() => go('microstoresExplore')} style={{ cursor: 'pointer' }}>{copy("see-all") + " "}<Icon name="arrowr" size={15} /></a>
           </div>
           <div className="ms-stores">
             {FEATURED_STORES.map(s => (
               <div key={s.slug} className="ms-store-card card">
                 <div className="ms-store-head">
                   <span className="ms-store-avatar" style={{ background: s.color }}><Icon name="store" size={18} /></span>
-                  <div><b>{s.name}</b><small>limitra.com.ng/{s.slug}</small></div>
+                  <div><b>{s.name}</b><small>{copy("limitra-com-ng")}{s.slug}</small></div>
                 </div>
                 <div className="ms-store-thumbs">
                   {s.products.slice(0, 4).map(p => <div key={p.id} className="ms-store-thumb"><Placeholder label={p.name.split(' ')[0]} product={{ tint: p.tint }} /></div>)}
                 </div>
-                <button className="btn btn-outline btn-sm btn-block" onClick={() => go('microstore', s.slug)}>View Store <Icon name="arrowr" size={14} /></button>
+                <button className="btn btn-outline btn-sm btn-block" onClick={() => go('microstore', s.slug)}>{copy("view-store") + " "}<Icon name="arrowr" size={14} /></button>
               </div>
             ))}
           </div>
@@ -180,8 +192,8 @@ export function MicroStoresPage() {
       <WhichOrdersCount yes={ORDERS_COUNT_YES} no={ORDERS_COUNT_NO} />
 
       <ApplySection
-        title="Become a Microstore Partner"
-        desc="Apply to join, start at the current category commission on your first valid delivered sale, and climb the tiers as your rolling 90-day performance grows. Fill in the form to get started."
+        title={copy("title.become-a-microstore-partner")}
+        desc={copy("desc.apply-to-join-start-at-the-current")}
         faqs={FAQS}
         apply={{
           rateNote: 'Free to join · commissions on a rolling 90-day basis.',
@@ -196,9 +208,9 @@ export function MicroStoresPage() {
       <section className="sec">
         <div className="wrap">
           <div className="ms-cta">
-            <h2>Ready to become a MicroStore Partner?</h2>
-            <p>It takes a few minutes to set up. Limitra handles inventory, pricing, checkout, payment, fulfillment and returns — you just share your link and earn.</p>
-            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={() => go('startMicrostore')}>Become a MicroStore Partner <Icon name="arrowr" size={18} /></button>
+            <h2>{copy("ready-to-become-a-microstore-partner")}</h2>
+            <p>{copy("it-takes-a-few-minutes-to-set")}</p>
+            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={() => go('startMicrostore')}>{copy("become-a-microstore-partner-2") + " "}<Icon name="arrowr" size={18} /></button>
           </div>
         </div>
       </section>

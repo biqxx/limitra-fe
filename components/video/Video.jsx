@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Video content system: hub, featured, reels feed, player, product videos — ported from legacy/videos.jsx */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useState, useEffect, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -297,6 +298,7 @@ export function ReelsFeed({ onClose, startId, videos }) {
 
 /* ---- Videos hub page ---- */
 export function VideosPage() {
+  const copy = usePageCopy('videos');
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [cat, setCat] = useState('All');
@@ -330,12 +332,12 @@ export function VideosPage() {
     <div className="page page-fade">
       <section className="vhub-hero">
         <div className="wrap">
-          <span className="badge badge-soft" style={{ marginBottom: 14 }}><Icon name="video" size={14} /> Limitra Videos</span>
-          <h1>See it. Love it. Shop it.</h1>
-          <p className="muted">Product demos, unboxings, reviews and how-to guides, tap any product tag to shop while you watch.</p>
+          <span className="badge badge-soft" style={{ marginBottom: 14 }}><Icon name="video" size={14} />{" " + copy("limitra-videos")}</span>
+          <h1>{copy("see-it-love-it-shop-it")}</h1>
+          <p className="muted">{copy("product-demos-unboxings-reviews-and-how-to")}</p>
           <div className="vhub-cta">
-            <button className="btn btn-primary btn-lg" disabled={!videos.length} onClick={() => setReels({ start: null })}><Icon name="play" size={18} fill="currentColor" /> Watch Reels</button>
-            <span className="vhub-reelcount">{reelCount} short videos</span>
+            <button className="btn btn-primary btn-lg" disabled={!videos.length} onClick={() => setReels({ start: null })}><Icon name="play" size={18} fill="currentColor" />{" " + copy("watch-reels")}</button>
+            <span className="vhub-reelcount">{reelCount}{" " + copy("short-videos")}</span>
           </div>
         </div>
       </section>
@@ -344,11 +346,11 @@ export function VideosPage() {
           {cats.map(c => <button key={c} className={'vcat-tab' + (cat === c ? ' on' : '')} onClick={() => { if (c !== cat) { setCat(c); changePage(1); } }}>{c}</button>)}
         </div>
         {loading ? (
-          <div className="page-loader" style={{ minHeight: '35vh' }}><div className="page-loader-spinner" /><span>Loading videos…</span></div>
+          <div className="page-loader" style={{ minHeight: '35vh' }}><div className="page-loader-spinner" /><span>{copy("loading-videos")}</span></div>
         ) : error ? (
-          <p role="alert">Videos could not be loaded. Refresh the page to try again.</p>
+          <p role="alert">{copy("videos-could-not-be-loaded-refresh-the")}</p>
         ) : videos.length === 0 ? (
-          <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>No videos available yet.</p>
+          <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>{copy("no-videos-available-yet")}</p>
         ) : (
           <div className="vgrid">
             {videos.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
@@ -356,9 +358,9 @@ export function VideosPage() {
         )}
         {pages > 1 && (
           <nav className="row" style={{ gap: 12, justifyContent: 'center', margin: '20px 0' }} aria-label="Video pages">
-            <button className="btn btn-outline" disabled={loading || page <= 1} onClick={() => changePage(page - 1)}>Previous</button>
-            <span>Page {page} of {pages}</span>
-            <button className="btn btn-outline" disabled={loading || page >= pages} onClick={() => changePage(page + 1)}>Next</button>
+            <button className="btn btn-outline" disabled={loading || page <= 1} onClick={() => changePage(page - 1)}>{copy("previous")}</button>
+            <span>{copy("page") + " "}{page}{" " + copy("of") + " "}{pages}</span>
+            <button className="btn btn-outline" disabled={loading || page >= pages} onClick={() => changePage(page + 1)}>{copy("next")}</button>
           </nav>
         )}
       </div>

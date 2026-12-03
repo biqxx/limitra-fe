@@ -4,6 +4,7 @@
    screen, these collect the program's own details in the same form and chain
    signup -> verify-email -> apply/create automatically, so joining a program
    never requires setting up a plain customer account first. */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useState } from 'react';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -27,69 +28,7 @@ const toUrl = (v) => {
   return /^https?:\/\//i.test(s) ? s : `https://${s}`;
 };
 
-const PROGRAMS = {
-  affiliate: {
-    label: 'Affiliate',
-    icon: 'share',
-    eyebrow: 'Join the Affiliate Program',
-    title: 'Become a Limitra Affiliate',
-    desc: 'Create your affiliate account in one step — share products, earn commissions, no storefront needed.',
-    breadcrumb: 'Become an Affiliate',
-    details: [
-      { key: 'channel', label: 'Main channel', type: 'select', options: CHANNELS, default: CHANNELS[0] },
-      { key: 'audience', label: 'Audience size', type: 'select', options: AUDIENCES, default: AUDIENCES[1] },
-      { key: 'handle', label: 'Channel / page link', placeholder: 'instagram.com/yourhandle', full: true },
-      { key: 'about', label: 'Tell us about your audience (optional)', type: 'textarea', optional: true, full: true, placeholder: 'Who follows you and what do they love to shop for?' },
-    ],
-    submit: (f) => affiliateApi.apply({
-      promotion_channels: [f.channel.toLowerCase().replace(/\s*\/.*$/, '').trim()],
-      website_url: toUrl(f.handle),
-      notes: f.about.trim() || undefined,
-    }),
-    successTitle: 'Application submitted!',
-    successBody: 'Your account is ready and your affiliate application is in. Our partner team will review it and you’ll get an email once it’s approved.',
-  },
-  microstore: {
-    label: 'MicroStore',
-    icon: 'store',
-    eyebrow: 'Start a MicroStore',
-    title: 'Create Your MicroStore',
-    desc: 'Set up your account and your storefront together — no inventory to buy, Limitra handles fulfillment.',
-    breadcrumb: 'Start a MicroStore',
-    details: [
-      { key: 'storeName', label: 'Store name', placeholder: 'Lucy’s Picks', full: true },
-      { key: 'tagline', label: 'Tagline (optional)', optional: true, full: true, placeholder: 'Curated tech & lifestyle finds' },
-      { key: 'bio', label: 'About your store (optional)', type: 'textarea', optional: true, full: true, placeholder: 'What makes your store worth following?' },
-    ],
-    submit: (f) => myMicrostoreApi.create({
-      name: f.storeName.trim(),
-      tagline: f.tagline.trim() || undefined,
-      bio: f.bio.trim() || undefined,
-    }),
-    successTitle: 'Your MicroStore is live!',
-    successBody: 'Your account and storefront have both been created.',
-  },
-  celebrity: {
-    label: 'Celebrity Store',
-    icon: 'star',
-    eyebrow: 'Apply for a Celebrity Store',
-    title: 'Become a Celebrity Store Partner',
-    desc: 'Create your account and set up your Celebrity Store together — a premium storefront for your personal brand.',
-    breadcrumb: 'Celebrity Store',
-    details: [
-      { key: 'storeName', label: 'Store name', placeholder: 'Jay’s Edit', full: true },
-      { key: 'tagline', label: 'Tagline (optional)', optional: true, full: true, placeholder: 'Curated picks from my closet' },
-      { key: 'bio', label: 'About your store (optional)', type: 'textarea', optional: true, full: true, placeholder: 'What makes your store worth following?' },
-    ],
-    submit: (f) => myCelebrityStoreApi.create({
-      name: f.storeName.trim(),
-      tagline: f.tagline.trim() || undefined,
-      bio: f.bio.trim() || undefined,
-    }),
-    successTitle: 'Your Celebrity Store is live!',
-    successBody: 'Your account and storefront have both been created.',
-  },
-};
+
 
 function Field({ def, value, onChange, err }) {
   return (
@@ -113,6 +52,71 @@ function Field({ def, value, onChange, err }) {
 }
 
 export function CreatorSignupPage({ program }) {
+  const copy = usePageCopy('creator-signup');
+  const PROGRAMS = {
+    affiliate: {
+      label: copy("programs.affiliate"),
+      icon: 'share',
+      eyebrow: copy("programs.join-the-affiliate-program"),
+      title: copy("programs.become-a-limitra-affiliate"),
+      desc: copy("programs.create-your-affiliate-account-in-one-step"),
+      breadcrumb: copy("programs.become-an-affiliate"),
+      details: [
+        { key: 'channel', label: copy("programs.main-channel"), type: 'select', options: CHANNELS, default: CHANNELS[0] },
+        { key: 'audience', label: copy("programs.audience-size"), type: 'select', options: AUDIENCES, default: AUDIENCES[1] },
+        { key: 'handle', label: copy("programs.channel-page-link"), placeholder: copy("programs.instagram-com-yourhandle"), full: true },
+        { key: 'about', label: copy("programs.tell-us-about-your-audience-optional"), type: 'textarea', optional: true, full: true, placeholder: copy("programs.who-follows-you-and-what-do-they") },
+      ],
+      submit: (f) => affiliateApi.apply({
+        promotion_channels: [f.channel.toLowerCase().replace(/\s*\/.*$/, '').trim()],
+        website_url: toUrl(f.handle),
+        notes: f.about.trim() || undefined,
+      }),
+      successTitle: copy("programs.application-submitted"),
+      successBody: copy("programs.your-account-is-ready-and-your-affiliate"),
+    },
+    microstore: {
+      label: copy("programs.microstore"),
+      icon: 'store',
+      eyebrow: copy("programs.start-a-microstore"),
+      title: copy("programs.create-your-microstore"),
+      desc: copy("programs.set-up-your-account-and-your-storefront"),
+      breadcrumb: copy("programs.start-a-microstore-2"),
+      details: [
+        { key: 'storeName', label: copy("programs.store-name"), placeholder: copy("programs.lucy-s-picks"), full: true },
+        { key: 'tagline', label: copy("programs.tagline-optional"), optional: true, full: true, placeholder: copy("programs.curated-tech-lifestyle-finds") },
+        { key: 'bio', label: copy("programs.about-your-store-optional"), type: 'textarea', optional: true, full: true, placeholder: copy("programs.what-makes-your-store-worth-following") },
+      ],
+      submit: (f) => myMicrostoreApi.create({
+        name: f.storeName.trim(),
+        tagline: f.tagline.trim() || undefined,
+        bio: f.bio.trim() || undefined,
+      }),
+      successTitle: copy("programs.your-microstore-is-live"),
+      successBody: copy("programs.your-account-and-storefront-have-both-been"),
+    },
+    celebrity: {
+      label: copy("programs.celebrity-store"),
+      icon: 'star',
+      eyebrow: copy("programs.apply-for-a-celebrity-store"),
+      title: copy("programs.become-a-celebrity-store-partner"),
+      desc: copy("programs.create-your-account-and-set-up-your"),
+      breadcrumb: copy("programs.celebrity-store-2"),
+      details: [
+        { key: 'storeName', label: copy("programs.store-name-2"), placeholder: copy("programs.jay-s-edit"), full: true },
+        { key: 'tagline', label: copy("programs.tagline-optional-2"), optional: true, full: true, placeholder: copy("programs.curated-picks-from-my-closet") },
+        { key: 'bio', label: copy("programs.about-your-store-optional-2"), type: 'textarea', optional: true, full: true, placeholder: copy("programs.what-makes-your-store-worth-following-2") },
+      ],
+      submit: (f) => myCelebrityStoreApi.create({
+        name: f.storeName.trim(),
+        tagline: f.tagline.trim() || undefined,
+        bio: f.bio.trim() || undefined,
+      }),
+      successTitle: copy("programs.your-celebrity-store-is-live"),
+      successBody: copy("programs.your-account-and-storefront-have-both-been-2"),
+    },
+  };
+
   const { go, toast } = useStore();
   const cfg = PROGRAMS[program];
   const [step, setStep] = useState('form'); // form -> otp -> success
@@ -243,25 +247,22 @@ export function CreatorSignupPage({ program }) {
                 ))}
               </div>
               <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={loading} style={{ marginTop: 18 }}>
-                {loading ? <span className="auth-spin" /> : <>Create my {cfg.label} account <Icon name="arrowr" size={18} /></>}
+                {loading ? <span className="auth-spin" /> : <>{copy("create-my") + " "}{cfg.label}{" " + copy("account") + " "}<Icon name="arrowr" size={18} /></>}
               </button>
-              <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>
-                Already have a Limitra account? <a className="link-btn" onClick={() => go('auth', 'signin')}>Sign in</a> instead.
-              </p>
+              <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>{copy("already-have-a-limitra-account") + " "}<a className="link-btn" onClick={() => go('auth', 'signin')}>{copy("sign-in")}</a>{" " + copy("instead")}</p>
             </form>
           )}
 
           {step === 'otp' && (
             <form className="aff-form card" onSubmit={submitOtp} style={{ textAlign: 'center' }}>
-              <h3 style={{ fontSize: 20, marginBottom: 6 }}>Verify it’s you</h3>
-              <p className="muted" style={{ marginBottom: 20 }}>We sent a 6-digit code to {f.email}.</p>
+              <h3 style={{ fontSize: 20, marginBottom: 6 }}>{copy("verify-it-s-you")}</h3>
+              <p className="muted" style={{ marginBottom: 20 }}>{copy("we-sent-a-6-digit-code-to") + " "}{f.email}.</p>
               <div style={{ display: 'flex', justifyContent: 'center' }}><OtpInput onChange={setOtp} /></div>
               {otpErr && <span className="err-msg">{otpErr}</span>}
               <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={loading} style={{ marginTop: 20 }}>
                 {loading ? <span className="auth-spin" /> : 'Verify & continue'}
               </button>
-              <p className="muted" style={{ marginTop: 14, fontSize: 13.5 }}>
-                Didn’t get the code? <a className="link-btn" onClick={resend}>Resend code</a>
+              <p className="muted" style={{ marginTop: 14, fontSize: 13.5 }}>{copy("didn-t-get-the-code") + " "}<a className="link-btn" onClick={resend}>{copy("resend-code")}</a>
               </p>
             </form>
           )}
@@ -269,12 +270,10 @@ export function CreatorSignupPage({ program }) {
           {step === 'success' && submitError && (
             <div className="aff-success card">
               <div className="success-check" style={{ width: 72, height: 72, marginBottom: 20, background: 'var(--red-soft, #FDE8E8)' }}><Icon name="close" size={32} stroke={3} /></div>
-              <h3 style={{ fontSize: 22 }}>Your account was created</h3>
-              <p className="muted" style={{ marginTop: 8 }}>But setting up your {cfg.label} account failed: {submitError}</p>
+              <h3 style={{ fontSize: 22 }}>{copy("your-account-was-created")}</h3>
+              <p className="muted" style={{ marginTop: 8 }}>{copy("but-setting-up-your") + " "}{cfg.label}{" " + copy("account-failed") + " "}{submitError}</p>
               <button className="btn btn-primary" disabled={loading} style={{ marginTop: 14 }} onClick={retrySubmit}>{loading ? 'Retrying…' : 'Try again'}</button>
-              <p className="muted" style={{ fontSize: 12, marginTop: 14 }}>
-                Or <a className="link-btn" onClick={() => go('account')}>go to your account</a> and try later.
-              </p>
+              <p className="muted" style={{ fontSize: 12, marginTop: 14 }}>{copy("or") + " "}<a className="link-btn" onClick={() => go('account')}>{copy("go-to-your-account")}</a>{" " + copy("and-try-later")}</p>
             </div>
           )}
 
@@ -284,13 +283,13 @@ export function CreatorSignupPage({ program }) {
               <h3 style={{ fontSize: 24 }}>{cfg.successTitle}</h3>
               <p className="muted" style={{ marginTop: 8 }}>{cfg.successBody}</p>
               {program === 'microstore' && (
-                <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('microstoreDashboard')}>Go to my MicroStore dashboard</button>
+                <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('microstoreDashboard')}>{copy("go-to-my-microstore-dashboard")}</button>
               )}
               {program === 'celebrity' && (
-                <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('celebrityStoreDashboard')}>Go to my Celebrity Store dashboard</button>
+                <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('celebrityStoreDashboard')}>{copy("go-to-my-celebrity-store-dashboard")}</button>
               )}
               {program !== 'microstore' && program !== 'celebrity' && (
-                <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('account')}>Go to my account</button>
+                <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('account')}>{copy("go-to-my-account")}</button>
               )}
             </div>
           )}

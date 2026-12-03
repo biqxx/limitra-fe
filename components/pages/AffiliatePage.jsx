@@ -2,44 +2,46 @@
 /* LIMITRA, Affiliate program (public marketing/landing page) — ported from legacy/pages-affiliate.jsx,
    later updated to a flat per-category commission model (see lib/creatorPrograms.js) and the shared
    "Choose your Creator Program" switcher (components/pages/CreatorPrograms.jsx). */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { AFFILIATE_RATES, COMMISSION_CATEGORIES, ORDERS_COUNT_YES, ORDERS_COUNT_NO } from '@/lib/creatorPrograms';
 import { CreatorProgramSwitcher, CommissionTable, WhichOrdersCount, ApplySection } from '@/components/pages/CreatorPrograms';
 
 export function AffiliatePage() {
+  const copy = usePageCopy('affiliate');
   const scrollToApply = () => {
     const el = document.getElementById('apply');
     if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' });
   };
 
   const stats = [
-    ['dollar', 'Standard', 'commission rates'],
-    ['refresh', 'Rolling 90 days', 'performance window'],
-    ['check', 'Delivered orders', 'count toward your rank'],
-    ['spark', 'From sale #1', 'start earning commissions'],
+    ['dollar', copy("stats.standard"), copy("stats.commission-rates")],
+    ['refresh', copy("stats.rolling-90-days"), copy("stats.performance-window")],
+    ['check', copy("stats.delivered-orders"), copy("stats.count-toward-your-rank")],
+    ['spark', copy("stats.from-sale-1"), copy("stats.start-earning-commissions")],
   ];
   const steps = [
-    ['user', 'Apply & get approved', 'Sign up free and get approved to start. Every affiliate commission is dependent on the listed product category commission.'],
-    ['share', 'Share your links', 'Promote Limitra products to your audience via your approved referral method, bio, posts, videos, newsletter or community.'],
-    ['bag', 'Drive delivered orders', 'Only valid, successfully delivered orders from genuine customers count toward your commission and rank.'],
-    ['refresh', 'Earn commissions', 'Get paid for every qualifying sale made through your link. Every payment is done through Limitra.'],
+    ['user', copy("steps.apply-get-approved"), copy("steps.sign-up-free-and-get-approved-to")],
+    ['share', copy("steps.share-your-links"), copy("steps.promote-limitra-products-to-your-audience-via")],
+    ['bag', copy("steps.drive-delivered-orders"), copy("steps.only-valid-successfully-delivered-orders-from-genuine")],
+    ['refresh', copy("steps.earn-commissions"), copy("steps.get-paid-for-every-qualifying-sale-made")],
   ];
   const perks = [
-    ['user', 'join Affiliate', 'Earn standard commissions on every sale made through Limitra.'],
-    ['refresh', 'Earn commissions', 'Get paid for every qualifying sale made through your link. Every payment is done through Limitra.'],
-    ['grid', 'Real-time dashboard', 'Track clicks, delivered orders, current rank and earnings live, down to each link.'],
-    ['shield', 'Valid orders protected', 'Commission is confirmed on valid delivered orders; cancelled, returned or fraudulent orders don’t count.'],
-    ['gift', 'Approved creatives', 'Use Limitra-issued banners, product shots and campaign materials that stay on-brand.'],
-    ['headset', 'Dedicated support', 'A partner team and clear program rules help you sell honestly and earn more.'],
+    ['user', copy("perks.join-affiliate"), copy("perks.earn-standard-commissions-on-every-sale-made")],
+    ['refresh', copy("perks.earn-commissions"), copy("perks.get-paid-for-every-qualifying-sale-made")],
+    ['grid', copy("perks.real-time-dashboard"), copy("perks.track-clicks-delivered-orders-current-rank-and")],
+    ['shield', copy("perks.valid-orders-protected"), copy("perks.commission-is-confirmed-on-valid-delivered-orders")],
+    ['gift', copy("perks.approved-creatives"), copy("perks.use-limitra-issued-banners-product-shots-and")],
+    ['headset', copy("perks.dedicated-support"), copy("perks.a-partner-team-and-clear-program-rules")],
   ];
   const faqs = [
-    ['How is my commission rate decided?', 'Your rate is based on the number of valid delivered orders you complete within a rolling 90-day period: get commissions (commission varies with products). Everyone starts at the base category commission.'],
-    ['What is the rolling 90-day window?', 'Rather than resetting quarterly, your performance is recalculated continuously using your most recent 90 days.'],
-    ['Does the Affiliate have a Tier system?', 'No. Unlike MicroStores and Celebrity Stores, Affiliate commission is a flat rate set per product category, not a performance tier, so you earn the same rate from your first sale.'],
-    ['When is my commission paid?', 'Commission is payable only on valid qualifying orders confirmed by Limitra. Payouts may be held for review, reconciliation, fraud screening or return checks, and Limitra sets the payout schedule, minimum threshold and approved payment channels.'],
-    ['What’s the requirement for becoming an affiliate?', 'Just an approved referral channel, your Instagram, TikTok, YouTube, blog or similar, with a real, engaged audience. No minimum follower count is required to apply.'],
-    ['Does it cost anything to join?', 'No. The Limitra affiliate program is completely free to join, with no fees and no obligations.'],
+    [copy("faqs.how-is-my-commission-rate-decided"), copy("faqs.your-rate-is-based-on-the-number")],
+    [copy("faqs.what-is-the-rolling-90-day-window"), copy("faqs.rather-than-resetting-quarterly-your-performance-is")],
+    [copy("faqs.does-the-affiliate-have-a-tier-system"), copy("faqs.no-unlike-microstores-and-celebrity-stores-affiliate")],
+    [copy("faqs.when-is-my-commission-paid"), copy("faqs.commission-is-payable-only-on-valid-qualifying")],
+    [copy("faqs.what-s-the-requirement-for-becoming-an"), copy("faqs.just-an-approved-referral-channel-your-instagram")],
+    [copy("faqs.does-it-cost-anything-to-join"), copy("faqs.no-the-limitra-affiliate-program-is-completely")],
   ];
 
   return (
@@ -48,17 +50,17 @@ export function AffiliatePage() {
       <section className="aff-hero aff-hero-big-img">
         <div className="wrap aff-hero-grid">
           <div className="aff-hero-copy">
-            <span className="badge badge-soft"><Icon name="spark" size={14} /> Limitra Affiliate Program</span>
-            <h1><span className="aff-hero-nowrap">Share what you love.</span><br /><span className="hl">Earn while you do.</span></h1>
-            <p>Turn your audience into income. Recommend Nigeria&rsquo;s favourite marketplace and earn <b>commissions</b> on valid delivered orders, your rate is calculated based on the category commission on a rolling 90-day window.</p>
+            <span className="badge badge-soft"><Icon name="spark" size={14} />{" " + copy("limitra-affiliate-program")}</span>
+            <h1><span className="aff-hero-nowrap">{copy("share-what-you-love")}</span><br /><span className="hl">{copy("earn-while-you-do")}</span></h1>
+            <p>{copy("turn-your-audience-into-income-recommend-nigeria") + " "}<b>{copy("commissions")}</b>{" " + copy("on-valid-delivered-orders-your-rate-is")}</p>
             <div className="hero-cta">
-              <button className="btn btn-accent btn-lg" onClick={scrollToApply}>Become an affiliate <Icon name="arrowr" size={18} /></button>
-              <button className="btn btn-ghost-light btn-lg" onClick={scrollToApply}>See how it works</button>
+              <button className="btn btn-accent btn-lg" onClick={scrollToApply}>{copy("become-an-affiliate") + " "}<Icon name="arrowr" size={18} /></button>
+              <button className="btn btn-ghost-light btn-lg" onClick={scrollToApply}>{copy("see-how-it-works")}</button>
             </div>
             <div className="aff-hero-trust">
-              <span><Icon name="check" size={15} stroke={3} /> Free to join</span>
-              <span><Icon name="check" size={15} stroke={3} /> Earn from sale #1</span>
-              <span><Icon name="check" size={15} stroke={3} /> Up to 5%</span>
+              <span><Icon name="check" size={15} stroke={3} />{" " + copy("free-to-join")}</span>
+              <span><Icon name="check" size={15} stroke={3} />{" " + copy("earn-from-sale-1")}</span>
+              <span><Icon name="check" size={15} stroke={3} />{" " + copy("up-to-5")}</span>
             </div>
           </div>
           <div className="aff-hero-visual">
@@ -85,8 +87,8 @@ export function AffiliatePage() {
       <section className="sec" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head">
-            <span className="eyebrow">How it works</span>
-            <h2>Start earning in four simple steps</h2>
+            <span className="eyebrow">{copy("how-it-works")}</span>
+            <h2>{copy("start-earning-in-four-simple-steps")}</h2>
           </div>
           <div className="aff-steps">
             {steps.map(([ic, t, b], i) => (
@@ -105,8 +107,8 @@ export function AffiliatePage() {
       <section className="sec" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head">
-            <span className="eyebrow">Why join</span>
-            <h2>Everything you need to earn more</h2>
+            <span className="eyebrow">{copy("why-join")}</span>
+            <h2>{copy("everything-you-need-to-earn-more")}</h2>
           </div>
           <div className="aff-perks">
             {perks.map(([ic, t, b]) => (
@@ -123,8 +125,8 @@ export function AffiliatePage() {
       <WhichOrdersCount yes={ORDERS_COUNT_YES} no={ORDERS_COUNT_NO} />
 
       <ApplySection
-        title="Become a Limitra affiliate"
-        desc="Apply to join, get commissions (commission varies with products). Fill in the form to get started."
+        title={copy("title.become-a-limitra-affiliate")}
+        desc={copy("desc.apply-to-join-get-commissions-commission-varies")}
         faqs={faqs}
         apply={{
           rateNote: 'Free to join · up to 5% commission on a rolling 90-day basis.',

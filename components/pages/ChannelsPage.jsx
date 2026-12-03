@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Channels: where you can shop & how to connect them — ported from legacy/pages-channels.jsx */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons/Icon';
@@ -13,44 +14,7 @@ function ChGlyph({ name, size = 22 }) {
 }
 
 /* channel definitions */
-const CHANNELS = [
-  {
-    key: 'app', name: 'Limitra Mobile App', cls: 'app', glyph: false, icon: 'phone', tag: 'Does everything',
-    blurb: 'The complete Limitra experience, browse, cart, wishlist, pay, track and get real-time notifications on drops, price alerts and order updates.',
-    caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
-    how: 'Download the app and sign in with any channel. Once in, link your other channels under Profile → Connected channels.',
-  },
-  {
-    key: 'WhatsApp', name: 'WhatsApp', cls: 'whatsapp', glyph: true, tag: 'Shop & support',
-    blurb: 'Chat with Elo AI on WhatsApp to discover products, add to cart or wishlist, and check out, plus reach a human for support any time.',
-    caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
-    how: 'Send “Hi” to the Limitra WhatsApp line, then verify with the one-time code we send to link it to your account.',
-  },
-  {
-    key: 'Facebook', name: 'Facebook', cls: 'facebook', glyph: true, tag: 'Shop & support',
-    blurb: 'Message Limitra on Facebook and let Elo AI help you cart, wishlist and buy products, or hand you to support when you need a person.',
-    caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
-    how: 'Open Messenger with Limitra, tap “Get started”, and confirm the link code to connect it to your profile.',
-  },
-  {
-    key: 'Instagram', name: 'Instagram', cls: 'instagram', glyph: true, tag: 'Shop & support',
-    blurb: 'DM us on Instagram to shop straight from posts and stories with Elo AI, add to cart, save to wishlist, and purchase without leaving the app.',
-    caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
-    how: 'Send a DM to @limitra, then enter the verification code we reply with to link the handle to your account.',
-  },
-  {
-    key: 'X', name: 'X (Twitter)', cls: 'x', glyph: true, tag: 'Shop & support',
-    blurb: 'Reach Elo AI in your X DMs to browse, cart, wishlist and buy, or get quick help from our support team.',
-    caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
-    how: 'DM @limitra on X and reply with the one-time code to connect your handle.',
-  },
-  {
-    key: 'email', name: 'Email', cls: 'email', glyph: false, icon: 'mail', tag: 'Support & alerts',
-    blurb: 'Email is for customer support, questions, returns and order issues, plus order and delivery notifications. Shopping actions happen on the other channels.',
-    caps: ['support', 'notify'],
-    how: 'Email support@limitra.com.ng from your registered address, or add a new email under Profile → Connected channels.',
-  },
-];
+
 
 const CAP_LABELS = {
   browse:   ['eye', 'Browse products'],
@@ -63,14 +27,54 @@ const CAP_LABELS = {
 const CAP_ORDER = ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'];
 
 export function ChannelsPage() {
+  const copy = usePageCopy('channels');
+  const CHANNELS = [
+    {
+      key: 'app', name: copy("channels.limitra-mobile-app"), cls: 'app', glyph: false, icon: 'phone', tag: copy("channels.does-everything"),
+      blurb: copy("channels.the-complete-limitra-experience-browse-cart-wishlist"),
+      caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
+      how: copy("channels.download-the-app-and-sign-in-with"),
+    },
+    {
+      key: 'WhatsApp', name: copy("channels.whatsapp"), cls: 'whatsapp', glyph: true, tag: copy("channels.shop-support"),
+      blurb: copy("channels.chat-with-elo-ai-on-whatsapp-to"),
+      caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
+      how: copy("channels.send-hi-to-the-limitra-whatsapp-line"),
+    },
+    {
+      key: 'Facebook', name: copy("channels.facebook"), cls: 'facebook', glyph: true, tag: copy("channels.shop-support-2"),
+      blurb: copy("channels.message-limitra-on-facebook-and-let-elo"),
+      caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
+      how: copy("channels.open-messenger-with-limitra-tap-get-started"),
+    },
+    {
+      key: 'Instagram', name: copy("channels.instagram"), cls: 'instagram', glyph: true, tag: copy("channels.shop-support-3"),
+      blurb: copy("channels.dm-us-on-instagram-to-shop-straight"),
+      caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
+      how: copy("channels.send-a-dm-to-limitra-then-enter"),
+    },
+    {
+      key: 'X', name: copy("channels.x-twitter"), cls: 'x', glyph: true, tag: copy("channels.shop-support-4"),
+      blurb: copy("channels.reach-elo-ai-in-your-x-dms"),
+      caps: ['browse', 'cart', 'wishlist', 'buy', 'support', 'notify'],
+      how: copy("channels.dm-limitra-on-x-and-reply-with"),
+    },
+    {
+      key: 'email', name: copy("channels.email"), cls: 'email', glyph: false, icon: 'mail', tag: copy("channels.support-alerts"),
+      blurb: copy("channels.email-is-for-customer-support-questions-returns"),
+      caps: ['support', 'notify'],
+      how: copy("channels.email-support-limitra-com-ng-from-your"),
+    },
+  ];
+
   const { go } = useStore();
   const [active, setActive] = useState('WhatsApp');
 
   const steps = [
-    ['user', 'Sign in on any channel', 'Start on whichever channel you like, app, WhatsApp, Facebook, Instagram or X. Each can sign you in with a one-time code.'],
-    ['spark', 'Open Profile → Connected channels', 'From any signed-in channel, head to your profile settings to manage the channels tied to your account.'],
-    ['share', 'Link the rest', 'Add your other handles and confirm each with a quick code. They all now point to one Limitra account.'],
-    ['check', 'Shop seamlessly everywhere', 'Your cart, wishlist, orders and addresses stay in sync, start on Instagram, finish in the app.'],
+    ['user', copy("steps.sign-in-on-any-channel"), copy("steps.start-on-whichever-channel-you-like-app")],
+    ['spark', copy("steps.open-profile-connected-channels"), copy("steps.from-any-signed-in-channel-head-to")],
+    ['share', copy("steps.link-the-rest"), copy("steps.add-your-other-handles-and-confirm-each")],
+    ['check', copy("steps.shop-seamlessly-everywhere"), copy("steps.your-cart-wishlist-orders-and-addresses-stay")],
   ];
 
   return (
@@ -78,9 +82,9 @@ export function ChannelsPage() {
       {/* hero */}
       <section className="ch-hero">
         <div className="wrap">
-          <span className="badge badge-soft"><Icon name="share" size={14} /> One account · every channel</span>
-          <h1>Shop Limitra wherever<br />you already are.</h1>
-          <p>Discover, cart, wishlist and buy through Elo AI on WhatsApp, Facebook, Instagram and X, or do it all in the app. Stay in the loop with notifications on every channel, and link them to one account to pick up right where you left off.</p>
+          <span className="badge badge-soft"><Icon name="share" size={14} />{" " + copy("one-account-every-channel")}</span>
+          <h1>{copy("shop-limitra-wherever")}<br />{copy("you-already-are")}</h1>
+          <p>{copy("discover-cart-wishlist-and-buy-through-elo")}</p>
           <div className="ch-hero-row">
             {CHANNELS.map(c => (
               <span key={c.key} className={'ch-chip ' + c.cls} title={c.name}>
@@ -116,14 +120,14 @@ export function ChannelsPage() {
         {/* capability matrix */}
         <section className="ch-matrix-sec">
           <div className="aff-sec-head">
-            <span className="eyebrow">At a glance</span>
-            <h2>What you can do on each channel</h2>
+            <span className="eyebrow">{copy("at-a-glance")}</span>
+            <h2>{copy("what-you-can-do-on-each-channel")}</h2>
           </div>
           <div className="ch-matrix-wrap">
             <table className="ch-matrix">
               <thead>
                 <tr>
-                  <th className="cm-corner">Capability</th>
+                  <th className="cm-corner">{copy("capability")}</th>
                   {CHANNELS.map(c => (
                     <th key={c.key}>
                       <span className={'cm-h ' + c.cls}>{c.glyph ? <ChGlyph name={c.key} size={18} /> : <Icon name={c.icon} size={18} />}</span>
@@ -148,15 +152,15 @@ export function ChannelsPage() {
               </tbody>
             </table>
           </div>
-          <p className="ch-matrix-note"><Icon name="info" size={14} /> Email is for customer support and notifications. Shopping actions happen on the app and social channels.</p>
+          <p className="ch-matrix-note"><Icon name="info" size={14} />{" " + copy("email-is-for-customer-support-and-notifications")}</p>
         </section>
 
         {/* how to link */}
         <section className="ch-link-sec">
           <div className="aff-sec-head">
-            <span className="eyebrow">Linking channels</span>
-            <h2>One account, all your channels</h2>
-            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>Sign in once on any channel, then connect the others so your cart, wishlist and orders follow you everywhere.</p>
+            <span className="eyebrow">{copy("linking-channels")}</span>
+            <h2>{copy("one-account-all-your-channels")}</h2>
+            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("sign-in-once-on-any-channel-then")}</p>
           </div>
           <div className="ch-steps">
             {steps.map(([ic, t, s], i) => (
@@ -184,13 +188,13 @@ export function ChannelsPage() {
             <div className="ch-how-body" key={c.key}>
               <div className="ch-how-icon"><span className={'ch-ic ' + c.cls}>{c.glyph ? <ChGlyph name={c.key} size={26} /> : <Icon name={c.icon} size={26} />}</span></div>
               <div>
-                <h3>Connect {c.name}</h3>
+                <h3>{copy("connect") + " "}{c.name}</h3>
                 <details>
-                  <summary>Setup instructions for {c.name}</summary>
+                  <summary>{copy("setup-instructions-for") + " "}{c.name}</summary>
                   <p className="muted">{c.how}</p>
                 </details>
                 <div className="ch-how-actions">
-                  <Link className="btn btn-primary" href="/account/profile#connected-channels">Link in profile settings <Icon name="arrowr" size={16} /></Link>
+                  <Link className="btn btn-primary" href="/account/profile#connected-channels">{copy("link-in-profile-settings") + " "}<Icon name="arrowr" size={16} /></Link>
                 </div>
               </div>
             </div>
@@ -200,10 +204,10 @@ export function ChannelsPage() {
         {/* CTA */}
         <div className="ch-cta">
           <div>
-            <b>Ready to connect everything?</b>
-            <span className="muted">Manage every channel from one place in your profile settings.</span>
+            <b>{copy("ready-to-connect-everything")}</b>
+            <span className="muted">{copy("manage-every-channel-from-one-place-in")}</span>
           </div>
-          <button className="btn btn-accent btn-lg" onClick={() => go('account', 'profile')}><Icon name="share" size={18} /> Manage channels</button>
+          <button className="btn btn-accent btn-lg" onClick={() => go('account', 'profile')}><Icon name="share" size={18} />{" " + copy("manage-channels")}</button>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -62,6 +63,7 @@ function StoreCard({ store, celebrity }) {
 }
 
 export function MicroStoresDirectory({ celebrity = false }) {
+  const copy = usePageCopy('store-directories');
   const { go } = useStore();
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('popular');
@@ -91,14 +93,14 @@ export function MicroStoresDirectory({ celebrity = false }) {
       <section className="sec" style={{ paddingTop: 10 }}>
         <div className="wrap">
           <div className="ms-explore-hero">
-            <span className="eyebrow">Limitra {label}</span>
-            <h1>Explore Amazing Stores <span className="hl">on Limitra</span></h1>
-            <p className="muted">Discover MicroStore Partners, support independent sellers and find exactly what you need — all in one place.</p>
+            <span className="eyebrow">{copy("limitra") + " "}{label}</span>
+            <h1>{copy("explore-amazing-stores") + " "}<span className="hl">{copy("on-limitra")}</span></h1>
+            <p className="muted">{copy("discover-microstore-partners-support-independent-sellers-and")}</p>
             <div className="ms-hero-trust" style={{ marginTop: 20, maxWidth: 600 }}>
-              <span><Icon name="package" size={16} />No inventory required</span>
-              <span><Icon name="truck" size={16} />Products, delivery &amp; returns handled by Limitra</span>
-              <span><Icon name="dollar" size={16} />Earn on delivered sales</span>
-              <span><Icon name="spark" size={16} />AI content tools for your store</span>
+              <span><Icon name="package" size={16} />{copy("no-inventory-required")}</span>
+              <span><Icon name="truck" size={16} />{copy("products-delivery-returns-handled-by-limitra")}</span>
+              <span><Icon name="dollar" size={16} />{copy("earn-on-delivered-sales")}</span>
+              <span><Icon name="spark" size={16} />{copy("ai-content-tools-for-your-store")}</span>
             </div>
           </div>
         </div>
@@ -109,10 +111,10 @@ export function MicroStoresDirectory({ celebrity = false }) {
           <aside className="ms-dir-side">
             <div className="ms-search">
               <Icon name="search" size={16} className="muted" />
-              <input className="input" placeholder="Search stores…" maxLength={100} value={q} onChange={e => { setQ(e.target.value); setPage(1); }} />
+              <input className="input" placeholder={copy("placeholder.search-stores")} maxLength={100} value={q} onChange={e => { setQ(e.target.value); setPage(1); }} />
             </div>
             <div className="filter-block">
-              <h5>Sort by</h5>
+              <h5>{copy("sort-by")}</h5>
               <div className="sort-wrap" style={{ width: '100%', borderRadius: 'var(--r-sm)' }}>
                 <select className="sort-sel" style={{ width: '100%' }} value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}>
                   {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -124,20 +126,20 @@ export function MicroStoresDirectory({ celebrity = false }) {
 
           <div>
             {!current ? (
-              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>Loading stores…</div>
+              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>{copy("loading-stores")}</div>
             ) : current.failed ? (
-              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>No MicroStores have opened yet — check back soon.</div>
+              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>{copy("no-microstores-have-opened-yet-check-back")}</div>
             ) : list.length === 0 ? (
-              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>No stores match your filters.</div>
+              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>{copy("no-stores-match-your-filters")}</div>
             ) : (
               <div className="ms-dir-grid">
                 {list.map(s => <StoreCard key={s.slug} store={s} celebrity={celebrity} />)}
               </div>
             )}
             {pages > 1 && <nav className="row" style={{ gap: 12, marginTop: 20 }} aria-label="Store pages">
-              <button className="btn btn-outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-              <span>Page {page} of {pages}</span>
-              <button className="btn btn-outline" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+              <button className="btn btn-outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>{copy("previous")}</button>
+              <span>{copy("page") + " "}{page}{" " + copy("of") + " "}{pages}</span>
+              <button className="btn btn-outline" disabled={page >= pages} onClick={() => setPage(page + 1)}>{copy("next")}</button>
             </nav>}
           </div>
         </div>
@@ -147,8 +149,8 @@ export function MicroStoresDirectory({ celebrity = false }) {
         <div className="wrap">
           <div className="ms-sell-banner">
             <span className="ms-sell-ic"><Icon name="store" size={22} /></span>
-            <div><b>Want to sell on Limitra?</b><p>Start a store and earn commissions.</p></div>
-            <button className="btn btn-accent" onClick={() => go(celebrity ? 'becomeCelebrity' : 'startMicrostore')}>Create a store</button>
+            <div><b>{copy("want-to-sell-on-limitra")}</b><p>{copy("start-a-store-and-earn-commissions")}</p></div>
+            <button className="btn btn-accent" onClick={() => go(celebrity ? 'becomeCelebrity' : 'startMicrostore')}>{copy("create-a-store")}</button>
           </div>
         </div>
       </section>
