@@ -1,6 +1,6 @@
 'use client';
 /* LIMITRA, Product details — ported from legacy/pages-product.jsx */
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -17,6 +17,52 @@ function optionValue(group, option) {
   return group?.type === 'color'
     ? (option.name ?? option.label ?? '')
     : (option.label ?? option.name ?? '');
+}
+
+const VISIBLE_VARIATION_OPTIONS = 6;
+
+function VariationGroup({ group, selected, productPrice, onSelect }) {
+  const [expanded, setExpanded] = useState(false);
+  const optionsId = useId();
+  const options = group.options || [];
+  const selectedLabel = optionValue(group, selected);
+  const selectedIndex = options.findIndex(option => optionValue(group, option) === selectedLabel);
+  const canExpand = options.length > VISIBLE_VARIATION_OPTIONS;
+  let visible = options;
+  if (canExpand && !expanded) {
+    visible = selectedIndex >= VISIBLE_VARIATION_OPTIONS
+      ? [...options.slice(0, VISIBLE_VARIATION_OPTIONS - 1), options[selectedIndex]]
+      : options.slice(0, VISIBLE_VARIATION_OPTIONS);
+  }
+
+  const isColor = group.type === 'color';
+  return (
+    <div className="variant">
+      <div className="v-label">{group.name}: <b>{selectedLabel}</b></div>
+      <div id={optionsId} className={isColor ? 'swatches' : 'row'} style={{ flexWrap: 'wrap', ...(!isColor && { gap: 8 }) }}>
+        {visible.map(option => {
+          const label = optionValue(group, option);
+          const isSelected = label !== '' && label === selectedLabel;
+          const priceLabel = option.price > 0 ? naira(option.price) : '';
+          const showChipPrice = priceLabel && (options.some(other => other.price && Math.abs(other.price - option.price) >= 1) || Math.abs(option.price - productPrice) >= 1);
+          return isColor ? (
+            <button key={label} type="button" className={'swatch' + (isSelected ? ' on' : '')} style={{ '--sw': option.hex }} title={priceLabel ? `${label} · ${priceLabel}` : label} aria-label={label} aria-pressed={isSelected} onClick={() => onSelect(group, option)}>
+              <span style={{ background: option.hex }} />
+            </button>
+          ) : (
+            <button key={label} type="button" className={'chip' + (isSelected ? ' on' : '')} aria-pressed={isSelected} onClick={() => onSelect(group, option)}>
+              {label}{showChipPrice && <small className={isSelected ? '' : 'muted'} style={{ marginLeft: 5, opacity: isSelected ? 0.9 : undefined }}>{priceLabel}</small>}
+            </button>
+          );
+        })}
+      </div>
+      {canExpand && (
+        <button type="button" className="link-btn" style={{ display: 'block', marginTop: 10 }} aria-expanded={expanded} aria-controls={optionsId} aria-label={expanded ? `Collapse ${group.name} options` : `Show all ${options.length} ${group.name} options`} onClick={() => setExpanded(value => !value)}>
+          {expanded ? 'Collapse' : `Show all (${options.length})`}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function availableVariant(variant) {
@@ -503,37 +549,8 @@ export function ProductPage({ id, initialProduct }) {
             )}
           </div>
 
-          {variants.length ? variants.map(g => (
-            <div className="variant" key={g.name}>
-              {g.type === 'color' ? (
-                <>
-                  <div className="v-label">{g.name}: <b>{optionValue(g, effectiveSelected[g.name])}</b></div>
-                  <div className="swatches">
-                    {(g.options || []).map(c => (
-                      <button key={c.name} className={'swatch' + (optionValue(g, effectiveSelected[g.name]) === c.name ? ' on' : '')} style={{ '--sw': c.hex }} title={c.price > 0 ? `${c.name} · ${naira(c.price)}` : c.name} onClick={() => handleSelectOption(g, c)}>
-                        <span style={{ background: c.hex }} />
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="v-label">{g.name}: <b>{optionValue(g, effectiveSelected[g.name])}</b></div>
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    {(g.options || []).map((o, oi) => {
-                      const label = optionValue(g, o);
-                      const isSelected = label !== '' && optionValue(g, effectiveSelected[g.name]) === label;
-                      const showChipPrice = o.price > 0 && ((g.options || []).some(other => other.price && Math.abs(other.price - o.price) >= 1) || Math.abs(o.price - product.price) >= 1);
-                      return (
-                        <button key={oi} className={'chip' + (isSelected ? ' on' : '')} onClick={() => handleSelectOption(g, o)}>
-                          {label}{showChipPrice && <small className={isSelected ? '' : 'muted'} style={{ marginLeft: 5, opacity: isSelected ? 0.9 : undefined }}>{naira(o.price)}</small>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
+          {variants.length ? variants.map(group => (
+            <VariationGroup key={group.name} group={group} selected={effectiveSelected[group.name]} productPrice={product.price} onSelect={handleSelectOption} />
           )) : (
             <div className="variant">
               <div className="v-label">Variations: <b>Standard</b></div>
