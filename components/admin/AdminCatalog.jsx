@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';
 import { useStore } from '@/components/store/StoreProvider';
-import { naira, PRODUCTS, CATEGORIES } from '@/lib/data';
+import { naira, CATEGORIES } from '@/lib/data';
 import { getVariants, setVariants, applyStoredVariants } from '@/lib/variantsStore';
 import { cartesianCombos, defaultSku, groupsFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
 import { productsApi, categoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
@@ -154,6 +154,25 @@ function invalidateStorefrontCatalogCache() {
   window.dispatchEvent(new Event('lim:catalog-dirty'));
 }
 
+function editableVariantCombos(groups, variantStock) {
+  const combos = cartesianCombos(groups);
+  const existing = Object.values(variantStock || {}).filter((record) => record.id);
+  if (!existing.length) return combos;
+
+  const knownOptions = new Map();
+  for (const record of existing) {
+    for (const [name, value] of Object.entries(record.attributes || {})) {
+      if (!knownOptions.has(name)) knownOptions.set(name, new Set());
+      knownOptions.get(name).add(String(value));
+    }
+  }
+
+  return combos.filter(({ key, attributes }) => variantStock[key] !== undefined
+    || Object.entries(attributes).some(([name, value]) => !knownOptions.get(name)?.has(String(value)))
+    || existing.some((record) => Object.keys(record.attributes || {}).length > Object.keys(attributes).length
+      && Object.entries(attributes).every(([name, value]) => String(record.attributes[name]) === String(value))));
+}
+
 export async function saveAdminProduct(d, toast) {
   const catObj = [...CATEGORIES, ...ADMIN_EXTRA_CATS].find(c => c.slug === d.category);
   const sources = d._raw?.sources || [];
@@ -165,13 +184,7 @@ export async function saveAdminProduct(d, toast) {
     return opt?.price != null && Number(opt.price) > 0 ? Number(opt.price) : null;
   };
   const basePrice = Number(d.price) || 0;
-  const allCombos = cartesianCombos(d.variants);
-  const hasBackendBoundCombos = allCombos.some(c => d.variantStock?.[c.key]?.id);
-  const activeCombos = hasBackendBoundCombos
-    ? allCombos.filter(c => d.variantStock?.[c.key] !== undefined)
-    : allCombos;
-
-  const variantsPayload = (activeCombos.length ? activeCombos : allCombos).map(c => {
+  const variantsPayload = editableVariantCombos(d.variants, d.variantStock).map(c => {
     const rec = d.variantStock?.[c.key] || {};
     let resolvedPrice = rec.price != null && Number(rec.price) > 0 ? Number(rec.price) : null;
     Object.entries(c.attributes || {}).forEach(([gName, optVal]) => {
@@ -181,10 +194,11 @@ export async function saveAdminProduct(d, toast) {
     if (resolvedPrice == null && basePrice > 0) resolvedPrice = basePrice;
 
     const item = {
+      ...(rec.id != null && { id: rec.id }),
       sku: String(rec.sku || defaultSku(d.name, c.attributes)).trim(),
       attributes: c.attributes,
       price: resolvedPrice,
-      stock: rec.stock !== '' && rec.stock != null ? Math.max(0, Number(rec.stock) || 0) : Math.max(0, Number(d._stock) || 10),
+      stock: rec.stock !== '' && rec.stock != null ? Math.max(0, Number(rec.stock) || 0) : Math.max(0, Number(d._stock) || 0),
     };
     if (Array.isArray(rec.images) && rec.images.length) {
       item.images = rec.images.map(img => (typeof img === 'string' ? img : img?.url || img?.path)).filter(Boolean);
@@ -638,11 +652,7 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
   const [, force] = useState(0);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
   const setComboField = (key, field, value) => setF(s => ({ ...s, variantStock: { ...s.variantStock, [key]: { ...(s.variantStock?.[key] || {}), [field]: value } } }));
-  const allCombos = cartesianCombos(f.variants);
-  const hasBackendBoundCombos = allCombos.some(c => f.variantStock?.[c.key]?.id);
-  const combos = hasBackendBoundCombos
-    ? allCombos.filter(c => f.variantStock?.[c.key] !== undefined)
-    : allCombos;
+  const combos = editableVariantCombos(f.variants, f.variantStock);
   const source = f._raw?.sources?.[0] || null;
   const quote = source?.current_price_quote;
   const sourced = Boolean(source);
@@ -1063,11 +1073,11 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
   const labelHtml = buildShippingLabelHtml(labelOrder);
   const hasTracking = !!labelOrder?.tracking?.tracking_number;
 
-  const registerRedStar = async () => {
+  const registerGig = async () => {
     setDispatching(true);
     try {
-      await adminOrdersApi.shipRedStar(order.id, {});
-      addToast(`Order #${order.id} registered with Red Star Logistics`);
+      await adminOrdersApi.shipGig(order.id, {});
+      addToast(`Order #${order.id} registered with GIG Logistics`);
       await reload();
       onDispatched?.();
     } catch (error) {
@@ -1088,16 +1098,16 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
         <div className="adm-drawer-body">
           <div className="row between" style={{ marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
             <span className="muted" style={{ fontSize: 12.5 }}>
-              4×6″ (100×150mm) thermal shipping label · {hasTracking ? `RedStar ID: ${labelOrder.tracking.tracking_number}` : 'Not yet registered with Red Star'}
+              4×6″ (100×150mm) thermal shipping label · {hasTracking ? `GIG Waybill: ${labelOrder.tracking.tracking_number}` : 'Not yet registered with GIG Logistics'}
             </span>
             {!loading && !hasTracking && (
               <button
                 type="button"
                 className="adm-btn primary"
                 disabled={dispatching}
-                onClick={registerRedStar}
+                onClick={registerGig}
               >
-                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : 'Register with Red Star'}
+                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : 'Register with GIG Logistics'}
               </button>
             )}
           </div>
@@ -1380,8 +1390,8 @@ export function AdminOrders() {
           <div className="panel" style={{ padding: 12, marginBottom: 14, background: 'var(--surface-2)' }}>
             <div className="row between" style={{ gap: 10, flexWrap: 'wrap' }}>
               <div>
-                <b>Red Star Logistics</b>
-                <div className="muted" style={{ fontSize: 12 }}>Register shipment with Red Star &amp; generate tracking ID automatically.</div>
+                <b>GIG Logistics</b>
+                <div className="muted" style={{ fontSize: 12 }}>Register shipment with GIG Logistics &amp; generate waybill automatically.</div>
               </div>
               <button
                 type="button"
@@ -1390,18 +1400,18 @@ export function AdminOrders() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    await adminOrdersApi.shipRedStar(shipDraft.order.id, {});
-                    toast('Order dispatched to Red Star Logistics');
+                    await adminOrdersApi.shipGig(shipDraft.order.id, {});
+                    toast('Order dispatched to GIG Logistics');
                     setShipDraft(null);
                     await loadOrders();
                   } catch (error) { toast(messageFrom(error)); } finally { setSaving(false); }
                 }}
               >
-                <Icon name="truck" size={14} /> Dispatch via Red Star
+                <Icon name="truck" size={14} /> Dispatch via GIG Logistics
               </button>
             </div>
           </div>
-          <label className="adm-field"><span>Courier (manual override)</span><input value={shipDraft.courier} onChange={e => setShipDraft(c => ({ ...c, courier: e.target.value }))} placeholder="e.g. Red Star Express" autoFocus /></label>
+          <label className="adm-field"><span>Courier (manual override)</span><input value={shipDraft.courier} onChange={e => setShipDraft(c => ({ ...c, courier: e.target.value }))} placeholder="e.g. GIG Logistics" autoFocus /></label>
           <label className="adm-field"><span>Tracking number</span><input value={shipDraft.tracking_number} onChange={e => setShipDraft(c => ({ ...c, tracking_number: e.target.value }))} /></label>
         </OrderDrawer>
       )}
@@ -1579,13 +1589,15 @@ function CouponModal({ draft, onClose, onSave }) {
 /* ---------- INVENTORY ---------- */
 export function AdminInventory() {
   const addToast = useAdminToast();
-  useStore();
   const highlight = useSearchParams().get('highlight');
   useHighlight(highlight);
   const [q, setQ] = useState('');
   const [stat, setStat] = useState('All');
   const [sort, setSort] = useState('stock-low');
-  const [invItems, setInvItems] = useState(null);
+  const [invItems, setInvItems] = useState([]);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [inventoryError, setInventoryError] = useState(null);
+  const inventoryRequest = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [adjustments, setAdjustments] = useState([]);
 
@@ -1614,31 +1626,46 @@ export function AdminInventory() {
   };
 
   const loadInventory = useCallback(async () => {
+    const request = ++inventoryRequest.current;
+    setInventoryLoading(true);
+    setInventoryError(null);
     try {
-      const res = await adminInventoryApi.list({ per_page: 200 });
-      const list = res?.items ?? res?.data?.items ?? res?.data ?? [];
-      if (Array.isArray(list) && list.length > 0) {
-        setInvItems(list.map((it) => ({
-          id: it.product_id ?? it.id,
-          name: it.name || it.product_name || `Product #${it.product_id ?? it.id}`,
-          slug: it.sku || it.slug || String(it.product_id ?? it.id),
-          stock: Number(it.stock ?? it.quantity ?? it.available_stock ?? 0),
-          threshold: Number(it.low_stock_threshold ?? 6),
-        })));
-      }
-    } catch {
-      // Fallback to store PRODUCTS if /admin/inventory fails
+      const items = [];
+      let page = 1;
+      let lastPage;
+      do {
+        const response = await adminInventoryApi.list({ per_page: 100, page });
+        if (inventoryRequest.current !== request) return;
+        items.push(...response.items);
+        lastPage = response.pagination.last_page;
+        page += 1;
+      } while (page <= lastPage);
+
+      setInvItems(items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        slug: item.sku || item.slug || String(item.id),
+        stock: Number(item.stock),
+        threshold: Number(item.low_stock_threshold),
+      })));
+    } catch (error) {
+      if (inventoryRequest.current === request) setInventoryError(messageFrom(error));
+    } finally {
+      if (inventoryRequest.current === request) setInventoryLoading(false);
     }
   }, []);
 
-  useEffect(() => { loadInventory(); }, [loadInventory]);
+  useEffect(() => {
+    loadInventory();
+    return () => { inventoryRequest.current += 1; };
+  }, [loadInventory]);
 
-  const sourceList = invItems || PRODUCTS;
+  const sourceList = invItems;
   const stk = (p) => p.stock ?? 0;
   const statusOf = (p) => {
     const s = stk(p);
     const th = p.threshold ?? 6;
-    return s === 0 ? 'Out of stock' : s < th ? 'Low stock' : 'In stock';
+    return s === 0 ? 'Out of stock' : s <= th ? 'Low stock' : 'In stock';
   };
   let low = sourceList.filter(p => (!q || p.name.toLowerCase().includes(q.toLowerCase()) || String(p.slug || '').toLowerCase().includes(q.toLowerCase())) && (stat === 'All' || statusOf(p) === stat));
   low = [...low].sort((a, b) => {
@@ -1666,7 +1693,7 @@ export function AdminInventory() {
     <>
       <AdmHead title="Inventory" sub="Stock levels & alerts">
         <button className="adm-btn ghost" onClick={loadAdjustments}><Icon name="clock" size={14} /> Adjustment history</button>
-        <button className="adm-btn ghost" onClick={loadInventory}><Icon name="refresh" size={14} /> Refresh</button>
+        <button className="adm-btn ghost" onClick={loadInventory} disabled={inventoryLoading}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
         <Kpi ic="package" tint="#0438B6" label="SKUs tracked" val={sourceList.length} delta="" up />
@@ -1689,11 +1716,11 @@ export function AdminInventory() {
               <td className="muted">{String(p.slug || '').slice(0, 12).toUpperCase()}</td><td>{s}</td>
               <td><span className={'adm-pill ' + (s === 0 ? 'bad' : st === 'Low stock' ? 'warn' : 'ok')}>{st}</span></td>
               <td><div className="adm-rowact">
-                <button title="Set low-stock threshold" onClick={() => setThreshold(p)}><Icon name="edit" size={15} /></button>
-                <button title="Adjust stock" onClick={() => adjustStock(p)}><Icon name="plus" size={15} /></button>
+                <button title="Set low-stock threshold" disabled={inventoryLoading || !!inventoryError} onClick={() => setThreshold(p)}><Icon name="edit" size={15} /></button>
+                <button title="Adjust stock" disabled={inventoryLoading || !!inventoryError} onClick={() => adjustStock(p)}><Icon name="plus" size={15} /></button>
               </div></td></tr>
           ); })}</tbody>
-        </table>{low.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager {...invPager} /></div>
+        </table>{(inventoryLoading || inventoryError || low.length === 0) && <div role={inventoryError ? "alert" : "status"} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>{inventoryLoading ? "Loading inventory..." : inventoryError || "No products match your filters."}</div>}<Pager {...invPager} /></div>
       </div>
       {historyOpen && (
         <>

@@ -79,7 +79,7 @@ function extractOrderMeta(rawOrder) {
     addr.landmark ? `Near ${addr.landmark}` : '',
     [addr.city, addr.state].filter(Boolean).join(', '),
     addr.postal_code,
-    addr.redstar_city_code ? `RedStar: ${addr.redstar_city_code}` : '',
+    addr.gig_station_id ? `GIG Station: #${addr.gig_station_id}` : (addr.redstar_city_code ? `RedStar: ${addr.redstar_city_code}` : ''),
   ].filter(Boolean);
 
   return {
@@ -249,9 +249,9 @@ export function buildShippingLabelHtml(rawOrder) {
   } = extractOrderMeta(rawOrder);
 
   const tracking = rawOrder?.tracking || {};
-  const redstarTrackingId = tracking.tracking_number || '';
-  const courier = (tracking.courier || deliveryMethod || 'RED STAR EXPRESS').toUpperCase();
-  const cityBadge = addr.redstar_city_code || addr.city || addr.state || 'NG';
+  const gigWaybill = tracking.tracking_number || '';
+  const courier = (tracking.courier || deliveryMethod || 'GIG LOGISTICS').toUpperCase();
+  const cityBadge = addr.city || addr.state || 'NG';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -350,11 +350,11 @@ export function buildShippingLabelHtml(rawOrder) {
     <div class="hr"></div>
 
     <div class="barcode-box">
-      <div class="hdr">REDSTAR TRACKING ID</div>
-      ${redstarTrackingId
-        ? `<div class="barcode-bars">*${esc(redstarTrackingId)}*</div>
-           <div><b>${esc(redstarTrackingId)}</b></div>`
-        : `<div class="bold" style="padding:4px 0;">NOT REGISTERED WITH RED STAR</div>`}
+      <div class="hdr">GIG WAYBILL ID</div>
+      ${gigWaybill
+        ? `<div class="barcode-bars">*${esc(gigWaybill)}*</div>
+           <div><b>${esc(gigWaybill)}</b></div>`
+        : `<div class="bold" style="padding:4px 0;">NOT REGISTERED WITH GIG LOGISTICS</div>`}
       <div class="small">${esc(orderNo)} · ${esc(fmtDateTime(rawOrder?.created_at))}</div>
     </div>
   </div>

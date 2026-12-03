@@ -4,7 +4,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { cardBrand as dataCardBrand } from '@/lib/data';
-import { redstarApi } from '@/lib/api/endpoints';
+import { gigApi } from '@/lib/api/endpoints';
 import { fieldErrorsFrom, messageFrom } from '@/lib/api/errors';
 
 export const NG_STATES = ['Lagos', 'Abuja (FCT)', 'Rivers', 'Oyo', 'Kano', 'Enugu', 'Kaduna', 'Delta'];
@@ -101,15 +101,15 @@ export function AddressForm({ initial, onSave, onCancel }) {
   // 2-letter ISO code ("NG"), also undocumented but confirmed live.
   const [f, setF] = useState(() => ({
     type: 'delivery', recipient_name: '', phone: '', line1: '', line2: '', city: '',
-    landmark: '', state: 'Lagos', postal_code: '', redstar_city_code: '', redstar_town_id: '', is_default: false,
+    landmark: '', state: 'Lagos', postal_code: '', gig_station_id: '', gig_service_centre_id: '', latitude: null, longitude: null, is_default: false,
     ...(initial || {}),
-    redstar_city_code: initial?.redstar_city_code || '',
-    redstar_town_id: initial?.redstar_town_id ? String(initial.redstar_town_id) : '',
+    gig_station_id: initial?.gig_station_id ? String(initial.gig_station_id) : '',
+    gig_service_centre_id: initial?.gig_service_centre_id ? String(initial.gig_service_centre_id) : '',
   }));
   const [errs, setErrs] = useState({});
   const [saving, setSaving] = useState(false);
-  const [cities, setCities] = useState([]);
-  const [towns, setTowns] = useState([]);
+  const [stations, setStations] = useState([]);
+  const [centres, setCentres] = useState([]);
   const [locLoading, setLocLoading] = useState(false);
   const [locError, setLocError] = useState('');
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
@@ -119,14 +119,14 @@ export function AddressForm({ initial, onSave, onCancel }) {
     let cancelled = false;
     setLocLoading(true);
     setLocError('');
-    redstarApi.cities()
+    gigApi.stations()
       .then((res) => {
         if (cancelled) return;
         const list = Array.isArray(res) ? res : (res?.data || []);
-        setCities(list.filter(c => c?.abbr && c?.name));
+        setStations(list.filter(c => c?.id != null && c?.name));
       })
       .catch((err) => {
-        if (!cancelled) setLocError(messageFrom(err, 'Unable to load Red Star delivery cities.'));
+        if (!cancelled) setLocError(messageFrom(err, 'Unable to load GIG Logistics stations.'));
       })
       .finally(() => {
         if (!cancelled) setLocLoading(false);
@@ -135,39 +135,43 @@ export function AddressForm({ initial, onSave, onCancel }) {
   }, [f.type]);
 
   useEffect(() => {
-    if (f.type !== 'delivery' || !f.redstar_city_code) {
-      setTowns([]);
+    if (f.type !== 'delivery' || !f.gig_station_id) {
+      setCentres([]);
       return;
     }
     let cancelled = false;
-    redstarApi.towns(f.redstar_city_code)
+    gigApi.serviceCentres(f.gig_station_id)
       .then((res) => {
         if (cancelled) return;
         const list = Array.isArray(res) ? res : (res?.data || []);
-        setTowns(list.filter(t => t?.id != null && t?.name));
+        setCentres(list.filter(t => t?.id != null && t?.name));
       })
       .catch((err) => {
-        if (!cancelled) setLocError(messageFrom(err, 'Unable to load Red Star delivery towns.'));
+        if (!cancelled) setLocError(messageFrom(err, 'Unable to load GIG Logistics service centres.'));
       });
     return () => { cancelled = true; };
-  }, [f.type, f.redstar_city_code]);
+  }, [f.type, f.gig_station_id]);
 
-  const onCityChange = (abbr) => {
-    const selectedCity = cities.find(c => String(c.abbr) === String(abbr));
+  const onStationChange = (stationId) => {
+    const selectedStation = stations.find(c => String(c.id) === String(stationId));
     setF(s => ({
       ...s,
-      redstar_city_code: abbr,
-      redstar_town_id: '',
-      state: selectedCity?.name || s.state,
+      gig_station_id: stationId,
+      gig_service_centre_id: '',
+      latitude: null,
+      longitude: null,
+      state: selectedStation?.state_name || selectedStation?.name || s.state,
     }));
   };
 
-  const onTownChange = (townId) => {
-    const selectedTown = towns.find(t => String(t.id) === String(townId));
+  const onCentreChange = (centreId) => {
+    const selectedCentre = centres.find(t => String(t.id) === String(centreId));
     setF(s => ({
       ...s,
-      redstar_town_id: townId,
-      city: selectedTown?.name || s.city,
+      gig_service_centre_id: centreId,
+      latitude: selectedCentre?.latitude ?? s.latitude,
+      longitude: selectedCentre?.longitude ?? s.longitude,
+      city: selectedCentre?.name || s.city,
     }));
   };
 
@@ -178,13 +182,11 @@ export function AddressForm({ initial, onSave, onCancel }) {
     if (!f.phone.trim()) er.phone = 'Phone number is required';
     if (!f.line1.trim()) er.line1 = 'Street address is required';
     if (f.type === 'delivery') {
-      if (!f.redstar_city_code) er.redstar_city_code = 'Red Star delivery city is required';
-      if (!f.redstar_town_id) er.redstar_town_id = 'Red Star delivery town is required';
+      if (!f.gig_station_id) er.gig_station_id = 'GIG Logistics station is required';
     } else {
       if (!f.city.trim()) er.city = 'City is required';
       if (!f.state.trim()) er.state = 'State is required';
     }
-    if (!f.postal_code.trim()) er.postal_code = 'Postal code is required';
     setErrs(er);
     if (Object.keys(er).length) return;
     setSaving(true);
@@ -192,8 +194,9 @@ export function AddressForm({ initial, onSave, onCancel }) {
       const payload = {
         ...f,
         country: 'NG',
-        redstar_city_code: f.type === 'delivery' ? f.redstar_city_code : null,
-        redstar_town_id: f.type === 'delivery' && f.redstar_town_id ? Number(f.redstar_town_id) : null,
+        postal_code: f.postal_code?.trim() || null,
+        gig_station_id: f.type === 'delivery' && f.gig_station_id ? Number(f.gig_station_id) : null,
+        gig_service_centre_id: f.type === 'delivery' && f.gig_service_centre_id ? Number(f.gig_service_centre_id) : null,
       };
       await onSave(payload);
     } catch (err) {
@@ -205,7 +208,7 @@ export function AddressForm({ initial, onSave, onCancel }) {
   return (
     <form onSubmit={submit}>
       {f.type === 'delivery' && locError && (
-        <FormAlert>Red Star locations unavailable: {locError}</FormAlert>
+        <FormAlert>GIG Logistics locations unavailable: {locError}</FormAlert>
       )}
       <div className="form-grid">
         <FSelect label="Address type" value={f.type === 'billing' ? 'Billing' : 'Delivery'} onChange={v => set('type', v === 'Billing' ? 'billing' : 'delivery')} options={['Delivery', 'Billing']} />
@@ -217,22 +220,22 @@ export function AddressForm({ initial, onSave, onCancel }) {
         {f.type === 'delivery' ? (
           <>
             <FSelect
-              label="Red Star city"
-              value={f.redstar_city_code}
-              onChange={onCityChange}
+              label="GIG Logistics station"
+              value={f.gig_station_id}
+              onChange={onStationChange}
               disabled={locLoading}
-              placeholder={locLoading ? 'Loading cities…' : 'Select Red Star city'}
-              options={cities.map(c => ({ value: c.abbr, label: `${c.name} (${c.abbr})` }))}
-              err={errs.redstar_city_code}
+              placeholder={locLoading ? 'Loading stations…' : 'Select GIG station'}
+              options={stations.map(c => ({ value: String(c.id), label: `${c.name}${c.state_name ? ` (${c.state_name})` : ''}` }))}
+              err={errs.gig_station_id}
             />
             <FSelect
-              label="Red Star delivery town"
-              value={f.redstar_town_id}
-              onChange={onTownChange}
-              disabled={!f.redstar_city_code || towns.length === 0}
-              placeholder={!f.redstar_city_code ? 'Select a city first' : towns.length === 0 ? 'Loading towns…' : 'Select delivery town'}
-              options={towns.map(t => ({ value: String(t.id), label: t.name }))}
-              err={errs.redstar_town_id}
+              label="Nearest GIG service centre"
+              value={f.gig_service_centre_id}
+              onChange={onCentreChange}
+              disabled={!f.gig_station_id || centres.length === 0}
+              placeholder={!f.gig_station_id ? 'Select a station first' : centres.length === 0 ? 'Loading service centres…' : 'Select nearest service centre'}
+              options={centres.map(t => ({ value: String(t.id), label: t.name }))}
+              err={errs.gig_service_centre_id}
             />
           </>
         ) : (
@@ -252,46 +255,7 @@ export function AddressForm({ initial, onSave, onCancel }) {
   );
 }
 
-export function CardForm({ initial, onSave, onCancel }) {
-  const editing = !!(initial && initial.id);
-  const [f, setF] = useState(() => initial || { name: '', number: '', exp: '', cvv: '', primary: false });
-  const [errs, setErrs] = useState({});
-  const set = (k, v) => setF(s => ({ ...s, [k]: v }));
-  const fmtCard = v => v.replace(/\D/g, '').slice(0, 16).replace(/(.{4})/g, '$1 ').trim();
-  const submit = e => {
-    e.preventDefault();
-    const er = {};
-    if (!f.name.trim()) er.name = 'Name on card is required';
-    if (!editing && (f.number || '').replace(/\s/g, '').length < 15) er.number = 'Enter a valid card number';
-    if (!/^\d{2}\/\d{2}$/.test(f.exp)) er.exp = 'MM/YY';
-    if (!editing && (f.cvv || '').length < 3) er.cvv = 'CVV';
-    setErrs(er);
-    if (Object.keys(er).length) return;
-    if (editing) {
-      onSave({ id: f.id, name: f.name, exp: f.exp, primary: f.primary, brand: f.brand, last: f.last });
-    } else {
-      const digits = f.number.replace(/\s/g, '');
-      onSave({ name: f.name, exp: f.exp, primary: f.primary, brand: dataCardBrand(digits), last: digits.slice(-4) });
-    }
-  };
-  return (
-    <form onSubmit={submit}>
-      <div className="form-grid">
-        <FField label="Name on card" span="full" value={f.name} onChange={v => set('name', v)} err={errs.name} placeholder="LUCY LIMITRA" />
-        {editing
-          ? <div className="field" style={{ gridColumn: '1 / -1' }}><label>Card number</label><div className="input" style={{ display: 'flex', alignItems: 'center', color: 'var(--text-muted)' }}>{f.brand} •••• •••• •••• {f.last}</div></div>
-          : <FField label="Card number" span="full" value={f.number} onChange={v => set('number', fmtCard(v))} err={errs.number} placeholder="4242 4242 4242 4242" />}
-        <FField label="Expiry (MM/YY)" value={f.exp} onChange={v => set('exp', v.replace(/[^\d]/g, '').slice(0, 4).replace(/(\d{2})(\d)/, '$1/$2'))} err={errs.exp} placeholder="08/28" />
-        {!editing && <FField label="CVV" value={f.cvv} onChange={v => set('cvv', v.replace(/\D/g, '').slice(0, 4))} err={errs.cvv} placeholder="123" />}
-      </div>
-      <CheckRow checked={!!f.primary} onChange={v => set('primary', v)}>Set as default card</CheckRow>
-      <div className="modal-foot">
-        <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
-        <button type="submit" className="btn btn-primary">{editing ? 'Save changes' : 'Save card'}</button>
-      </div>
-    </form>
-  );
-}
+
 
 /* card brand chip — detects brand from a card object or PAN; reuses .card-chip styles */
 export function CardBrandMark({ brand, number }) {

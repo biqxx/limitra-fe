@@ -395,7 +395,7 @@ export function CheckoutPage() {
       setPickupLoading(true);
       setPickupError('');
       try {
-        const res = await pickupLocationsApi.list();
+        const res = await pickupLocationsApi.list(activeAddr?.gig_station_id ? { station_id: activeAddr.gig_station_id } : undefined);
         let list = Array.isArray(res) ? res
           : (res?.data ?? res?.locations ?? res?.items ?? res?.options ?? res?.results ?? res?.list ?? []);
         if (!Array.isArray(list)) list = [];
@@ -613,10 +613,10 @@ export function CheckoutPage() {
                   <Icon name="info" size={17} />{deliveryError}
                 </div>
               )}
-              {activeAddr && !deliveryOptions.length && (!activeAddr.redstar_city_code || !activeAddr.redstar_town_id) && !deliveryLoading ? (
+              {activeAddr && !deliveryOptions.length && !activeAddr.gig_station_id && !deliveryLoading ? (
                 <div className="co-note" style={{ marginBottom: 10 }}>
                   <Icon name="info" size={17} />
-                  <span>This saved address needs a Red Star city and delivery town before shipping can be calculated.</span>
+                  <span>This saved address needs a GIG Logistics station before shipping can be calculated.</span>
                   <button type="button" className="link-btn" onClick={() => setAddrModal(activeAddr)} style={{ marginLeft: 8 }}>Update address</button>
                 </div>
               ) : deliveryOptions.length === 0 && !deliveryLoading ? (
