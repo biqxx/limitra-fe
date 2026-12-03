@@ -27,6 +27,59 @@ export function Thumb({ product, src }) {
   return <Placeholder product={product} />;
 }
 
+/* Generic shimmer block — the storefront-wide counterpart to Admin's
+   .adm-skel/SkeletonRows (components/admin/AdminShared.jsx, styles/admin.css),
+   which isn't loaded on public pages. Reuses the pre-existing (previously
+   unused) .skel/@keyframes shimmer in styles/styles.css, which is loaded
+   globally via app/layout.js, so any storefront page can drop this in without
+   pulling in admin-only CSS. */
+export function Skel({ width, height = 14, radius, style, className = '' }) {
+  return (
+    <div
+      className={'skel ' + className}
+      style={{ width, height, borderRadius: radius, ...style }}
+    />
+  );
+}
+
+/* A handful of shimmer lines of varying width, for simple text/paragraph
+   loading states (profile fields, descriptions, etc.). */
+export function SkeletonLines({ lines = 3, gap = 8 }) {
+  return (
+    <div style={{ display: 'grid', gap }}>
+      {Array.from({ length: lines }).map((_, i) => (
+        <Skel key={i} height={12} width={i === lines - 1 ? '55%' : `${85 - (i % 3) * 10}%`} />
+      ))}
+    </div>
+  );
+}
+
+/* Mirrors ProductCard's .pcard/.thumb/.pc-body shape so a shop/related/
+   wishlist grid keeps its real layout (and doesn't jump) while loading. */
+export function ProductCardSkeleton() {
+  return (
+    <article className="pcard">
+      <div className="thumb"><Skel height="100%" radius={0} style={{ position: 'absolute', inset: 0 }} /></div>
+      <div className="pc-body">
+        <Skel height={11} width="40%" />
+        <Skel height={13} width="80%" style={{ marginTop: 6 }} />
+        <Skel height={11} width="55%" style={{ marginTop: 8 }} />
+        <Skel height={16} width="45%" style={{ marginTop: 8 }} />
+      </div>
+    </article>
+  );
+}
+
+/* Drop-in grid of ProductCardSkeletons for "loading products" states — pass
+   the same grid className the real grid uses (e.g. "grid-4") so spacing matches. */
+export function ProductGridSkeleton({ count = 8, className = 'grid-4' }) {
+  return (
+    <div className={className}>
+      {Array.from({ length: count }).map((_, i) => <ProductCardSkeleton key={i} />)}
+    </div>
+  );
+}
+
 export function Stars({ value = 0, size = 13 }) {
   return (
     <span className="stars" aria-label={value + ' stars'}>

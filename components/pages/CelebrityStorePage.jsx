@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { Breadcrumbs, EmptyState, ProductCard } from '@/components/ui/Shared';
+import { Breadcrumbs, EmptyState, ProductCard, Skel, SkeletonLines, ProductGridSkeleton } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { FilterPanel, ListCard, pagerList, priceSort } from '@/components/pages/ShopPage';
 import { StoreChatThread } from '@/components/microstore/Chat';
@@ -135,7 +135,24 @@ export function CelebrityStorePage({ slug }) {
   const clearAll = () => setF(EMPTY_FILTERS);
 
   if (loading) {
-    return <div className="page page-fade"><div className="wrap" style={{ padding: '60px 0' }}><p className="muted">Loading store…</p></div></div>;
+    return (
+      <div className="page page-fade">
+        <section className="sec" style={{ paddingTop: 8, paddingBottom: 0 }}>
+          <div className="wrap">
+            <div className="ms-store-banner">
+              <span className="ms-store-banner-avatar"><Skel width="100%" height="100%" radius={999} /></span>
+              <div className="ms-store-banner-info">
+                <Skel width={160} height={20} style={{ marginBottom: 8 }} />
+                <SkeletonLines lines={2} />
+              </div>
+            </div>
+          </div>
+        </section>
+        <section className="sec">
+          <div className="wrap"><ProductGridSkeleton count={8} className="shop-grid" /></div>
+        </section>
+      </div>
+    );
   }
 
   if (notFound || !store) {

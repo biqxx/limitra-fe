@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { contentApi } from '@/lib/api/endpoints';
-import { Breadcrumbs } from '@/components/ui/Shared';
+import { Breadcrumbs, Skel, SkeletonLines } from '@/components/ui/Shared';
 
 export function CmsContentClient({ slug, initialEntry = null }) {
   const [entry, setEntry] = useState(initialEntry);
@@ -21,7 +21,10 @@ export function CmsContentClient({ slug, initialEntry = null }) {
       <div className="wrap" style={{ maxWidth: 820 }}>
         <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: entry?.title || slug }]} />
         {!loaded ? (
-          <p className="muted" style={{ padding: '40px 0' }}>Loading page…</p>
+          <article style={{ padding: '20px 0 48px' }}>
+            <Skel height={30} width="60%" style={{ marginBottom: 16 }} />
+            <SkeletonLines lines={6} gap={14} />
+          </article>
         ) : !entry ? (
           <div style={{ padding: '48px 0' }}><h2>Page not found</h2></div>
         ) : (

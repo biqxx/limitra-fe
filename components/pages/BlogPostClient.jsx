@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { contentApi } from '@/lib/api/endpoints';
-import { Breadcrumbs } from '@/components/ui/Shared';
+import { Breadcrumbs, Skel, SkeletonLines } from '@/components/ui/Shared';
 
 export function BlogPostClient({ slug, initialPost = null }) {
   const [post, setPost] = useState(initialPost);
@@ -22,7 +22,11 @@ export function BlogPostClient({ slug, initialPost = null }) {
       <div className="wrap" style={{ maxWidth: 780 }}>
         <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Blog', href: '/blog' }, { label: post?.title || 'Article' }]} />
         {!loaded ? (
-          <p className="muted" style={{ padding: '40px 0' }}>Loading article…</p>
+          <article style={{ padding: '20px 0 48px' }}>
+            <Skel height={32} width="70%" style={{ marginBottom: 12 }} />
+            <Skel height={16} width="50%" style={{ marginBottom: 24 }} />
+            <SkeletonLines lines={6} gap={14} />
+          </article>
         ) : !post ? (
           <div style={{ padding: '48px 0' }}>
             <h2>Article not found</h2>

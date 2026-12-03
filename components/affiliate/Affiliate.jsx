@@ -11,6 +11,7 @@ import { naira } from '@/lib/data';
 import { affiliateApi, myMicrostoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { hasAffiliateAccess } from '@/lib/auth/permissions';
+import { SkeletonRows } from '@/components/admin/AdminShared';
 import { useAffiliateToast } from './AffiliateToastContext';
 
 const FIcon = Icon;
@@ -575,7 +576,20 @@ function AffPromote() {
           <input placeholder="Search products to promote…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         </div>
       </div>
-      {loading && <p className="muted" style={{ padding: 16 }}>Loading products…</p>}
+      {loading && items.length === 0 && (
+        <div className="aff-promo-grid">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div className="aff-promo-card" key={i}>
+              <div className="aff-promo-body">
+                <div className="adm-skel" style={{ width: 70, height: 10 }} />
+                <div className="adm-skel" style={{ width: '85%', height: 14, marginTop: 8 }} />
+                <div className="adm-skel" style={{ width: '60%', height: 12, marginTop: 10 }} />
+                <div className="adm-skel" style={{ width: '100%', height: 34, borderRadius: 10, marginTop: 12 }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {!loading && items.length === 0 && (
         <EmptyState icon="bag" title="No promotable products found" desc={q ? `No active products match "${q}".` : 'No active products are available right now.'} />
       )}
@@ -796,7 +810,7 @@ function AffLinks() {
           <table className="adm-table">
             <thead><tr><th>Product / Campaign</th><th>Tracked slug</th><th>Status</th><th>Created</th><th></th></tr></thead>
             <tbody>
-              {links.map((l) => {
+              {loading && links.length === 0 ? <tr><td colSpan={5} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : links.map((l) => {
                 const url = storefrontLink(l.slug);
                 return (
                   <tr key={l.id}>
@@ -831,7 +845,16 @@ function AffLinks() {
               <button className="role-modal-x" onClick={() => setStatsLink(null)}><FIcon name="close" size={18} /></button>
             </div>
             <div className="role-modal-b">
-              {!statsData ? <p className="muted">Loading stats…</p> : (
+              {!statsData ? (
+                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <div key={i} className="panel" style={{ padding: 12 }}>
+                      <div className="adm-skel" style={{ width: 50, height: 10 }} />
+                      <div className="adm-skel" style={{ width: 36, height: 20, marginTop: 8 }} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
                 <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
                   <div className="panel" style={{ padding: 12 }}><small className="muted">Clicks</small><div style={{ fontSize: 20, fontWeight: 700 }}>{statsData.clicks_count}</div></div>
                   <div className="panel" style={{ padding: 12 }}><small className="muted">Conversions</small><div style={{ fontSize: 20, fontWeight: 700 }}>{statsData.conversions_count}</div></div>
@@ -881,7 +904,18 @@ function AffResources() {
   return (
     <>
       <FHead title="Marketing Center" sub="Ready-made creatives published for affiliates." />
-      {loading && <p className="muted" style={{ padding: 16 }}>Loading resources…</p>}
+      {loading && items.length === 0 && (
+        <div className="aff-res-grid">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div className="aff-res-card" key={i}>
+              <div className="adm-skel" style={{ width: 44, height: 44, borderRadius: 12 }} />
+              <div className="adm-skel" style={{ width: '70%', height: 14, marginTop: 10 }} />
+              <div className="adm-skel" style={{ width: '50%', height: 11, marginTop: 6 }} />
+              <div className="adm-skel" style={{ width: '100%', height: 32, borderRadius: 10, marginTop: 10 }} />
+            </div>
+          ))}
+        </div>
+      )}
       {!loading && items.length === 0 && (
         <EmptyState icon="gift" title="No marketing resources yet" desc="Marketing kits and banners published by the Limitra team will appear here." />
       )}
@@ -1162,7 +1196,7 @@ function AffReferrals() {
           <table className="adm-table">
             <thead><tr><th>User</th><th>Email / Username</th><th>Joined</th></tr></thead>
             <tbody>
-              {items.map((r) => {
+              {loading && items.length === 0 ? <tr><td colSpan={3} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : items.map((r) => {
                 const name = r.user?.name || r.user?.username || `User #${r.user_id}`;
                 return (
                   <tr key={r.id}>
@@ -1690,7 +1724,16 @@ function AffMicrostore() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <FHead title="My MicroStore" sub="Curate your storefront profile and featured catalog products." />
-      {loading && !store ? <p className="muted">Loading MicroStore…</p> : !store ? (
+      {loading && !store ? (
+        <div className="panel">
+          <div className="adm-skel" style={{ width: 160, height: 14, marginBottom: 14 }} />
+          <div className="adm-field-row">
+            <div className="adm-skel" style={{ height: 38 }} />
+            <div className="adm-skel" style={{ height: 38 }} />
+          </div>
+          <div className="adm-skel" style={{ width: 160, height: 36, borderRadius: 10, marginTop: 14 }} />
+        </div>
+      ) : !store ? (
         <div className="panel"><p className="muted">No MicroStore profile is active for this account yet.</p></div>
       ) : (
         <>

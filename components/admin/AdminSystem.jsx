@@ -544,7 +544,14 @@ export function AdminCMS() {
             </thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={4} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading…</td></tr>
+                Array.from({ length: 6 }).map((_, i) => (
+                  <tr key={i}>
+                    <td><div className="adm-skel" style={{ width: 160, height: 13 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 90, height: 13 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 70, height: 20, borderRadius: 99 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 40, height: 24, borderRadius: 8, marginLeft: 'auto' }} /></td>
+                  </tr>
+                ))
               ) : shown.length === 0 ? (
                 <tr><td colSpan={4} className="muted" style={{ textAlign: 'center', padding: 28 }}>No items found.</td></tr>
               ) : shown.map((it) => {
@@ -875,7 +882,19 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
                 </div>
               </div>
               <input type="search" aria-label="Filter assigned members" placeholder="Filter assigned members" maxLength={100} value={memberFilter} onChange={(event) => { setMemberFilter(event.target.value); setMemberPage(1); }} />
-              {loadingMembers ? <small className="muted">Loading members…</small>
+              {loadingMembers ? (
+                  <div className="role-members">
+                    {Array.from({ length: 3 }).map((_, i) => (
+                      <div className="role-member" key={i}>
+                        <span className="adm-skel" style={{ width: 28, height: 28, borderRadius: '50%', flex: 'none' }} />
+                        <div className="role-member-info" style={{ display: 'grid', gap: 4 }}>
+                          <div className="adm-skel" style={{ width: 110, height: 12 }} />
+                          <div className="adm-skel" style={{ width: 140, height: 10 }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
                 : members.length === 0 ? <div className="role-members-empty">No members assigned to this role yet.</div>
                 : (
                   <div className="role-members">
@@ -1081,7 +1100,22 @@ export function AdminRoles() {
       </div>
 
       {!loaded ? (
-        <div className="panel"><div className="adm-soon"><p>Loading roles &amp; permissions…</p></div></div>
+        <div className="adm-row c3" style={{ marginBottom: 20 }}>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div className="panel" key={i}>
+              <div className="row between">
+                <span className="adm-skel" style={{ width: 34, height: 34, borderRadius: 10 }} />
+                <span className="adm-skel" style={{ width: 54, height: 18, borderRadius: 99 }} />
+              </div>
+              <div className="adm-skel" style={{ width: '60%', height: 15, margin: '14px 0 8px' }} />
+              <div className="adm-skel" style={{ width: '85%', height: 12 }} />
+              <div className="row between" style={{ marginTop: 14 }}>
+                <div className="adm-skel" style={{ width: 70, height: 11 }} />
+                <div className="adm-skel" style={{ width: 50, height: 11 }} />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="adm-row c3" style={{ marginBottom: 20 }}>
           {roles.map((r, i) => {

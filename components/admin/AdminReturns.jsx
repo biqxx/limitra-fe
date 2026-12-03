@@ -12,7 +12,7 @@ import { naira } from '@/lib/data';
 import { adminReturnsApi, adminRefundsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead, Pager, usePager } from './AdminShared';
+import { AdmHead, Pager, usePager, SkeletonRows } from './AdminShared';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // Deliberately not toLocaleDateString — its output depends on the runtime's
@@ -87,7 +87,7 @@ function ReturnsTable({ rows, loaded, onEdit, onRefund, q, status }) {
   const { shown, pagerProps } = usePager(rows, q + status);
   return (
     <div className="panel" style={{ padding: 0 }}>
-      {!loaded ? <div className="adm-soon"><p>Loading returns…</p></div> : (
+      {!loaded ? <SkeletonRows rows={6} /> : (
         <div className="adm-table-wrap">
           <table className="adm-table">
             <thead><tr><th>Return</th><th>Order</th><th>Customer</th><th>Date</th><th>Reason</th><th>Status</th><th></th></tr></thead>
@@ -118,7 +118,7 @@ function RefundsTable({ rows, loaded, onResolve, onRetry, q, status }) {
   const { shown, pagerProps } = usePager(rows, q + status);
   return (
     <div className="panel" style={{ padding: 0 }}>
-      {!loaded ? <div className="adm-soon"><p>Loading refunds…</p></div> : (
+      {!loaded ? <SkeletonRows rows={6} /> : (
         <div className="adm-table-wrap">
           <table className="adm-table">
             <thead><tr><th>Refund</th><th>Amount</th><th>Method</th><th>Source</th><th>Date</th><th>Status</th><th></th></tr></thead>

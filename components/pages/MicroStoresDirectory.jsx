@@ -4,7 +4,7 @@ import { usePageCopy } from '@/lib/usePageCopy';
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { Breadcrumbs } from '@/components/ui/Shared';
+import { Breadcrumbs, Skel } from '@/components/ui/Shared';
 import { celebrityStoresApi, microstoresApi } from '@/lib/api/endpoints';
 
 const SORTS = [['popular', 'Most popular'], ['rating', 'Top rated'], ['az', 'Name: A → Z']];
@@ -28,6 +28,21 @@ function normalizeStore(s, i) {
     bannerUrl: s.banner_url || null,
     tint: s.theme_color || TINTS[i % TINTS.length],
   };
+}
+
+/* Mirrors StoreCard's .ms-dir-card/.ms-dir-cover/.ms-dir-avatar shape. */
+function StoreCardSkeleton() {
+  return (
+    <div className="ms-dir-card card">
+      <Skel height={72} radius={0} />
+      <div className="ms-dir-body">
+        <Skel width={48} height={48} radius={999} style={{ marginTop: -36, marginBottom: 10, border: '3px solid var(--surface)' }} />
+        <Skel width="65%" height={15} style={{ marginBottom: 8 }} />
+        <Skel width="85%" height={12} style={{ marginBottom: 14 }} />
+        <Skel width="100%" height={32} radius={8} />
+      </div>
+    </div>
+  );
 }
 
 function StoreCard({ store, celebrity }) {
@@ -126,7 +141,9 @@ export function MicroStoresDirectory({ celebrity = false }) {
 
           <div>
             {!current ? (
-              <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>{copy("loading-stores")}</div>
+              <div className="ms-dir-grid">
+                {Array.from({ length: 6 }).map((_, i) => <StoreCardSkeleton key={i} />)}
+              </div>
             ) : current.failed ? (
               <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-faint)' }}>{copy("no-microstores-have-opened-yet-check-back")}</div>
             ) : list.length === 0 ? (

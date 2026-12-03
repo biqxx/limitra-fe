@@ -85,6 +85,14 @@ export function StoreProvider({ children }) {
   const cards = savedCards?.userId === user?.id ? savedCards?.items ?? [] : [];
   const isAuthenticated = !!user;
   const [authLoading, setAuthLoading] = useState(true);
+  // Flips true as soon as we know *who* is signed in (right after authApi.me()
+  // + profileApi.get()) — well before authLoading, which also waits on the
+  // slower secondary bootstrap below (cart, addresses, wallet, referral,
+  // hasMicrostore/hasCelebrityStore probes). Feature dashboards that only need
+  // to know "is this user authenticated" (MicroStore, Celebrity Store) should
+  // gate on this instead of authLoading so they don't sit idle behind data
+  // they don't use.
+  const [userResolved, setUserResolved] = useState(false);
   const tid = useRef(0);
 
   /* hydrate from localStorage once on mount (avoids SSR/client markup mismatch).
@@ -265,7 +273,7 @@ export function StoreProvider({ children }) {
   }, []);
 
   const refreshUser = useCallback(async () => {
-    if (!getToken()) { setUser(null); setRemoteCart(null); setFavorites([]); setAddresses([]); setWallet(null); setHasMicrostore(false); setHasCelebrityStore(false); setAuthLoading(false); return null; }
+    if (!getToken()) { setUser(null); setRemoteCart(null); setFavorites([]); setAddresses([]); setWallet(null); setHasMicrostore(false); setHasCelebrityStore(false); setAuthLoading(false); setUserResolved(true); return null; }
     try {
       const me = await authApi.me();
       // profileApi.get() 404s/500s for accounts with no profile row yet (seen
@@ -275,6 +283,7 @@ export function StoreProvider({ children }) {
       try { profile = await profileApi.get(); } catch (e) { /* no profile yet, proceed with `me` alone */ }
       const resolved = { ...me, ...profile };
       setUser(resolved);
+      setUserResolved(true);
       await Promise.all([
         loadCartAndFavorites(),
         loadAddresses(),
@@ -294,10 +303,12 @@ export function StoreProvider({ children }) {
         setWallet(null);
         setHasMicrostore(false);
         setHasCelebrityStore(false);
+        setUserResolved(true);
         return null;
       }
       const stored = getStoredUser();
       if (getToken() && stored) setUser(stored);
+      setUserResolved(true);
       return stored;
     } finally {
       setAuthLoading(false);
@@ -859,7 +870,7 @@ export function StoreProvider({ children }) {
 
   const value = useMemo(() => ({
     theme, toggleTheme, route, go,
-    user, isAuthenticated, authLoading, logout, refreshUser,
+    user, isAuthenticated, authLoading, userResolved, logout, refreshUser,
     catalogLoading, catalogVersion, loadCatalog,
     cart, addToCart, setQty, removeItem, clearCart, refreshCart: loadCartAndFavorites, cartCount, cartTotal, cartId,
     wish, toggleWish,
@@ -876,7 +887,7 @@ export function StoreProvider({ children }) {
     publicSettings, trackEvent,
   }), [
     theme, toggleTheme, route, go,
-    user, isAuthenticated, authLoading, logout, refreshUser,
+    user, isAuthenticated, authLoading, userResolved, logout, refreshUser,
     catalogLoading, catalogVersion, loadCatalog,
     cart, addToCart, setQty, removeItem, clearCart, loadCartAndFavorites, cartCount, cartTotal, cartId,
     wish, toggleWish,

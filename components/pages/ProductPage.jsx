@@ -4,7 +4,7 @@ import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { Thumb, REAL_IMG, Placeholder, Stars, QtyStepper, Breadcrumbs, SectionHead, ProductCard, EmptyState, DiscountTimer } from '@/components/ui/Shared';
+import { Thumb, REAL_IMG, Placeholder, Stars, QtyStepper, Breadcrumbs, SectionHead, ProductCard, EmptyState, DiscountTimer, Skel, SkeletonLines } from '@/components/ui/Shared';
 import { ShareButton } from '@/components/share/Share';
 import { VideoStage, normalizeVideo } from '@/components/video/Video';
 import { CATEGORIES, naira, byId, bySlug, byCat, effectivePrice } from '@/lib/data';
@@ -407,7 +407,15 @@ export function ProductPage({ id, initialProduct }) {
     return (
       <div className="page page-fade"><div className="wrap">
         <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Product' }]} />
-        <p className="muted" style={{ padding: '40px 0' }}>Loading product…</p>
+        <div className="pdp">
+          <Skel height={420} radius={12} />
+          <div>
+            <Skel width="40%" height={13} style={{ marginBottom: 10 }} />
+            <Skel width="75%" height={28} style={{ marginBottom: 16 }} />
+            <Skel width="35%" height={22} style={{ marginBottom: 20 }} />
+            <SkeletonLines lines={3} />
+          </div>
+        </div>
       </div></div>
     );
   }
@@ -635,7 +643,14 @@ export function ProductPage({ id, initialProduct }) {
                 <p className="muted" style={{ marginBottom: 14, fontSize: 13.5 }}><button type="button" className="link-btn" style={{ display: 'inline' }} onClick={() => go('auth', 'signin')}>Sign in</button> to leave a verified review.</p>
               )}
               {!reviewsLoaded ? (
-                <p className="muted">Loading reviews…</p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <div key={i} className="card" style={{ padding: 16 }}>
+                      <Skel width={160} height={13} style={{ marginBottom: 8 }} />
+                      <SkeletonLines lines={2} />
+                    </div>
+                  ))}
+                </div>
               ) : reviewsList.length === 0 ? (
                 <EmptyState icon="star" title="No reviews yet" body="Be the first to share your thoughts on this product." />
               ) : (

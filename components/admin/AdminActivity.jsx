@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { adminActivityApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
-import { AdmHead } from './AdminShared';
+import { AdmHead, SkeletonRows } from './AdminShared';
 import { useAdminToast } from './AdminToastContext';
 
 export function AdminActivity() {
@@ -77,7 +77,7 @@ export function AdminActivity() {
       <div className="panel">
         <div className="adm-activity">
           {!loaded ? (
-            <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>Loading activity…</div>
+            <SkeletonRows rows={6} />
           ) : items.length === 0 ? (
             <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No activity yet.</div>
           ) : items.map((a, i) => {

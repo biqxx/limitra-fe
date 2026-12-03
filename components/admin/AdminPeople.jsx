@@ -10,7 +10,7 @@ import { naira } from '@/lib/data';
 import { adminAffiliatesApi, adminUsersApi, businessSettingsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead, Pager, usePager, useHighlight } from './AdminShared';
+import { AdmHead, Pager, usePager, useHighlight, SkeletonRows } from './AdminShared';
 
 const asList = res => (Array.isArray(res) ? res : res?.items || res?.data || []);
 
@@ -299,7 +299,7 @@ export function AdminCustomers() {
               })}
             </tbody>
           </table>
-          {!loaded ? <div className="adm-soon"><p>Loading accounts…</p></div>
+          {!loaded ? <SkeletonRows rows={6} />
             : list.length === 0 ? <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No accounts match your filter.</div> : null}
           <Pager {...cPager} />
         </div>
@@ -828,11 +828,11 @@ export function AdminAffiliates() {
 
           {section === 'applications' && (
             currentApplications?.error ? <div className="adm-soon" role="alert"><p>{currentApplications.error}</p><button className="adm-btn ghost" onClick={refreshApplications}>Retry</button></div>
-              : !currentApplications ? <div className="adm-soon" role="status"><p>Loading applications…</p></div>
+              : !currentApplications ? <SkeletonRows rows={6} />
                 : applicationRows.length === 0 ? <div className="adm-soon"><p>{tab === 'pending' ? 'No pending applications match this filter.' : 'No applications match this filter.'}</p></div>
                   : <Pager page={applicationPage} pages={currentApplications.result.pagination.last_page} total={currentApplications.result.pagination.total} perPage={applicationPerPage} onPage={setApplicationPage} onPerPage={(size) => { setApplicationPage(1); setApplicationPerPage(size); }} />
           )}
-          {section !== 'rules' && section !== 'applications' && (!loaded ? <div className="adm-soon"><p>Loading affiliate data…</p></div>
+          {section !== 'rules' && section !== 'applications' && (!loaded ? <SkeletonRows rows={6} />
             : filteredRows.length === 0 ? <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No records match your filter.</div> : null)}
           {section !== 'rules' && section !== 'applications' && <Pager {...pagerProps} />}
         </div>
@@ -1014,7 +1014,16 @@ export function AdminReferrals() {
           <button type="button" className={'toggle' + (enabled ? ' on' : '')} onClick={() => set('referrals.enabled', !enabled)} role="switch" aria-checked={enabled} aria-label="Enable referral program" />
         </div>
 
-        {!loaded ? <div className="adm-soon"><p>Loading referral settings…</p></div> : (
+        {!loaded ? (
+          <div className="prc-grid">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="prc-rule">
+                <div className="adm-skel" style={{ width: '45%', height: 13, marginBottom: 10 }} />
+                <div className="adm-skel" style={{ width: '100%', height: 38, borderRadius: 8 }} />
+              </div>
+            ))}
+          </div>
+        ) : (
           <div className="prc-grid">
             <label className="prc-rule">
               <div className="prc-rule-head"><b>Reward amount</b></div>

@@ -17,7 +17,7 @@ import { hasPermission } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
 import { Kpi } from '@/components/charts/Charts';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead, Pager, usePager, AdmSelect, AdmDate, useHighlight } from './AdminShared';
+import { AdmHead, Pager, usePager, AdmSelect, AdmDate, useHighlight, SkeletonRows } from './AdminShared';
 import { buildThermalReceiptHtml, printThermalReceipt, downloadThermalReceipt, buildShippingLabelHtml, printShippingLabel, downloadShippingLabel } from './ThermalReceipt';
 
 // Confirmed by the spec's own enum (GET /admin/orders' `status` param) — unlike
@@ -1012,7 +1012,9 @@ function InvoiceModal({ order, onClose }) {
           </div>
 
           {loading ? (
-            <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>Loading order items &amp; delivery details…</p>
+            <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--surface-2)', padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
+              <div className="adm-skel" style={{ width: paperWidth === '58mm' ? 230 : 320, height: 440, borderRadius: 4 }} />
+            </div>
           ) : (
             <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--surface-2)', padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
               <iframe
@@ -1101,7 +1103,9 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
           </div>
 
           {loading ? (
-            <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>Loading shipping address &amp; tracking…</p>
+            <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--surface-2)', padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
+              <div className="adm-skel" style={{ width: 380, height: 520, borderRadius: 4 }} />
+            </div>
           ) : (
             <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--surface-2)', padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
               <iframe
@@ -1309,7 +1313,7 @@ export function AdminOrders() {
         </div>
       </div>
       <div className="panel" style={{ padding: 0 }}>
-        {!loaded ? <div className="adm-soon"><p>Loading orders…</p></div> : (
+        {!loaded ? <SkeletonRows rows={6} /> : (
           <>
           {selected.size > 0 && (
             <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
@@ -1510,7 +1514,7 @@ export function AdminCoupons() {
           <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Value</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {!loaded ? (
-              <tr><td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 24 }}>Loading promotions…</td></tr>
+              <tr><td colSpan={6} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
             ) : cpShown.length === 0 ? (
               <tr><td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 24 }}>No promotions found.</td></tr>
             ) : cpShown.map((c) => (
