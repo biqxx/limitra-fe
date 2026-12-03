@@ -313,19 +313,26 @@ export function AdminVideos() {
                   </span>
                   <div>
                     <b>{v.title}</b>
-                    <small>{v.dur || fmtDuration(v.duration_seconds)}{v.is_featured ? ' · Featured' : ''}</small>
+                    <small>{v.dur || fmtDuration(v.duration_seconds)}{v.is_featured ? ' · Main' : ''}</small>
                   </div>
                 </div>
               </td>
               <td>{v.cat}</td>
               <td>{fmtViews(v.views)}</td>
               <td>{v.products?.length ? <span className="adm-pill ok">{v.products.length} tagged</span> : <span className="adm-pill muted">None</span>}</td>
-              <td><span className={'adm-pill ' + (v.status === 'published' ? 'ok' : 'muted')}>{v.status === 'published' ? 'Live' : 'Draft'}</span></td>
+              <td>
+                <span className={'adm-pill ' + (v.status === 'published' ? 'ok' : 'muted')}>{v.status === 'published' ? 'Live' : 'Draft'}</span>
+                {v.is_featured && <span className="adm-pill" style={{ marginLeft: 6, background: 'var(--accent-soft)', color: 'var(--accent)' }}>Main</span>}
+              </td>
               <td>
                 <div className="adm-rowact">
-                  {!v.is_featured && (
-                    <button aria-label="Set main" title="Set main" disabled={saving} onClick={() => updateVisibility(v, { is_featured: true, status: 'published' }, 'Main video updated')}><Icon name="star" size={15} /></button>
-                  )}
+                  <button
+                    aria-label={v.is_featured ? 'Main homepage video' : 'Set main'}
+                    title={v.is_featured ? 'Main homepage video' : 'Set as main homepage video'}
+                    disabled={saving || v.is_featured}
+                    style={v.is_featured ? { color: '#F59E0B', opacity: 1 } : undefined}
+                    onClick={() => !v.is_featured && updateVisibility(v, { is_featured: true, status: 'published' }, 'Main video updated')}
+                  ><Icon name="star" size={15} fill={v.is_featured ? 'currentColor' : 'none'} /></button>
                   <button
                     aria-label={v.status === 'published' ? 'Unpublish' : 'Publish'}
                     title={v.status === 'published' ? 'Unpublish' : 'Publish'}
