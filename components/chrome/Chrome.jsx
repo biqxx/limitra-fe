@@ -344,7 +344,10 @@ function MegaMenu({ onClose }) {
 }
 
 function MiniCart({ open, onClose }) {
-  const { cart, setQty, removeItem, cartTotal, cartCount, go, toast } = useStore();
+  const { cart, setQty, removeItem, cartTotal, cartCount, go, toast, loadCatalog } = useStore();
+  useEffect(() => {
+    if (open && cart.some((item) => !item.product && !byId(item.id))) loadCatalog();
+  }, [cart, open, loadCatalog]);
   return (
     <>
       <div className={'scrim' + (open ? ' on' : '')} onClick={onClose} />

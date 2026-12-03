@@ -34,7 +34,7 @@ let _catalogPromise = null;
 function needsCatalogOnRoute(pathname) {
   if (!pathname) return false;
   if (pathname === '/' || pathname.startsWith('/admin')) return true;
-  return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstores', '/microstore', '/celebrity-stores', '/celebrity-store', '/store'].some(
+  return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-stores', '/celebrity-store', '/store'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
@@ -639,7 +639,14 @@ export function StoreProvider({ children }) {
       setLocalCart(c => {
         const ex = c.find(i => i.key === key);
         if (ex) return c.map(i => i.key === key ? { ...i, qty: i.qty + qty } : i);
-        return [...c, { key, id: product.id, qty, variants, unitPrice, variantId, selectedOptions }];
+        return [...c, {
+          key, id: product.id, qty, variants, unitPrice, variantId, selectedOptions,
+          product: {
+            id: product.id,
+            name: product.name,
+            images: Array.isArray(product.images) ? product.images.slice(0, 1) : undefined,
+          },
+        }];
       });
       toast(`Added to cart · ${product.name.split(',')[0]}`);
       return true;

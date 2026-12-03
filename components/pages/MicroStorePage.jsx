@@ -1,16 +1,4 @@
 'use client';
-/* LIMITRA, MicroStore storefront — a single MicroStore Partner's shop page.
-   Wired to the real backend: microstoresApi.get(slug) for the store profile,
-   microstoresApi.products(slug) for its curated catalog. Curated items only
-   carry a product_id (+ curator note/featured flag) — each is resolved
-   against the already-loaded global PRODUCTS catalog (byId) to get the full
-   normalized shape ProductCard/ListCard expect (price, rating, badges, etc.),
-   same as every other product grid in the app, instead of a cut-down demo
-   shape. Follow has no backend yet (no follow endpoint for MicroStores) so
-   it stays an honest placeholder. "Chat with Store" opens a real in-app
-   conversation (GET/POST /microstores/{slug}/chat) now that it exists —
-   still falls back to the owner's WhatsApp/email as a secondary link when
-   the store happens to expose one (undocumented field, unconfirmed name). */
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -19,7 +7,7 @@ import { Dropdown } from '@/components/forms/Shared';
 import { FilterPanel, ListCard, pagerList, priceSort } from '@/components/pages/ShopPage';
 import { StoreChatThread } from '@/components/microstore/Chat';
 import { microstoresApi } from '@/lib/api/endpoints';
-import { rememberStoreSource } from '@/lib/storeAttribution';
+import { rememberStoreSource, storeAttributionSession } from '@/lib/storeAttribution';
 import { byId } from '@/lib/data';
 // The chat modal below borrows Admin/dashboard's .adm-modal/.adm-drawer-*
 // chrome, but this page isn't wrapped by a dashboard layout that would load
@@ -40,9 +28,9 @@ const toWaNumber = (raw) => {
 
 export function MicroStorePage({ slug, initialStore }) {
   const { go, toast, user, isAuthenticated } = useStore();
-  const [store, setStore] = useState(initialStore ?? null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [fallbackStore, setFallbackStore] = useState(null);
+  const store = initialStore ?? fallbackStore;
+  const [loading, setLoading] = useState(!initialStore);
   const [chatOpen, setChatOpen] = useState(false);
 
   const openChat = () => {
@@ -52,31 +40,18 @@ export function MicroStorePage({ slug, initialStore }) {
 
   const trackProduct = (productId) => {
     rememberStoreSource(slug, productId);
-    microstoresApi.trackClick(slug, { product_id: productId }).catch(() => {});
+    microstoresApi.trackClick(slug, { product_id: productId, session_id: storeAttributionSession(true) }).catch(() => {});
   };
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || initialStore) return;
     let active = true;
-    setLoading(true);
-    Promise.all([
-      microstoresApi.get(slug),
-      microstoresApi.products(slug, { per_page: 100 }).catch(() => null),
-    ]).then(([storeRes, productsRes]) => {
-      if (!active) return;
-      const s = storeRes?.microstore || storeRes;
-      if (!s) { setLoading(false); return; }
-      const curated = Array.isArray(productsRes) ? productsRes
-        : Array.isArray(productsRes?.items) ? productsRes.items
-        : Array.isArray(productsRes?.data) ? productsRes.data
-        : [];
-      setStore({ ...s, _curated: curated });
-      setLoading(false);
-    }).catch(() => {
-      if (active) setLoading(false);
-    });
+    microstoresApi.get(slug)
+      .then((result) => { if (active) setFallbackStore(result?.microstore || result); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [slug]);
+  }, [slug, initialStore]);
 
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('all');
@@ -86,12 +61,9 @@ export function MicroStorePage({ slug, initialStore }) {
   const [page, setPage] = useState(1);
   const [drawer, setDrawer] = useState(false);
 
-  // Resolve each curated item (product_id + curator_note/is_featured) against
-  // the already-loaded global catalog to get a full, normalized product —
-  // falls back to the API's own embedded `.product` object if a curated id
-  // isn't in the currently-loaded catalog page.
+  // The storefront response includes curated products with photos and prices.
   const products = useMemo(() => {
-    const curated = store?._curated || [];
+    const curated = store?.curated_products || [];
     return curated
       .map((item) => {
         const pid = item.product_id ?? item.id ?? item.product?.id;
@@ -101,9 +73,15 @@ export function MicroStorePage({ slug, initialStore }) {
         if (!p) return null;
         return {
           id: p.id ?? pid, name: p.name || `Product #${pid}`, brand: p.brand || '',
-          price: Number(p.price || 0), was: p.was ? Number(p.was) : undefined,
-          off: Number(p.off || 0), rating: Number(p.rating || 0), reviews: Number(p.reviews || 0),
-          badges: p.badges || [], category: p.category, slug: p.slug, stock: p.stock ?? 1,
+          price: Number(p.price || 0), was: Number(p.compare_at_price) || 0,
+          off: Number(p.discount_percentage) || 0,
+          discountActive: Boolean(p.discount_active),
+          discountEndsAt: p.discount_ends_at || null,
+          rating: Number(p.average_rating) || 0, reviews: Number(p.review_count) || 0,
+          images: (p.images || []).map((image) => typeof image === 'string' ? image : image?.url || image?.path).filter(Boolean),
+          variantsCount: Number(p.variants_count) || 0,
+          badges: Number(p.stock) > 0 ? [] : ['out-of-stock'],
+          category: p.category?.slug, slug: p.slug, stock: Number(p.stock) || 0,
         };
       })
       .filter(Boolean);

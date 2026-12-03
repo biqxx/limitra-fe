@@ -13,7 +13,7 @@
    defensively and degrades to an empty state rather than fabricating data.
    Order Status / Top Performing Products on the Overview page still have no
    dedicated endpoint, so those stay ComingSoon panels. */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, Fragment } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi, BarChart } from '@/components/charts/Charts';
@@ -21,6 +21,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
 import { Pager, usePager } from '@/components/admin/AdminShared';
 import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
+import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
 import { naira, PRODUCTS, REAL_IMG } from '@/lib/data';
 import { myMicrostoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -91,15 +92,18 @@ export function MicrostoreProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
+  const refreshId = useRef(0);
 
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     setLoading(true);
     setError('');
     try {
-      const [storeRes, analyticsRes] = await Promise.all([
-        myMicrostoreApi.get(),
-        myMicrostoreApi.analytics().catch(() => null),
-      ]);
+      myMicrostoreApi.analytics().then((result) => {
+        if (id === refreshId.current) setAnalytics(result?.analytics || result || null);
+      }).catch(() => {});
+      const storeRes = await myMicrostoreApi.get();
+      if (id !== refreshId.current) return;
       const s = storeRes?.microstore || storeRes;
       if (!s) {
         setNotFound(true);
@@ -117,13 +121,13 @@ export function MicrostoreProvider({ children }) {
           return Array.from(byKey.values());
         });
       }
-      setAnalytics(analyticsRes?.analytics || analyticsRes || null);
     } catch (e) {
+      if (id !== refreshId.current) return;
       setNotFound(true);
       setStore(null);
       setError(messageFrom(e, 'Could not load your MicroStore'));
     } finally {
-      setLoading(false);
+      if (id === refreshId.current) setLoading(false);
     }
   }, []);
 
@@ -151,9 +155,13 @@ export function MicrostoreProvider({ children }) {
     setProducts((prev) => prev.filter((p) => productKeyOf(p) !== productId));
   }, []);
 
+  const updateStoreLocal = useCallback((updated) => {
+    setStore((current) => ({ ...current, ...updated }));
+  }, []);
+
   const value = useMemo(
-    () => ({ store, products, analytics, loading, notFound, error, refresh, addProductLocal, updateProductLocal, removeProductLocal }),
-    [store, products, analytics, loading, notFound, error, refresh, addProductLocal, updateProductLocal, removeProductLocal],
+    () => ({ store, products, analytics, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
+    [store, products, analytics, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
   );
 
   return <MicrostoreCtx.Provider value={value}>{children}</MicrostoreCtx.Provider>;
@@ -164,7 +172,7 @@ export function MicrostoreProvider({ children }) {
 export function MicrostoreDashboardFrame({ children }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user, isAuthenticated, authLoading } = useStore();
+  const { isAuthenticated, authLoading } = useStore();
   const { store, loading, notFound } = useMicrostore();
   const [headerConfig, setHeaderConfig] = useState(null);
 
@@ -186,7 +194,7 @@ export function MicrostoreDashboardFrame({ children }) {
   const isActive = (key) => pathname === msPath(key);
   const current = MS_NAV.flatMap(([, items]) => items).find(([key]) => isActive(key));
   const currentLabel = current?.[1] || 'Dashboard';
-  const firstName = (user?.name || user?.username || 'there').split(' ')[0];
+  const greetingName = store?.name || 'there';
   const storeHref = store?.slug ? `/microstores/${store.slug}` : null;
 
   return (
@@ -226,7 +234,7 @@ export function MicrostoreDashboardFrame({ children }) {
           <div className="ms-dash-main">
             <div className="ms-dash-top">
               <div>
-                <span className="muted">{currentLabel === 'Dashboard' ? `Good day, ${firstName}` : currentLabel}</span>
+                <span className="muted">{currentLabel === 'Dashboard' ? `Good day, ${greetingName}` : currentLabel}</span>
                 <h1 style={{ marginTop: 2 }}>{currentLabel === 'Dashboard' ? 'Welcome back to your MicroStore!' : currentLabel}</h1>
                 {headerConfig?.subtitle && <p className="muted" style={{ marginTop: 6 }}>{headerConfig.subtitle}</p>}
               </div>
@@ -640,7 +648,8 @@ function LockedField({ label, placeholder }) {
 const THEME_SWATCHES = ['#0438B6', '#DC2626', '#059669', '#D97706', '#7C3AED', '#DB2777', '#111827'];
 
 export function MSSettings() {
-  const { store, refresh } = useMicrostore();
+  const { store, updateStoreLocal } = useMicrostore();
+  const { toast } = useStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [bio, setBio] = useState('');
@@ -659,9 +668,13 @@ export function MSSettings() {
   }, [store]);
 
   const save = useCallback(async () => {
+    if (!name.trim()) {
+      toast('Enter a store name.');
+      return;
+    }
     setSaving(true);
     try {
-      await myMicrostoreApi.update({
+      const updated = await myMicrostoreApi.update({
         name: name.trim(),
         tagline: description.trim() || undefined,
         bio: bio.trim() || undefined,
@@ -669,11 +682,14 @@ export function MSSettings() {
         banner_url: bannerUrl.trim() || undefined,
         theme_color: themeColor || undefined,
       });
-      await refresh();
+      updateStoreLocal(updated);
+      toast('Store settings saved.');
+    } catch (error) {
+      toast(messageFrom(error, 'Could not save store settings.'));
     } finally {
       setSaving(false);
     }
-  }, [name, description, bio, logoUrl, bannerUrl, themeColor, refresh]);
+  }, [name, description, bio, logoUrl, bannerUrl, themeColor, updateStoreLocal, toast]);
 
   useMsPageHeader({
     subtitle: 'Manage your store information, brand assets and policies',
@@ -697,7 +713,7 @@ export function MSSettings() {
         <h3>Store Information</h3>
         <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Tell customers about your store and where you&rsquo;re located.</p>
         <div className="adm-field-row">
-          <label className="adm-field"><span>Store name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label className="adm-field"><span>Store name</span><input maxLength={150} value={name} onChange={(e) => setName(e.target.value)} /></label>
           <label className="adm-field"><span>Tagline</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
         </div>
         <label className="adm-field" style={{ marginTop: 10, display: 'block' }}>
@@ -871,15 +887,17 @@ export function MSOrders() {
   const { toast } = useStore();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
   const [bulkStatus, setBulkStatus] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try { setItems(unwrapList(await myMicrostoreApi.orders({ per_page: 100 })).map(normalizeStoreOrder)); }
-    catch (e) { toast(messageFrom(e, 'Could not load orders')); }
+    catch (error) { setLoadError(messageFrom(error, 'Could not load orders')); }
     finally { setLoaded(true); }
-  }, [toast]);
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   const { shown, pagerProps } = usePager(items, '');
@@ -902,6 +920,12 @@ export function MSOrders() {
     } catch (e) { toast(messageFrom(e)); } finally { setSaving(false); }
   };
 
+  if (loadError) {
+    return <div className="panel">
+      <p role="alert">{loadError}</p>
+      <button className="btn btn-ghost" onClick={load}>Retry</button>
+    </div>;
+  }
   if (loaded && items.length === 0) {
     return <ComingSoon title="Orders" icon="cart" desc="No orders for your MicroStore yet — they'll show up here once a customer buys one of your curated products." />;
   }
@@ -1256,12 +1280,20 @@ export function MSMessages() {
   const [loaded, setLoaded] = useState(false);
   const [activeId, setActiveId] = useState(null);
 
+  const loadConversations = useCallback(async () => {
+    const result = await myMicrostoreApi.chats({ per_page: 50 });
+    setConvos(unwrapList(result).map(normalizeConvoSummary));
+  }, []);
+
+  useStoreChatSocket(user?.id ? `private-store-inbox.${user.id}` : null, () => {
+    loadConversations().catch(() => {});
+  });
+
   useEffect(() => {
-    myMicrostoreApi.chats({ per_page: 50 })
-      .then((res) => setConvos(unwrapList(res).map(normalizeConvoSummary)))
+    loadConversations()
       .catch((e) => toast(messageFrom(e, 'Could not load messages')))
       .finally(() => setLoaded(true));
-  }, [toast]);
+  }, [loadConversations, toast]);
 
   if (loaded && convos.length === 0) {
     return <ComingSoon title="Messages" icon="chat" desc="No customer messages yet — conversations started from your storefront will show up here." />;

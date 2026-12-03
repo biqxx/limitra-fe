@@ -17,9 +17,9 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, EmptyState, ProductCard } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { FilterPanel, ListCard, pagerList, priceSort } from '@/components/pages/ShopPage';
-import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
+import { StoreChatThread } from '@/components/microstore/Chat';
 import { celebrityStoresApi } from '@/lib/api/endpoints';
-import { messageFrom } from '@/lib/api/errors';
+import { rememberStoreSource, storeAttributionSession } from '@/lib/storeAttribution';
 import { byId } from '@/lib/data';
 // The chat modal below borrows Admin/dashboard's .adm-modal/.adm-drawer-*
 // chrome, but this page isn't wrapped by a dashboard layout that would load
@@ -44,41 +44,15 @@ export function CelebrityStorePage({ slug }) {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatLoading, setChatLoading] = useState(false);
-  const [chatConv, setChatConv] = useState(null);
-  const [chatMessages, setChatMessages] = useState([]);
-  const [chatSending, setChatSending] = useState(false);
 
-  const openChat = async () => {
+  const openChat = () => {
     if (!isAuthenticated) { toast('Sign in to chat with this store'); go('auth', 'signin'); return; }
     setChatOpen(true);
-    if (chatConv) return; // already loaded this visit
-    setChatLoading(true);
-    try {
-      const res = await celebrityStoresApi.getChat(slug);
-      const conv = res?.conversation || res;
-      setChatConv(conv);
-      setChatMessages(pickMsgList(conv).map((m) => normalizeChatMessage(m, user?.id)));
-    } catch (e) {
-      toast(messageFrom(e, 'Could not open chat'));
-      setChatOpen(false);
-    } finally {
-      setChatLoading(false);
-    }
   };
 
-  const sendChat = async (text) => {
-    setChatSending(true);
-    const optimistic = { id: `opt-${Date.now()}`, text, mine: true, date: new Date().toISOString() };
-    setChatMessages((m) => [...m, optimistic]);
-    try {
-      await celebrityStoresApi.sendChatMessage(slug, { body: text });
-    } catch (e) {
-      toast(messageFrom(e, 'Message failed to send'));
-      setChatMessages((m) => m.filter((x) => x.id !== optimistic.id));
-    } finally {
-      setChatSending(false);
-    }
+  const trackProduct = (productId) => {
+    rememberStoreSource(slug, productId);
+    celebrityStoresApi.trackClick(slug, { product_id: productId, session_id: storeAttributionSession(true) }).catch(() => {});
   };
 
   useEffect(() => {
@@ -102,7 +76,6 @@ export function CelebrityStorePage({ slug }) {
     }).catch(() => {
       if (active) { setNotFound(true); setLoading(false); }
     });
-    celebrityStoresApi.trackClick(slug, { source: 'storefront' }).catch(() => {});
     return () => { active = false; };
   }, [slug]);
 
@@ -266,9 +239,9 @@ export function CelebrityStorePage({ slug }) {
               {shown.length === 0 ? (
                 <EmptyState icon="search" title={products.length === 0 ? 'No products curated yet' : 'No products match your filters'} body={products.length === 0 ? 'This Celebrity Store hasn’t added any products yet.' : 'Try a different search or widen your filters.'} action={(q || cat !== 'all' || activeCount > 0) ? 'Clear filters' : undefined} onAction={() => { setQ(''); setCat('all'); clearAll(); }} />
               ) : view === 'grid' ? (
-                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} onOpen={trackProduct} />)}</div>
               ) : (
-                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} />)}</div>
+                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} onOpen={trackProduct} />)}</div>
               )}
 
               {pages > 1 && (
@@ -297,15 +270,13 @@ export function CelebrityStorePage({ slug }) {
         </div>
       </section>
 
-      {chatOpen && (
+      {chatOpen && isAuthenticated && (
         <>
           <div className="adm-drawer-scrim" onClick={() => setChatOpen(false)} />
           <div className="adm-modal" role="dialog" aria-label={`Chat with ${name}`} style={{ height: 520, display: 'flex', flexDirection: 'column' }}>
             <div className="adm-drawer-h"><h3>Chat with {name}</h3><button className="adm-icon-btn" onClick={() => setChatOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button></div>
             <div className="adm-drawer-body" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-              {chatLoading ? <p className="muted" style={{ margin: 'auto' }}>Loading conversation…</p> : (
-                <ChatThread messages={chatMessages} onSend={sendChat} sending={chatSending} placeholder={`Message ${name}…`} />
-              )}
+              <StoreChatThread key={slug + ":" + user?.id} api={celebrityStoresApi} target={slug} userId={user?.id} toast={toast} placeholder={`Message ${name}…`} />
             </div>
           </div>
         </>

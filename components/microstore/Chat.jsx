@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { messageFrom } from '@/lib/api/errors';
+import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
 
 export function pickMsgList(res) {
   if (Array.isArray(res)) return res;
@@ -11,12 +12,14 @@ export function pickMsgList(res) {
   return [];
 }
 
-export function normalizeChatMessage(m, meId) {
+export function normalizeChatMessage(m, meId, owner) {
   const senderId = m?.sender_id ?? m?.user_id ?? m?.author_id ?? m?.sender?.id;
   return {
     id: m?.id ?? `${Math.random()}`,
     text: m?.body ?? m?.message ?? m?.text ?? m?.content ?? '',
-    mine: meId != null && senderId != null && String(senderId) === String(meId),
+    mine: m?.sender_role === 'owner' || m?.sender_role === 'customer'
+      ? m.sender_role === (owner ? 'owner' : 'customer')
+      : meId != null && senderId != null && String(senderId) === String(meId),
     date: m?.created_at ?? m?.date ?? null,
   };
 }
@@ -81,31 +84,50 @@ export function StoreChatThread({ api, target, userId, toast, owner = false, pla
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const revision = useRef(0);
+  const [conversationId, setConversationId] = useState(null);
+  const refresh = useRef(null);
+
+  useStoreChatSocket(conversationId ? `private-store-chat.${conversationId}` : null, () => refresh.current?.());
 
   useEffect(() => {
     let active = true;
     let timer;
     let loaded = false;
+    let inFlight = false;
+    let refreshPending = false;
     const poll = async () => {
+      if (!active) return;
+      if (inFlight) { refreshPending = true; return; }
+      clearTimeout(timer);
       if (!sendingRef.current) {
-        const requestRevision = revision.current;
+        inFlight = true;
+        const requestRevision = ++revision.current;
         try {
           const response = await api.getChat(target);
           if (active && requestRevision === revision.current) {
             const conversation = response?.conversation || response;
-            setMessages(pickMsgList(conversation).map((message) => normalizeChatMessage(message, userId)));
+            setConversationId(conversation?.id ?? null);
+            setMessages(pickMsgList(conversation).map((message) => normalizeChatMessage(message, userId, owner)));
             setStatus('ready');
             loaded = true;
           }
         } catch {
           if (active && !loaded) setStatus('error');
+        } finally {
+          inFlight = false;
         }
       }
-      if (active && loaded) timer = setTimeout(poll, 10000);
+      if (active && refreshPending) {
+        refreshPending = false;
+        poll();
+      } else if (active && loaded) {
+        timer = setTimeout(poll, 10000);
+      }
     };
+    refresh.current = poll;
     poll();
-    return () => { active = false; clearTimeout(timer); };
-  }, [api, target, userId, retry]);
+    return () => { active = false; refresh.current = null; clearTimeout(timer); };
+  }, [api, target, userId, owner, retry]);
 
   const send = async (body) => {
     if (sendingRef.current || status !== 'ready') return false;
@@ -114,7 +136,7 @@ export function StoreChatThread({ api, target, userId, toast, owner = false, pla
     revision.current += 1;
     try {
       const response = owner ? await api.replyChat(target, { body }) : await api.sendChatMessage(target, { body });
-      setMessages((current) => [...current, normalizeChatMessage(response, userId)]);
+      setMessages((current) => [...current, normalizeChatMessage(response, userId, owner)]);
       return true;
     } catch (error) {
       toast(messageFrom(error));
@@ -122,6 +144,7 @@ export function StoreChatThread({ api, target, userId, toast, owner = false, pla
     } finally {
       sendingRef.current = false;
       setSending(false);
+      refresh.current?.();
     }
   };
 

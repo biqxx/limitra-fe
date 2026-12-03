@@ -64,8 +64,7 @@ function initialsOf(name) {
 }
 
 function storefrontLink(slug) {
-  const origin = (process.env.NEXT_PUBLIC_SITE_URL || 'https://limitra.com.ng').replace(/\/+$/, '');
-  return `${origin}/l/${encodeURIComponent(slug)}`;
+  return `https://limitra.com.ng/l/${encodeURIComponent(slug)}`;
 }
 
 /* ---- Affiliate shared context ---- */

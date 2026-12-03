@@ -21,7 +21,9 @@ export function Placeholder({ product, label }) {
 
 /* real-image-or-placeholder thumb */
 export function Thumb({ product, src }) {
-  if (src) return <img src={src} alt={product?.name || ''} loading="lazy" />;
+  const firstImage = product?.images?.[0];
+  const image = src || (typeof firstImage === 'string' ? firstImage : firstImage?.url || firstImage?.path);
+  if (image) return <img src={image} alt={product?.name || ''} loading="lazy" />;
   return <Placeholder product={product} />;
 }
 

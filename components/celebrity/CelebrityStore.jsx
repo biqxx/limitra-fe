@@ -21,6 +21,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
 import { Pager, usePager } from '@/components/admin/AdminShared';
 import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
+import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
 import { naira, PRODUCTS, REAL_IMG } from '@/lib/data';
 import { myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -1256,12 +1257,20 @@ export function CSMessages() {
   const [loaded, setLoaded] = useState(false);
   const [activeId, setActiveId] = useState(null);
 
+  const loadConversations = useCallback(async () => {
+    const result = await myCelebrityStoreApi.chats({ per_page: 50 });
+    setConvos(unwrapList(result).map(normalizeConvoSummary));
+  }, []);
+
+  useStoreChatSocket(user?.id ? `private-store-inbox.${user.id}` : null, () => {
+    loadConversations().catch(() => {});
+  });
+
   useEffect(() => {
-    myCelebrityStoreApi.chats({ per_page: 50 })
-      .then((res) => setConvos(unwrapList(res).map(normalizeConvoSummary)))
+    loadConversations()
       .catch((e) => toast(messageFrom(e, 'Could not load messages')))
       .finally(() => setLoaded(true));
-  }, [toast]);
+  }, [loadConversations, toast]);
 
   if (loaded && convos.length === 0) {
     return <ComingSoon title="Messages" icon="chat" desc="No customer messages yet — conversations started from your storefront will show up here." />;
