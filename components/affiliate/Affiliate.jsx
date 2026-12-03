@@ -63,9 +63,9 @@ function initialsOf(name) {
     .slice(0, 2) || 'AF';
 }
 
-function siteOrigin() {
-  if (typeof window !== 'undefined' && window.location?.origin) return window.location.origin;
-  return 'https://limitra.ng';
+function storefrontLink(slug) {
+  const origin = (process.env.NEXT_PUBLIC_SITE_URL || 'https://limitra.com.ng').replace(/\/+$/, '');
+  return `${origin}/l/${encodeURIComponent(slug)}`;
 }
 
 /* ---- Affiliate shared context ---- */
@@ -77,7 +77,7 @@ export function useAffiliate() {
 export function AffiliateProvider({ children }) {
   const { user, isAuthenticated, authLoading } = useStore();
   const [dashboard, setDashboard] = useState(null);
-  const [availableBalance, setAvailableBalance] = useState(0);
+  const [availableBalance, setAvailableBalance] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -93,9 +93,10 @@ export function AffiliateProvider({ children }) {
         affiliateApi.ledger({ per_page: 1 }).catch(() => null),
       ]);
       setDashboard(dash || null);
-      const bal = ledger?.available_balance ?? dash?.pending_balance ?? 0;
-      setAvailableBalance(Number(bal) || 0);
+      const bal = ledger?.available_balance;
+      setAvailableBalance(bal == null || !Number.isFinite(Number(bal)) ? null : Number(bal));
     } catch (e) {
+      setAvailableBalance(null);
       setError(messageFrom(e, 'Could not load affiliate dashboard'));
     } finally {
       setLoading(false);
@@ -354,7 +355,7 @@ function AffOverview() {
       <div className="kpi-grid">
         <Kpi ic="dollar" tint="#1F8A5B" label="Total earnings" val={loading ? '…' : fn(Number(dashboard?.total_earnings || 0))} delta="" up />
         <Kpi ic="clock" tint="#F5A623" label="Pending balance" val={loading ? '…' : fn(Number(dashboard?.pending_balance || 0))} delta="" up />
-        <Kpi ic="card" tint="#0438B6" label="Available balance" val={loading ? '…' : fn(Number(availableBalance || 0))} delta="" up />
+        <Kpi ic="card" tint="#0438B6" label="Available balance" val={loading ? '…' : availableBalance == null ? 'Unavailable' : fn(availableBalance)} delta="" up />
         <Kpi ic="bag" tint="#F67208" label="Total paid" val={loading ? '…' : fn(Number(dashboard?.total_paid || 0))} delta="" up />
       </div>
       <div className="kpi-grid" style={{ marginTop: 14 }}>
@@ -413,6 +414,7 @@ function AffPerformance() {
   const [series, setSeries] = useState([]);
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [analyticsError, setAnalyticsError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -422,14 +424,32 @@ function AffPerformance() {
     const fmt = (d) => d.toISOString().slice(0, 10);
 
     setLoading(true);
+    setAnalyticsError('');
+    const params = { from_date: fmt(fromDate), to_date: fmt(toDate) };
+    async function allSales() {
+      const first = await affiliateApi.sales({ ...params, page: 1, per_page: 100 });
+      const items = [...(first?.items || [])];
+      const last = Number(first?.pagination?.last_page) || 1;
+      for (let page = 2; active && page <= last; page += 1) {
+        const next = await affiliateApi.sales({ ...params, page, per_page: 100 });
+        items.push(...(next?.items || []));
+      }
+      return items;
+    }
     Promise.all([
-      affiliateApi.analytics({ from_date: fmt(fromDate), to_date: fmt(toDate) }).catch(() => null),
-      affiliateApi.sales({ from_date: fmt(fromDate), to_date: fmt(toDate), per_page: 50 }).catch(() => null),
-    ]).then(([aRes, sRes]) => {
+      affiliateApi.analytics(params),
+      allSales(),
+    ]).then(([aRes, items]) => {
       if (!active) return;
       setSeries(Array.isArray(aRes?.series) ? aRes.series : []);
-      setSales(Array.isArray(sRes?.items) ? sRes.items : []);
-      setLoading(false);
+      setSales(items);
+    }).catch((error) => {
+      if (!active) return;
+      setSeries([]);
+      setSales([]);
+      setAnalyticsError(messageFrom(error, 'Could not load affiliate analytics'));
+    }).finally(() => {
+      if (active) setLoading(false);
     });
     return () => { active = false; };
   }, [range]);
@@ -459,7 +479,8 @@ function AffPerformance() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <FHead title="Performance" sub="Track clicks, conversions and revenue you’ve driven." />
+      <FHead title="Performance" sub="Track clicks, conversions and revenue you?ve driven." />
+      {analyticsError && <p role="alert">{analyticsError}</p>}
       <div className="kpi-grid" style={{ marginBottom: 0 }}>
         <Kpi ic="dollar" tint="#1F8A5B" label="Revenue generated" val={loading ? '…' : fn(totalRevenue)} delta="" up />
         <Kpi ic="eye" tint="#7A5AE0" label="Link clicks" val={loading ? '…' : String(totalClicks)} delta="" up />
@@ -647,7 +668,7 @@ function GenLinkModal({ onClose, onCreated }) {
 
 function LinkModal({ product, campaign, existingLink, onClose, onCreated }) {
   const affToast = useAffiliateToast();
-  const [trackedUrl, setTrackedUrl] = useState(existingLink ? `${siteOrigin()}/l/${existingLink.slug}` : '');
+  const [trackedUrl, setTrackedUrl] = useState(existingLink?.slug ? storefrontLink(existingLink.slug) : '');
   const [creating, setCreating] = useState(!existingLink);
   const [err, setErr] = useState('');
 
@@ -667,8 +688,11 @@ function LinkModal({ product, campaign, existingLink, onClose, onCreated }) {
     }).then((res) => {
       if (!active) return;
       const slug = res?.link?.slug;
-      const url = res?.tracked_url || (slug ? `${siteOrigin()}/l/${slug}` : '');
-      setTrackedUrl(url);
+      if (!slug) {
+        setErr('The new link could not be opened. Refresh your saved links.');
+        return;
+      }
+      setTrackedUrl(storefrontLink(slug));
       affToast('Referral link created');
       onCreated && onCreated(res);
     }).catch((e) => {
@@ -774,7 +798,7 @@ function AffLinks() {
             <thead><tr><th>Product / Campaign</th><th>Tracked slug</th><th>Status</th><th>Created</th><th></th></tr></thead>
             <tbody>
               {links.map((l) => {
-                const url = `${siteOrigin()}/l/${l.slug}`;
+                const url = storefrontLink(l.slug);
                 return (
                   <tr key={l.id}>
                     <td><b>{l.product?.name || l.campaign || 'General Store Link'}</b></td>
@@ -916,7 +940,7 @@ function AffEarnings() {
         <Kpi ic="dollar" tint="#1F8A5B" label="Total earned" val={loading ? '…' : fn(Number(dashboard?.total_earnings || 0))} delta="" up />
         <Kpi ic="clock" tint="#F5A623" label="Pending" val={loading ? '…' : fn(Number(dashboard?.pending_balance || 0))} delta="" up />
         <Kpi ic="check" tint="#0438B6" label="Held in payout" val={loading ? '…' : fn(Number(dashboard?.held_balance || 0))} delta="" up />
-        <Kpi ic="card" tint="#F67208" label="Available" val={loading ? '…' : fn(Number(availableBalance || 0))} delta="" up />
+        <Kpi ic="card" tint="#F67208" label="Available" val={loading ? '…' : availableBalance == null ? 'Unavailable' : fn(availableBalance)} delta="" up />
       </div>
       <div className="adm-filters">
         <button className={'adm-chip' + (tab === 'ledger' ? ' on' : '')} onClick={() => { setTab('ledger'); setPage(1); }}>Ledger entries</button>
@@ -972,6 +996,9 @@ function AffWithdraw() {
   const affToast = useAffiliateToast();
   const go = useAffGo();
   const { availableBalance, refreshDashboard } = useAffiliate();
+  const { user } = useStore();
+  const withdrawalAttempt = useRef(null);
+  const requestInFlight = useRef(false);
   const [amt, setAmt] = useState('');
   const [methods, setMethods] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -1002,18 +1029,37 @@ function AffWithdraw() {
   const submit = async () => {
     const v = Number(String(amt).replace(/,/g, ''));
     if (!v || v <= 0) { affToast('Enter a valid withdrawal amount'); return; }
-    if (v > availableBalance) { affToast('Amount exceeds available balance'); return; }
+    if (requestInFlight.current) return;
     if (!selectedId) { affToast('Please add a payout method in Settings first'); return; }
+    requestInFlight.current = true;
     setSubmitting(true);
     try {
-      const idem = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `wth-${Date.now()}`;
-      await affiliateApi.requestWithdrawal({ amount: v, payout_method_id: selectedId }, idem);
+      const generatedKey = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `wth-${Date.now()}`;
+      const fingerprint = JSON.stringify([user?.id, v, selectedId]);
+      const storageKey = 'lim_withdrawal:' + fingerprint;
+      let key = withdrawalAttempt.current?.fingerprint === fingerprint ? withdrawalAttempt.current.key : null;
+      try { key ||= sessionStorage.getItem(storageKey); } catch {}
+      if (availableBalance == null && !key) {
+        affToast('Available balance is unavailable. Try again after it loads.');
+        return;
+      }
+      if (!key && v > availableBalance) {
+        affToast('Amount exceeds available balance');
+        return;
+      }
+      key ||= generatedKey;
+      withdrawalAttempt.current = { fingerprint, key };
+      try { sessionStorage.setItem(storageKey, key); } catch {}
+      await affiliateApi.requestWithdrawal({ amount: v, payout_method_id: selectedId }, key);
+      withdrawalAttempt.current = null;
+      try { sessionStorage.removeItem(storageKey); } catch {}
       affToast('Withdrawal request submitted');
       setAmt('');
       await Promise.all([loadData(), refreshDashboard()]);
     } catch (e) {
       affToast(messageFrom(e, 'Withdrawal request failed'));
     } finally {
+      requestInFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -1024,7 +1070,7 @@ function AffWithdraw() {
       <div className="adm-row c2">
         <div className="panel aff-wd-card">
           <span className="aff-wd-label">Available balance</span>
-          <div className="aff-wd-bal">{fn(availableBalance)}</div>
+          <div className="aff-wd-bal">{availableBalance == null ? 'Unavailable' : fn(availableBalance)}</div>
           <label className="adm-field">
             <span>Amount to withdraw</span>
             <input

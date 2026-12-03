@@ -20,7 +20,7 @@ import { Kpi, BarChart } from '@/components/charts/Charts';
 import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
 import { Pager, usePager } from '@/components/admin/AdminShared';
-import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
+import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
 import { naira, PRODUCTS, REAL_IMG } from '@/lib/data';
 import { myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -1250,23 +1250,11 @@ export function CSTransactions() {
 }
 
 /* ---- Messages (real in-app chat with customers) ---- */
-function normalizeConvoSummary(c) {
-  return {
-    id: pick(c, ['id', 'conversation_id'], null),
-    customer: pick(c, ['customer_name'], null) || pick(c.customer || c.user || {}, ['name'], 'Customer'),
-    preview: pick(c, ['last_message', 'preview'], null) || pick(c.latest_message || {}, ['message', 'body', 'text'], ''),
-    unread: Number(pick(c, ['unread_count', 'unread'], 0)),
-  };
-}
-
 export function CSMessages() {
   const { toast, user } = useStore();
   const [convos, setConvos] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [activeId, setActiveId] = useState(null);
-  const [messages, setMessages] = useState([]);
-  const [threadLoading, setThreadLoading] = useState(false);
-  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     myCelebrityStoreApi.chats({ per_page: 50 })
@@ -1274,34 +1262,6 @@ export function CSMessages() {
       .catch((e) => toast(messageFrom(e, 'Could not load messages')))
       .finally(() => setLoaded(true));
   }, [toast]);
-
-  const openConvo = async (id) => {
-    setActiveId(id);
-    setThreadLoading(true);
-    try {
-      const res = await myCelebrityStoreApi.getChat(id);
-      const conv = res?.conversation || res;
-      setMessages(pickMsgList(conv).map((m) => normalizeChatMessage(m, user?.id)));
-    } catch (e) {
-      toast(messageFrom(e, 'Could not open conversation'));
-    } finally {
-      setThreadLoading(false);
-    }
-  };
-
-  const sendReply = async (text) => {
-    setSending(true);
-    const optimistic = { id: `opt-${Date.now()}`, text, mine: true, date: new Date().toISOString() };
-    setMessages((m) => [...m, optimistic]);
-    try {
-      await myCelebrityStoreApi.replyChat(activeId, { body: text });
-    } catch (e) {
-      toast(messageFrom(e, 'Reply failed to send'));
-      setMessages((m) => m.filter((x) => x.id !== optimistic.id));
-    } finally {
-      setSending(false);
-    }
-  };
 
   if (loaded && convos.length === 0) {
     return <ComingSoon title="Messages" icon="chat" desc="No customer messages yet — conversations started from your storefront will show up here." />;
@@ -1313,7 +1273,7 @@ export function CSMessages() {
         {!loaded ? <p className="muted" style={{ padding: 16 }}>Loading…</p> : convos.map((c) => (
           <button
             key={c.id}
-            onClick={() => openConvo(c.id)}
+            onClick={() => setActiveId(c.id)}
             style={{
               width: '100%', textAlign: 'left', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 2,
               background: activeId === c.id ? 'var(--surface-2)' : 'transparent', borderBottom: '1px solid var(--border)',
@@ -1333,9 +1293,7 @@ export function CSMessages() {
         ) : (
           <>
             <button className="ms-inbox-back" onClick={() => setActiveId(null)}><Icon name="chevleft" size={16} /> Back</button>
-            {threadLoading ? <p className="muted" style={{ margin: 'auto' }}>Loading conversation…</p> : (
-              <ChatThread messages={messages} onSend={sendReply} sending={sending} placeholder="Reply to customer…" />
-            )}
+            <StoreChatThread key={activeId + ":" + user?.id} api={myCelebrityStoreApi} target={activeId} userId={user?.id} toast={toast} owner placeholder="Reply to customer…" />
           </>
         )}
       </div>

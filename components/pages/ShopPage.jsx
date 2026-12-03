@@ -188,7 +188,7 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
   );
 }
 
-export function ListCard({ product, onOpen }) {
+export function ListCard({ product, onOpen, onAdd }) {
   const { go, addToCart, toggleWish, wish } = useStore();
   return (
     <article className="list-card" onClick={() => { onOpen?.(product.id); go('product', product.slug || product.id); }}>
@@ -203,7 +203,7 @@ export function ListCard({ product, onOpen }) {
         <Price now={product.price} was={product.was} />
         {product.stock <= 5 && <span className="badge badge-soft" style={{ marginTop: 8 }}>Only {product.stock} left</span>}
         <button className="btn btn-ghost btn-sm" style={{ marginTop: 12 }} onClick={e => { e.stopPropagation(); toggleWish(product.id); }}><Icon name="heart" size={15} fill={wish.includes(product.id) ? 'currentColor' : 'none'} /> Save</button>
-        <button className="btn btn-primary" style={{ marginTop: 8 }} onClick={e => { e.stopPropagation(); addToCart(product); }}><Icon name="cart" size={16} /> Add to cart</button>
+        <button className="btn btn-primary" style={{ marginTop: 8 }} onClick={e => { e.stopPropagation(); onAdd?.(product.id); addToCart(product); }}><Icon name="cart" size={16} /> Add to cart</button>
       </div>
     </article>
   );

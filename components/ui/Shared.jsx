@@ -93,7 +93,7 @@ export function Price({ now, was, size }) {
   );
 }
 
-export function ProductCard({ product, compact, onOpen }) {
+export function ProductCard({ product, compact, onOpen, onAdd }) {
   const { go, addToCart, toggleWish, wish } = useStore();
   const [quick, setQuick] = useState(false);
   if (!product) return null;
@@ -121,7 +121,7 @@ export function ProductCard({ product, compact, onOpen }) {
           </button>
         </div>
         <button className="pc-add" title="Add to cart"
-          onClick={e => { e.stopPropagation(); addToCart(product); }}>
+          onClick={e => { e.stopPropagation(); onAdd?.(product.id); addToCart(product); }}>
           <Icon name="plus" size={20} />
         </button>
       </div>
@@ -138,7 +138,7 @@ export function ProductCard({ product, compact, onOpen }) {
           </div>
         )}
       </div>
-      {quick && <QuickView product={product} onClose={() => setQuick(false)} />}
+      {quick && <QuickView product={product} onAdd={onAdd} onClose={() => setQuick(false)} />}
     </article>
   );
 }
@@ -148,7 +148,7 @@ function productBlurb(p) {
   return `Authentic ${p.brand} ${p.name} — a ${cat.toLowerCase()} pick rated ${p.rating}★ by ${p.reviews.toLocaleString()} verified shoppers. Quality-checked and covered by Limitra buyer protection with fast nationwide delivery.`;
 }
 
-function QuickView({ product, onClose }) {
+function QuickView({ product, onClose, onAdd }) {
   const { go, addToCart, toggleWish, wish } = useStore();
   const modalRef = useRef(null);
   const titleId = useId();
@@ -208,7 +208,7 @@ function QuickView({ product, onClose }) {
           )}
           <p className="qv-desc">{productBlurb(product)}</p>
           <div className="qv-actions">
-            <button className="btn btn-primary" onClick={() => { addToCart(product); onClose(); }}><Icon name="cart" size={17} /> Add to cart</button>
+            <button className="btn btn-primary" onClick={() => { onAdd?.(product.id); addToCart(product); onClose(); }}><Icon name="cart" size={17} /> Add to cart</button>
             <button className="btn btn-outline" onClick={() => { onClose(); go('product', product.slug || product.id); }}>View details</button>
           </div>
         </div>

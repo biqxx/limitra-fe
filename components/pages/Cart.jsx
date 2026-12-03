@@ -10,6 +10,7 @@ import { naira, byId, unitPriceOf } from '@/lib/data';
 import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
+import { storeSourceForCart } from '@/lib/storeAttribution';
 
 // Real payment_method values the backend accepts (POST /checkout/quote) — the
 // UI's own radio values (card/transfer) map to these at submit time.
@@ -518,6 +519,7 @@ export function CheckoutPage() {
         quote_id: quoteId,
         payment_method: apiMethod,
         contact_email: email,
+        microstore_slug: storeSourceForCart(cart),
       }, idemKey);
       if (!order?.id) throw new Error('The order response is missing its identifier.');
       setOrderId(order.id);

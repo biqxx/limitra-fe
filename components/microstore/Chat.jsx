@@ -1,12 +1,7 @@
 'use client';
-/* Shared in-app chat thread UI — used by both the customer-facing MicroStore
-   storefront ("Chat with Store") and the owner-facing dashboard ("Messages").
-   Every chat endpoint is undocumented at the field level, so messages are
-   read defensively and "mine" is computed by comparing each message's
-   sender id against the viewer's own logged-in user id, rather than
-   trusting a sender_type-style flag that may not exist. */
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
+import { messageFrom } from '@/lib/api/errors';
 
 export function pickMsgList(res) {
   if (Array.isArray(res)) return res;
@@ -26,17 +21,29 @@ export function normalizeChatMessage(m, meId) {
   };
 }
 
+export function normalizeConvoSummary(conversation) {
+  const customer = conversation.customer ?? conversation.user;
+  const profile = customer?.profile;
+  const name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ');
+  const latest = conversation.latest_message;
+  return {
+    id: conversation.id ?? conversation.conversation_id,
+    customer: conversation.customer_name || name || customer?.name || customer?.username || 'Customer',
+    preview: conversation.last_message || conversation.preview || latest?.body || latest?.message || latest?.text || '',
+    unread: Number(conversation.owner_unread_count ?? conversation.unread_count ?? conversation.unread ?? 0),
+  };
+}
+
 export function ChatThread({ messages, onSend, sending, placeholder = 'Type a message…' }) {
   const [text, setText] = useState('');
   const endRef = useRef(null);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'nearest' }); }, [messages.length]);
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     const v = text.trim();
     if (!v || sending) return;
-    onSend(v);
-    setText('');
+    if (await onSend(v)) setText((draft) => draft.trim() === v ? '' : draft);
   };
 
   return (
@@ -60,9 +67,70 @@ export function ChatThread({ messages, onSend, sending, placeholder = 'Type a me
         <div ref={endRef} />
       </div>
       <form onSubmit={submit} className="row" style={{ gap: 8, marginTop: 10, flex: 'none' }}>
-        <input className="input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} />
+        <input className="input" style={{ flex: 1 }} value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} placeholder={placeholder} />
         <button className="adm-btn primary" type="submit" disabled={!text.trim() || sending} aria-label="Send"><Icon name="send" size={15} /></button>
       </form>
     </div>
   );
+}
+
+export function StoreChatThread({ api, target, userId, toast, owner = false, placeholder }) {
+  const [messages, setMessages] = useState([]);
+  const [status, setStatus] = useState('loading');
+  const [retry, setRetry] = useState(0);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const revision = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    let timer;
+    let loaded = false;
+    const poll = async () => {
+      if (!sendingRef.current) {
+        const requestRevision = revision.current;
+        try {
+          const response = await api.getChat(target);
+          if (active && requestRevision === revision.current) {
+            const conversation = response?.conversation || response;
+            setMessages(pickMsgList(conversation).map((message) => normalizeChatMessage(message, userId)));
+            setStatus('ready');
+            loaded = true;
+          }
+        } catch {
+          if (active && !loaded) setStatus('error');
+        }
+      }
+      if (active && loaded) timer = setTimeout(poll, 10000);
+    };
+    poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, target, userId, retry]);
+
+  const send = async (body) => {
+    if (sendingRef.current || status !== 'ready') return false;
+    sendingRef.current = true;
+    setSending(true);
+    revision.current += 1;
+    try {
+      const response = owner ? await api.replyChat(target, { body }) : await api.sendChatMessage(target, { body });
+      setMessages((current) => [...current, normalizeChatMessage(response, userId)]);
+      return true;
+    } catch (error) {
+      toast(messageFrom(error));
+      return false;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+
+  if (status === "loading") return <p className="muted" style={{ margin: "auto" }}>Loading conversation...</p>;
+  if (status === "error") return (
+    <div style={{ margin: "auto" }}>
+      <p role="alert">Could not load this conversation.</p>
+      <button className="adm-btn ghost" onClick={() => { setStatus("loading"); setRetry((count) => count + 1); }}>Retry</button>
+    </div>
+  );
+  return <ChatThread messages={messages} onSend={send} sending={sending} placeholder={placeholder} />;
 }
