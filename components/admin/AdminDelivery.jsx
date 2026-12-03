@@ -13,7 +13,7 @@ import { adminDeliveryZonesApi, adminDeliveryMethodsApi, adminPickupLocationsApi
 import { messageFrom } from '@/lib/api/errors';
 import { slugify } from '@/lib/data';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead } from './AdminShared';
+import { AdmHead, SkeletonRows } from './AdminShared';
 
 // POST /admin/delivery-methods confirmed (live 422) to require `code` and
 // `type` — neither is in the spec (empty request schema), so the `type`
@@ -284,7 +284,7 @@ export function AdminDelivery() {
 
       {section === 'zones' && (
         <div className="panel cat-panel">
-          {!loaded ? <div className="adm-soon"><p>Loading zones…</p></div> : zones.length === 0 ? (
+          {!loaded ? <SkeletonRows rows={5} /> : zones.length === 0 ? (
             <div className="adm-soon"><div className="as-ic"><Icon name="location" size={26} /></div><h3>No delivery zones yet</h3><p>Add a zone to start matching customer addresses to delivery methods.</p></div>
           ) : zones.map(zone => {
             const open = expanded.has(zone.id);
@@ -350,7 +350,7 @@ export function AdminDelivery() {
 
       {section === 'methods' && (
         <div className="panel cat-panel">
-          {!loaded ? <div className="adm-soon"><p>Loading methods…</p></div> : methods.length === 0 ? (
+          {!loaded ? <SkeletonRows rows={5} /> : methods.length === 0 ? (
             <div className="adm-soon"><div className="as-ic"><Icon name="truck" size={26} /></div><h3>No delivery methods yet</h3><p>Add a method (e.g. Standard, Express) to attach it to zones.</p></div>
           ) : methods.map(method => (
             <div className="cat-parent-row" key={method.id}>
@@ -368,7 +368,7 @@ export function AdminDelivery() {
 
       {section === 'pickup' && (
         <div className="panel cat-panel">
-          {!loaded ? <div className="adm-soon"><p>Loading pickup locations…</p></div> : pickups.length === 0 ? (
+          {!loaded ? <SkeletonRows rows={5} /> : pickups.length === 0 ? (
             <div className="adm-soon"><div className="as-ic"><Icon name="store" size={26} /></div><h3>No pickup locations yet</h3><p>Add a location customers can collect pickup orders from.</p></div>
           ) : pickups.map(p => (
             <div className="cat-parent-row" key={p.id}>

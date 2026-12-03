@@ -5,7 +5,7 @@ import { Icon } from '@/components/icons/Icon';
 import { adminCategoriesApi, businessSettingsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead } from './AdminShared';
+import { AdmHead, SkeletonRows } from './AdminShared';
 
 const percentKeys = new Set([
   'pricing.sales_tax_basis_points',
@@ -253,7 +253,7 @@ export function AdminPricing() {
       </div>
 
       {!loaded ? (
-        <div className="panel"><div className="adm-soon"><p>Loading pricing rules…</p></div></div>
+        <div className="panel" style={{ padding: 0 }}><SkeletonRows rows={5} /></div>
       ) : (
         ruleGroups.map(group => (
           <section key={group.id} className="prc-section">

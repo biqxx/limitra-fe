@@ -125,7 +125,18 @@ function StoreConsole() {
             </thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading stores…</td></tr>
+                Array.from({ length: 6 }).map((_, i) => (
+                  <tr key={i}>
+                    <td>
+                      <div className="adm-skel" style={{ width: 140, height: 13, marginBottom: 6 }} />
+                      <div className="adm-skel" style={{ width: 90, height: 10 }} />
+                    </td>
+                    <td><div className="adm-skel" style={{ width: 120, height: 13 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 80, height: 20, borderRadius: 99 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 40, height: 20, borderRadius: 99 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 60, height: 24, borderRadius: 8, marginLeft: 'auto' }} /></td>
+                  </tr>
+                ))
               ) : shown.length === 0 ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No stores match your filters.</td></tr>
               ) : shown.map((s) => {

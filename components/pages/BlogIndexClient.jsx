@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { contentApi } from '@/lib/api/endpoints';
-import { Breadcrumbs, EmptyState } from '@/components/ui/Shared';
+import { Breadcrumbs, EmptyState, Skel, SkeletonLines } from '@/components/ui/Shared';
 
 export function BlogIndexClient() {
   const [posts, setPosts] = useState([]);
@@ -25,7 +25,14 @@ export function BlogIndexClient() {
           <p className="muted">Stories, buying guides, and creator spotlights.</p>
         </div>
         {!loaded ? (
-          <p className="muted">Loading articles…</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 20 }}>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="card" style={{ padding: 20 }}>
+                <Skel height={17} width="70%" style={{ marginBottom: 10 }} />
+                <SkeletonLines lines={2} />
+              </div>
+            ))}
+          </div>
         ) : posts.length === 0 ? (
           <EmptyState icon="edit" title="No blog posts yet" body="Check back soon for new guides and stories." />
         ) : (

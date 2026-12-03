@@ -103,7 +103,13 @@ function TicketThreadPanel({ ticketId, onBack, onChanged }) {
     } catch (error) { toast(messageFrom(error)); }
   };
 
-  if (!loaded) return <div className="panel"><p className="muted">Loading…</p></div>;
+  if (!loaded) return (
+    <div className="panel">
+      <div className="adm-skel" style={{ width: 220, height: 16, marginBottom: 10 }} />
+      <div className="adm-skel" style={{ width: 120, height: 12, marginBottom: 20 }} />
+      <SkeletonRows rows={3} />
+    </div>
+  );
   if (!ticket) return <div className="panel"><p className="muted">Ticket not found.</p></div>;
 
   const t = normalizeTicket(ticket);

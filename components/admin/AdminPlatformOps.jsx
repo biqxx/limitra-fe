@@ -101,7 +101,7 @@ export function AdminCareers() {
             </thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading…</td></tr>
+                <tr><td colSpan={5} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No records found.</td></tr>
               ) : shown.map((it) => tab === 'jobs' ? (
@@ -202,7 +202,7 @@ export function AdminQueues() {
             <thead><tr><th>Job ID</th><th>Queue</th><th>Exception</th><th>Failed at</th><th></th></tr></thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading failed jobs…</td></tr>
+                <tr><td colSpan={5} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No failed jobs.</td></tr>
               ) : shown.map((j) => (
@@ -262,7 +262,7 @@ export function AdminNotifications() {
             <thead><tr><th>Notification</th><th>Status</th><th>Date</th></tr></thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={3} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading…</td></tr>
+                <tr><td colSpan={3} style={{ padding: 0 }}><SkeletonRows rows={4} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={3} className="muted" style={{ textAlign: 'center', padding: 28 }}>No notifications.</td></tr>
               ) : shown.map((n) => (
@@ -323,7 +323,7 @@ export function AdminMailLogs() {
             <thead><tr><th>Subject / Template</th><th>Recipient</th><th>Status</th><th>Date</th></tr></thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={4} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading mail logs…</td></tr>
+                <tr><td colSpan={4} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={4} className="muted" style={{ textAlign: 'center', padding: 28 }}>No mail logs available.</td></tr>
               ) : shown.map((m, i) => (

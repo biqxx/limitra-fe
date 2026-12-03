@@ -12,7 +12,7 @@ import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead } from './AdminShared';
+import { AdmHead, SkeletonRows } from './AdminShared';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // Deliberately not toLocaleDateString — ICU-data divergence between server
@@ -333,7 +333,7 @@ export function AdminElo() {
 
       {section === 'conversations' && (
         <div className="panel" style={{ padding: 0 }}>
-          {!loaded ? <div className="adm-soon"><p>Loading conversations…</p></div> : (
+          {!loaded ? <SkeletonRows rows={6} /> : (
             <div className="adm-table-wrap">
               <table className="adm-table">
                 <thead><tr><th>Conversation</th><th>Customer</th><th>Channel</th><th>Date</th><th>Status</th><th></th></tr></thead>
@@ -370,7 +370,7 @@ export function AdminElo() {
 
       {section === 'knowledge' && (
         <div className="panel cat-panel">
-          {!loaded ? <div className="adm-soon"><p>Loading knowledge base…</p></div> : docs.length === 0 ? (
+          {!loaded ? <SkeletonRows rows={5} /> : docs.length === 0 ? (
             <div className="adm-soon"><div className="as-ic"><Icon name="edit" size={26} /></div><h3>No knowledge documents match</h3><p>Add one so Elo can ground its answers in real store policy and info.</p></div>
           ) : docs.map(doc => (
             <div className="cat-parent-row" key={doc.id}>
@@ -449,7 +449,11 @@ export function AdminElo() {
           <div className="adm-field">
             <span>Conversation messages</span>
             {convoLoading ? (
-              <div className="adm-note">Loading conversation transcript…</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 10, background: 'var(--surface-2)', borderRadius: 'var(--r-md)', border: '1px solid var(--border)' }}>
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="adm-skel" style={{ width: i % 2 ? '55%' : '68%', height: 34, borderRadius: 10, alignSelf: i % 2 ? 'flex-end' : 'flex-start' }} />
+                ))}
+              </div>
             ) : (convoDraft.detail?.messages || []).length === 0 ? (
               <div className="adm-note">No messages recorded in this conversation yet.</div>
             ) : (

@@ -602,11 +602,21 @@ export function AdminStaff() {
                 </thead>
                 <tbody>
                   {!loaded ? (
-                    <tr>
-                      <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 28 }}>
-                        Loading staff accounts…
-                      </td>
-                    </tr>
+                    Array.from({ length: 6 }).map((_, i) => (
+                      <tr key={i}>
+                        <td>
+                          <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+                            <span className="adm-skel" style={{ width: 32, height: 32, borderRadius: '50%', flex: 'none' }} />
+                            <div className="adm-skel" style={{ width: 120, height: 13 }} />
+                          </div>
+                        </td>
+                        <td><div className="adm-skel" style={{ width: 150, height: 13 }} /></td>
+                        <td><div className="adm-skel" style={{ width: 70, height: 20, borderRadius: 99 }} /></td>
+                        <td><div className="adm-skel" style={{ width: 64, height: 20, borderRadius: 99 }} /></td>
+                        <td><div className="adm-skel" style={{ width: 90, height: 13 }} /></td>
+                        <td style={{ textAlign: 'right' }}><div className="adm-skel" style={{ width: 72, height: 28, borderRadius: 8, marginLeft: 'auto' }} /></td>
+                      </tr>
+                    ))
                   ) : shownStaff.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 28 }}>
@@ -678,11 +688,15 @@ export function AdminStaff() {
                 </thead>
                 <tbody>
                   {!loaded ? (
-                    <tr>
-                      <td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>
-                        Loading invitations…
-                      </td>
-                    </tr>
+                    Array.from({ length: 5 }).map((_, i) => (
+                      <tr key={i}>
+                        <td><div className="adm-skel" style={{ width: 150, height: 13 }} /></td>
+                        <td><div className="adm-skel" style={{ width: 90, height: 20, borderRadius: 99 }} /></td>
+                        <td><div className="adm-skel" style={{ width: 70, height: 20, borderRadius: 99 }} /></td>
+                        <td><div className="adm-skel" style={{ width: 110, height: 13 }} /></td>
+                        <td style={{ textAlign: 'right' }}><div className="adm-skel" style={{ width: 72, height: 28, borderRadius: 8, marginLeft: 'auto' }} /></td>
+                      </tr>
+                    ))
                   ) : shownInvites.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>

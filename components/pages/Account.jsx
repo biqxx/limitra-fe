@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
-import { Breadcrumbs, EmptyState, ProductCard } from '@/components/ui/Shared';
+import { Breadcrumbs, EmptyState, ProductCard, Skel, SkeletonLines, ProductGridSkeleton } from '@/components/ui/Shared';
 import { Modal, AddressForm, CardForm, CardBrandMark, Field } from '@/components/forms/Shared';
 import { naira, byId } from '@/lib/data';
 import {
@@ -179,7 +179,7 @@ function Dashboard() {
 
       <div className="acct-panel">
         <div className="row between" style={{ marginBottom: 16 }}><h3>Recent orders</h3><button className="link-btn" onClick={() => go('orders')}>View all</button></div>
-        {!loaded ? <p className="muted" style={{ fontSize: 14 }}>Loading orders…</p> : recent.length === 0
+        {!loaded ? <OrderRowSkeleton count={3} /> : recent.length === 0
           ? <p className="muted" style={{ fontSize: 14 }}>No orders yet.</p>
           : <OrderList orders={recent} />}
       </div>
@@ -209,6 +209,25 @@ function ReturnModal({ order, saving, onClose, onSave }) {
         <button className="btn btn-primary" onClick={() => onSave({ reason, note: note.trim() || undefined })} disabled={saving}>{saving ? 'Submitting…' : 'Submit request'}</button>
       </div>
     </Modal>
+  );
+}
+
+/* Shimmer rows matching .order-list/.order-row's shape (or-main: id+meta line,
+   or-meta: right-aligned line) — reused for orders, tickets and returns, which
+   all render that same row layout. */
+function OrderRowSkeleton({ count = 3 }) {
+  return (
+    <div className="order-list">
+      {Array.from({ length: count }).map((_, i) => (
+        <div className="order-row" key={i}>
+          <div className="or-main">
+            <Skel width={120} height={14} style={{ marginBottom: 8 }} />
+            <Skel width={`${55 + (i % 3) * 10}%`} height={12} />
+          </div>
+          <div className="or-meta"><Skel width={70} height={13} style={{ marginLeft: 'auto' }} /></div>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -279,7 +298,7 @@ function Orders() {
       <div className="pill-tabs">
         {tabs.map(([v, l]) => <button key={v} className={'pill-tab' + (filter === v ? ' on' : '')} onClick={() => setFilter(v)}>{l}</button>)}
       </div>
-      {!loaded ? <p className="muted">Loading orders…</p> : list.length === 0
+      {!loaded ? <div className="acct-panel"><OrderRowSkeleton count={5} /></div> : list.length === 0
         ? <EmptyState icon="package" title="No orders here" body="Nothing to show for this filter yet." />
         : <div className="acct-panel"><OrderList orders={list} /></div>}
     </>
@@ -360,7 +379,16 @@ function TicketThread({ ticketId, onBack, onClosed }) {
     } catch (e) { toast(messageFrom(e)); }
   };
 
-  if (!loaded) return <p className="muted">Loading…</p>;
+  if (!loaded) {
+    return (
+      <>
+        <Skel width={120} height={28} style={{ marginBottom: 10 }} />
+        <Skel width={220} height={22} style={{ marginBottom: 4 }} />
+        <Skel width={160} height={14} style={{ marginBottom: 18 }} />
+        <div className="acct-panel"><SkeletonLines lines={4} /></div>
+      </>
+    );
+  }
   if (!ticket) return <EmptyState icon="headset" title="Ticket not found" body="This ticket may have been removed." action="Back to tickets" onAction={onBack} />;
 
   const t = normalizeTicket(ticket);
@@ -448,7 +476,7 @@ function SupportTickets() {
         <h1 style={{ fontSize: 26 }}>Support tickets</h1>
         <button className="btn btn-primary btn-sm" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> New ticket</button>
       </div>
-      {!loaded ? <p className="muted">Loading tickets…</p> : tickets.length === 0 ? (
+      {!loaded ? <OrderRowSkeleton count={4} /> : tickets.length === 0 ? (
         <EmptyState icon="headset" title="No support tickets yet" body="Need help with something? Open a ticket and we'll get back to you." action="New ticket" onAction={() => setCreating(true)} />
       ) : (
         <div className="order-list">
@@ -483,7 +511,15 @@ function Addresses() {
     <>
       <div className="row between" style={{ marginBottom: 18 }}><h1 style={{ fontSize: 26 }}>Saved addresses</h1><button className="btn btn-primary btn-sm" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Add address</button></div>
       {addressesLoading ? (
-        <div className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>Loading addresses…</div>
+        <div className="addr-grid">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <div key={i} className="addr-card card">
+              <Skel width={90} height={13} style={{ marginBottom: 14 }} />
+              <Skel width="70%" height={14} style={{ marginBottom: 8 }} />
+              <SkeletonLines lines={2} />
+            </div>
+          ))}
+        </div>
       ) : addresses.length === 0 ? (
         <EmptyState icon="location" title="No saved addresses" body="Add a delivery address to speed up checkout." action="Add address" onAction={() => setEditing('new')} />
       ) : (
@@ -932,7 +968,7 @@ function AccountReturns() {
   return (
     <>
       <h1 style={{ fontSize: 26, marginBottom: 18 }}>My Returns</h1>
-      {!loaded ? <p className="muted">Loading returns…</p> : items.length === 0 ? (
+      {!loaded ? <OrderRowSkeleton count={3} /> : items.length === 0 ? (
         <EmptyState icon="refresh" title="No return requests" body="Return requests submitted from your orders will appear here." />
       ) : (
         <div className="order-list">
@@ -1153,7 +1189,15 @@ export function SharedWishlistPage({ token }) {
     return () => { cancelled = true; };
   }, [token]);
 
-  if (!state.loaded) return <div className="page page-fade"><div className="wrap"><p className="muted" style={{ padding: '40px 0' }}>Loading wishlist…</p></div></div>;
+  if (!state.loaded) {
+    return (
+      <div className="page page-fade"><div className="wrap">
+        <Skel width={240} height={26} style={{ marginBottom: 6 }} />
+        <Skel width={120} height={14} style={{ marginBottom: 18 }} />
+        <ProductGridSkeleton count={8} className="shop-grid" />
+      </div></div>
+    );
+  }
 
   if (state.error) {
     return (
@@ -1206,7 +1250,24 @@ export function TrackingPage({ id }) {
     return () => { cancelled = true; };
   }, [id]);
 
-  if (!loaded) return <AccountShell active="tracking"><p className="muted">Loading…</p></AccountShell>;
+  if (!loaded) {
+    return (
+      <AccountShell active="tracking">
+        <Skel width={140} height={26} style={{ marginBottom: 10 }} />
+        <Skel width={220} height={14} style={{ marginBottom: 22 }} />
+        <div className="track-banner card">
+          <div className="track-status">
+            <Skel width={26} height={26} radius={999} />
+            <div style={{ flex: 1 }}>
+              <Skel width={90} height={12} style={{ marginBottom: 8 }} />
+              <Skel width={160} height={16} style={{ marginBottom: 6 }} />
+              <Skel width={110} height={12} />
+            </div>
+          </div>
+        </div>
+      </AccountShell>
+    );
+  }
 
   if (!order) {
     return (

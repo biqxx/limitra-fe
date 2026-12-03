@@ -5,7 +5,7 @@ import { Icon } from '@/components/icons/Icon';
 import { adminCategoriesApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead } from './AdminShared';
+import { AdmHead, SkeletonRows } from './AdminShared';
 
 const ICONS = ['grid', 'phone', 'spark', 'shirt', 'makeup', 'store', 'gift', 'truck', 'heart', 'tag', 'package'];
 
@@ -239,7 +239,7 @@ export function AdminCategories() {
       </div>
 
       <div className="panel cat-panel">
-        {!loaded ? <div className="adm-soon"><p>Loading categories…</p></div> : visibleCategories.length === 0 ? (
+        {!loaded ? <SkeletonRows rows={6} /> : visibleCategories.length === 0 ? (
           <div className="adm-soon"><div className="as-ic"><Icon name="list" size={26} /></div><h3>No categories found</h3><p>Try another search, or add a new storefront category.</p></div>
         ) : visibleCategories.map(category => {
           const open = expanded.has(category.id) || Boolean(query);

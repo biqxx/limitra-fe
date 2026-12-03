@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { Breadcrumbs, EmptyState, ProductCard } from '@/components/ui/Shared';
+import { Breadcrumbs, EmptyState, ProductCard, Skel, SkeletonLines, ProductGridSkeleton } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { FilterPanel, ListCard, pagerList, priceSort } from '@/components/pages/ShopPage';
 import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
@@ -162,7 +162,24 @@ export function MicroStorePage({ slug }) {
   const clearAll = () => setF(EMPTY_FILTERS);
 
   if (loading) {
-    return <div className="page page-fade"><div className="wrap" style={{ padding: '60px 0' }}><p className="muted">Loading store…</p></div></div>;
+    return (
+      <div className="page page-fade">
+        <section className="sec" style={{ paddingTop: 8, paddingBottom: 0 }}>
+          <div className="wrap">
+            <div className="ms-store-banner">
+              <span className="ms-store-banner-avatar"><Skel width="100%" height="100%" radius={999} /></span>
+              <div className="ms-store-banner-info">
+                <Skel width={160} height={20} style={{ marginBottom: 8 }} />
+                <SkeletonLines lines={2} />
+              </div>
+            </div>
+          </div>
+        </section>
+        <section className="sec">
+          <div className="wrap"><ProductGridSkeleton count={8} className="shop-grid" /></div>
+        </section>
+      </div>
+    );
   }
 
   if (notFound || !store) {
@@ -303,7 +320,13 @@ export function MicroStorePage({ slug }) {
           <div className="adm-modal" role="dialog" aria-label={`Chat with ${name}`} style={{ height: 520, display: 'flex', flexDirection: 'column' }}>
             <div className="adm-drawer-h"><h3>Chat with {name}</h3><button className="adm-icon-btn" onClick={() => setChatOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button></div>
             <div className="adm-drawer-body" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-              {chatLoading ? <p className="muted" style={{ margin: 'auto' }}>Loading conversation…</p> : (
+              {chatLoading ? (
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10, padding: 16 }}>
+                  <Skel width="60%" height={34} radius={14} style={{ alignSelf: 'flex-start' }} />
+                  <Skel width="45%" height={34} radius={14} style={{ alignSelf: 'flex-end' }} />
+                  <Skel width="55%" height={34} radius={14} style={{ alignSelf: 'flex-start' }} />
+                </div>
+              ) : (
                 <ChatThread messages={chatMessages} onSend={sendChat} sending={chatSending} placeholder={`Message ${name}…`} />
               )}
             </div>

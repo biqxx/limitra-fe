@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { Icon } from '@/components/icons/Icon';
 import { sourcingApi, adminProductsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
-import { AdmHead, AdmSelect } from './AdminShared';
+import { AdmHead, AdmSelect, SkeletonRows } from './AdminShared';
 import { useAdminToast } from './AdminToastContext';
 import { ProductEditDrawer, productToDraft, mapAdminProduct, saveAdminProduct } from './AdminCatalog';
 
@@ -342,7 +342,7 @@ export function AdminSourcingQueue() {
     </div>
 
     {loading ? (
-      <div className="panel" style={{ padding: 28, textAlign: 'center' }}><span className="muted">Loading product queue…</span></div>
+      <div className="panel" style={{ padding: 0 }}><SkeletonRows rows={5} /></div>
     ) : filtered.length === 0 ? (
       <div className="src-empty">
         <Icon name="clock" size={28} />

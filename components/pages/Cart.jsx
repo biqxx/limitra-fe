@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Modal, AddressForm, Field } from '@/components/forms/Shared';
-import { Thumb, REAL_IMG, QtyStepper, Breadcrumbs, EmptyState } from '@/components/ui/Shared';
+import { Thumb, REAL_IMG, QtyStepper, Breadcrumbs, EmptyState, Skel } from '@/components/ui/Shared';
 import { naira, byId, unitPriceOf } from '@/lib/data';
 import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -16,6 +16,25 @@ const PAYMENT_METHOD_API = { card: 'card', transfer: 'bank_transfer' };
 
 const SHIP_FEE = 3500;
 const FREE_SHIP = 150000;
+
+/* Shimmer rows matching .radio-cards/.radio-card's shape — reused for both
+   the delivery-method and pickup-location loading states below. */
+function RadioCardSkeleton({ count = 2 }) {
+  return (
+    <div className="radio-cards">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="radio-card" style={{ cursor: 'default' }}>
+          <Skel width={18} height={18} radius={999} />
+          <div style={{ flex: 1 }}>
+            <Skel width="45%" height={14} style={{ marginBottom: 6 }} />
+            <Skel width="30%" height={11} />
+          </div>
+          <Skel width={50} height={13} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 // Pickup only reliably works today when every pickup location is shown
 // regardless of delivery-zone matching (zone/method admin config is still
@@ -604,7 +623,7 @@ export function CheckoutPage() {
 
               <h4 className="co-sub">Delivery method</h4>
               {errs.method && <span className="err-msg" style={{ marginBottom: 10, display: 'block' }}>{errs.method}</span>}
-              {(deliveryLoading || (!selAddr && addresses.length > 0)) && <p className="muted" style={{ marginBottom: 10 }}>Loading delivery options…</p>}
+              {(deliveryLoading || (!selAddr && addresses.length > 0)) && <div style={{ marginBottom: 10 }}><RadioCardSkeleton count={2} /></div>}
               {deliveryError && (
                 <div className="co-note" style={{ color: 'var(--danger)', marginBottom: 10 }}>
                   <Icon name="info" size={17} />{deliveryError}
@@ -644,7 +663,7 @@ export function CheckoutPage() {
                   <h4 className="co-sub">Pickup location</h4>
                   {errs.pickup && <span className="err-msg" style={{ marginBottom: 10, display: 'block' }}>{errs.pickup}</span>}
                   {pickupLoading ? (
-                    <p className="muted">Loading pickup locations…</p>
+                    <RadioCardSkeleton count={3} />
                   ) : pickupError ? (
                     <div className="co-note" style={{ color: 'var(--danger)' }}>
                       <Icon name="info" size={17} />{pickupError}

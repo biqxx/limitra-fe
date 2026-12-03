@@ -7,7 +7,7 @@ import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead, Pager, usePager } from './AdminShared';
+import { AdmHead, Pager, usePager, SkeletonRows } from './AdminShared';
 
 const asList = (res) => (Array.isArray(res) ? res : res?.items || res?.data || []);
 
@@ -68,7 +68,7 @@ export function AdminProcurement() {
             <thead><tr><th>PO #</th><th>Supplier</th><th>Order Ref</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading procurement orders…</td></tr>
+                <tr><td colSpan={5} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No procurement orders found.</td></tr>
               ) : shown.map((o) => (
@@ -152,7 +152,7 @@ export function AdminReviews() {
             <thead><tr><th>Product / Author</th><th>Rating</th><th>Comment</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>Loading reviews…</td></tr>
+                <tr><td colSpan={5} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No reviews found.</td></tr>
               ) : shown.map((r) => (
