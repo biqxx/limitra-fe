@@ -197,7 +197,23 @@ export function AuthPage({ mode = 'signin' }) {
         toast('Welcome back!');
         await routeAfterAuth(signedIn);
       } catch (err) {
-        applyErrors(err, { id: 'email', pass: 'password' });
+        if (err instanceof ApiError && err.status === 403 && err.message === 'Email address not verified. Please check your inbox.') {
+          const email = f.id.trim();
+          setPendingEmail(email);
+          setF((fields) => ({ ...fields, pass: '' }));
+          setOtp('');
+          setOtpFrom('unverified');
+          setM('otp');
+
+          try {
+            await authApi.resendVerification({ email });
+            toast('Verification code resent');
+          } catch (resendError) {
+            setFormError(messageFrom(resendError));
+          }
+        } else {
+          applyErrors(err, { id: 'email', pass: 'password' });
+        }
       } finally {
         setLoading(false);
       }
@@ -250,12 +266,16 @@ export function AuthPage({ mode = 'signin' }) {
       return;
     }
 
-    if (m === 'otp' && otpFrom === 'signup') {
+    if (m === 'otp' && (otpFrom === 'signup' || otpFrom === 'unverified')) {
       try {
         await authApi.verifyEmail({ email: pendingEmail, otp });
         const verified = await refreshUser();
         setLoading(false);
         toast('Verified!');
+        if (otpFrom === 'unverified') {
+          await routeAfterAuth(verified);
+          return;
+        }
         try { window.dispatchEvent(new Event('lim:signup')); } catch (e) {}
         go(verified?.role === 'admin' ? 'admin' : 'account');
       } catch (err) {
@@ -391,8 +411,10 @@ export function AuthPage({ mode = 'signin' }) {
           <button className="auth-back mobile" onClick={() => go('home')}><Icon name="chevleft" size={16} /> Back</button>
           <div className="auth-brand-right"><Logo height={34} /></div>
 
-          <h1>{titles[m][0]}</h1>
-          <p className="muted auth-sub">{titles[m][1]}</p>
+          <h1>{m === 'otp' && otpFrom === 'unverified' ? 'Verify your email' : titles[m][0]}</h1>
+          <p className="muted auth-sub">{m === 'otp' && otpFrom === 'unverified'
+            ? `Enter the 6-digit verification code for ${pendingEmail}.`
+            : titles[m][1]}</p>
 
           {m === 'signin' &&
           <>

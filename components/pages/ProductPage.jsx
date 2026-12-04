@@ -430,6 +430,7 @@ export function ProductPage({ id, initialProduct }) {
   }
 
   const specs = Array.isArray(product.specs) ? product.specs : [];
+  const condition = specs.find(([name, value]) => /^condition$/i.test(name?.trim()) && value)?.[1];
   const price = effectivePrice(product, effectiveSelected);
   const exactComboRec = variants.length && Object.keys(selectedAttributes).length === variants.length
     ? product.variantStock?.[comboKey(selectedAttributes)]
@@ -532,6 +533,7 @@ export function ProductPage({ id, initialProduct }) {
             <button className={'icon-btn fav' + (faved ? ' on' : '')} onClick={() => toggleWish(product.id)}><Icon name="heart" size={17} fill={faved ? 'currentColor' : 'none'} /></button>
           </div>
           <h1 style={{ fontSize: 28, margin: '8px 0 12px', lineHeight: 1.15 }}>{product.name}</h1>
+          {condition && <p><strong>Condition</strong> {condition}</p>}
           <div className="row" style={{ gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
             <span className="pc-rate"><Stars value={product.rating} size={15} /> {product.rating}</span>
             <span className="muted" style={{ fontSize: 13 }}>·</span>
