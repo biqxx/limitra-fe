@@ -38,11 +38,11 @@ const toWaNumber = (raw) => {
   return d.startsWith('0') ? '234' + d.slice(1) : d;
 };
 
-export function CelebrityStorePage({ slug }) {
+export function CelebrityStorePage({ slug, initialStore }) {
   const { go, toast, user, isAuthenticated } = useStore();
-  const [store, setStore] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [fallbackStore, setFallbackStore] = useState(null);
+  const store = initialStore ?? fallbackStore;
+  const [loading, setLoading] = useState(!initialStore);
   const [chatOpen, setChatOpen] = useState(false);
 
   const openChat = () => {
@@ -56,28 +56,14 @@ export function CelebrityStorePage({ slug }) {
   };
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || initialStore) return;
     let active = true;
-    setLoading(true);
-    setNotFound(false);
-    Promise.all([
-      celebrityStoresApi.get(slug),
-      celebrityStoresApi.products(slug, { per_page: 100 }).catch(() => null),
-    ]).then(([storeRes, productsRes]) => {
-      if (!active) return;
-      const s = storeRes?.celebrity_store || storeRes;
-      if (!s) { setNotFound(true); setLoading(false); return; }
-      const curated = Array.isArray(productsRes) ? productsRes
-        : Array.isArray(productsRes?.items) ? productsRes.items
-        : Array.isArray(productsRes?.data) ? productsRes.data
-        : [];
-      setStore({ ...s, _curated: curated });
-      setLoading(false);
-    }).catch(() => {
-      if (active) { setNotFound(true); setLoading(false); }
-    });
+    celebrityStoresApi.get(slug)
+      .then((result) => { if (active) setFallbackStore(result?.celebrity_store || result); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [slug]);
+  }, [slug, initialStore]);
 
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('all');
@@ -92,7 +78,7 @@ export function CelebrityStorePage({ slug }) {
   // falls back to the API's own embedded `.product` object if a curated id
   // isn't in the currently-loaded catalog page.
   const products = useMemo(() => {
-    const curated = store?._curated || [];
+    const curated = store?.curated_products || [];
     return curated
       .map((item) => {
         const pid = item.product_id ?? item.id ?? item.product?.id;
@@ -102,9 +88,15 @@ export function CelebrityStorePage({ slug }) {
         if (!p) return null;
         return {
           id: p.id ?? pid, name: p.name || `Product #${pid}`, brand: p.brand || '',
-          price: Number(p.price || 0), was: p.was ? Number(p.was) : undefined,
-          off: Number(p.off || 0), rating: Number(p.rating || 0), reviews: Number(p.reviews || 0),
-          badges: p.badges || [], category: p.category, slug: p.slug, stock: p.stock ?? 1,
+          price: Number(p.price || 0), was: Number(p.compare_at_price) || 0,
+          off: Number(p.discount_percentage) || 0,
+          discountActive: Boolean(p.discount_active),
+          discountEndsAt: p.discount_ends_at || null,
+          rating: Number(p.average_rating) || 0, reviews: Number(p.review_count) || 0,
+          images: (p.images || []).map((image) => typeof image === 'string' ? image : image?.url || image?.path).filter(Boolean),
+          variantsCount: Number(p.variants_count) || 0,
+          badges: Number(p.stock) > 0 ? [] : ['out-of-stock'],
+          category: p.category?.slug, slug: p.slug, stock: Number(p.stock) || 0,
         };
       })
       .filter(Boolean);
@@ -155,7 +147,7 @@ export function CelebrityStorePage({ slug }) {
     );
   }
 
-  if (notFound || !store) {
+  if (!store) {
     return (
       <div className="page page-fade"><div className="wrap">
         <EmptyState icon="store" title="Store not found" body="This Celebrity Store doesn’t exist or may have been removed." action="Explore Celebrity Stores" onAction={() => go('celebrityStores')} />

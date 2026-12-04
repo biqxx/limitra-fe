@@ -34,7 +34,7 @@ let _catalogPromise = null;
 function needsCatalogOnRoute(pathname) {
   if (!pathname) return false;
   if (pathname === '/' || pathname.startsWith('/admin')) return true;
-  return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-stores', '/celebrity-store', '/store'].some(
+  return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-store', '/store'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }

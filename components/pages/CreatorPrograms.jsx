@@ -8,6 +8,7 @@ import { POLICY_PATHS } from '@/lib/policyRoutes';
    form + FAQ section. Keeping these in one place means the three pages stay
    visually and numerically consistent instead of drifting copies. */
 import { useEffect, useState } from 'react';
+import { StoreAudienceFields, emptyStoreApplication, storeAudiencePayload } from '@/components/forms/StoreAudienceFields';
 import Link from 'next/link';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -146,96 +147,54 @@ function CreatorField({ label, value, onChange, err, placeholder, type = 'text',
   );
 }
 
-function MicrostoreQuickCreate() {
+function StoreQuickCreate({ program }) {
   const { go, toast } = useStore();
-  const [f, setF] = useState({ name: '', tagline: '' });
+  const isCelebrity = program === 'celebrity';
+  const label = isCelebrity ? 'Celebrity Store' : 'Microstore';
+  const [f, setF] = useState({ name: '', tagline: '', ...emptyStoreApplication });
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [store, setStore] = useState(null);
+  const [submitted, setSubmitted] = useState(false);
+  const set = (key, value) => setF((current) => ({ ...current, [key]: value }));
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const submit = async (event) => {
+    event.preventDefault();
     if (!f.name.trim()) { setErr('Enter a store name'); return; }
     setErr('');
     setSubmitting(true);
     try {
-      const res = await myMicrostoreApi.create({ name: f.name.trim(), tagline: f.tagline.trim() || undefined });
-      setStore(res?.microstore || res);
-      toast('MicroStore created!');
-    } catch (err2) {
-      toast(messageFrom(err2, 'Could not create your MicroStore'));
+      const api = isCelebrity ? myCelebrityStoreApi : myMicrostoreApi;
+      await api.create({ name: f.name.trim(), tagline: f.tagline.trim() || undefined, ...storeAudiencePayload(f) });
+      setSubmitted(true);
+    } catch (error) {
+      toast(messageFrom(error, 'Could not submit your store application'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (store) {
-    const slug = store.slug;
+  if (submitted) {
     return (
       <div className="aff-success card">
         <div className="success-check" style={{ width: 64, height: 64, marginBottom: 16 }}><Icon name="check" size={30} stroke={3} /></div>
-        <h3 style={{ fontSize: 22 }}>Your MicroStore is live!</h3>
-        {slug && <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('microstore', slug)}>View my storefront</button>}
+        <h3 style={{ fontSize: 22 }}>{label} application submitted</h3>
+        <p className="muted">Your storefront will become public after an admin approves it.</p>
+        <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go(isCelebrity ? 'celebrityStoreDashboard' : 'microstoreDashboard')}>Go to dashboard</button>
       </div>
     );
   }
 
   return (
     <form className="aff-form card" onSubmit={submit}>
-      <h3 style={{ fontSize: 22, marginBottom: 4 }}>Create your MicroStore</h3>
-      <p className="muted" style={{ fontSize: 14, marginBottom: 20 }}>You&rsquo;re signed in — set up your storefront in one step.</p>
+      <h3 style={{ fontSize: 22, marginBottom: 12 }}>Apply for a {label}</h3>
       <div className="form-grid">
-        <CreatorField label="Store name" full value={f.name} onChange={(v) => setF((s) => ({ ...s, name: v }))} err={err} placeholder="Lucy's Picks" />
-        <CreatorField label="Tagline (optional)" full value={f.tagline} onChange={(v) => setF((s) => ({ ...s, tagline: v }))} placeholder="Curated tech & lifestyle finds" />
+        <CreatorField label="Store name" full value={f.name} onChange={(value) => set('name', value)} err={err} />
+        <CreatorField label="Tagline (optional)" full value={f.tagline} onChange={(value) => set('tagline', value)} />
+        <StoreAudienceFields form={f} onChange={set} />
       </div>
-      <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={submitting} style={{ marginTop: 18 }}>{submitting ? 'Creating…' : <>Create my MicroStore <Icon name="arrowr" size={18} /></>}</button>
-    </form>
-  );
-}
-
-function CelebrityQuickCreate() {
-  const { go, toast } = useStore();
-  const [f, setF] = useState({ name: '', tagline: '' });
-  const [err, setErr] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [store, setStore] = useState(null);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    if (!f.name.trim()) { setErr('Enter a store name'); return; }
-    setErr('');
-    setSubmitting(true);
-    try {
-      const res = await myCelebrityStoreApi.create({ name: f.name.trim(), tagline: f.tagline.trim() || undefined });
-      setStore(res?.celebrity_store || res);
-      toast('Celebrity Store created!');
-    } catch (err2) {
-      toast(messageFrom(err2, 'Could not create your Celebrity Store'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (store) {
-    const slug = store.slug;
-    return (
-      <div className="aff-success card">
-        <div className="success-check" style={{ width: 64, height: 64, marginBottom: 16 }}><Icon name="check" size={30} stroke={3} /></div>
-        <h3 style={{ fontSize: 22 }}>Your Celebrity Store is live!</h3>
-        {slug && <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go('celebrityStore', slug)}>View my storefront</button>}
-      </div>
-    );
-  }
-
-  return (
-    <form className="aff-form card" onSubmit={submit}>
-      <h3 style={{ fontSize: 22, marginBottom: 4 }}>Create your Celebrity Store</h3>
-      <p className="muted" style={{ fontSize: 14, marginBottom: 20 }}>You&rsquo;re signed in — set up your storefront in one step.</p>
-      <div className="form-grid">
-        <CreatorField label="Store name" full value={f.name} onChange={(v) => setF((s) => ({ ...s, name: v }))} err={err} placeholder="Jay's Edit" />
-        <CreatorField label="Tagline (optional)" full value={f.tagline} onChange={(v) => setF((s) => ({ ...s, tagline: v }))} placeholder="Curated picks from my closet" />
-      </div>
-      <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={submitting} style={{ marginTop: 18 }}>{submitting ? 'Creating…' : <>Create my Celebrity Store <Icon name="arrowr" size={18} /></>}</button>
+      <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={submitting} style={{ marginTop: 18 }}>
+        {submitting ? 'Submitting…' : 'Submit application'}
+      </button>
     </form>
   );
 }
@@ -277,12 +236,12 @@ export function CreatorApplyForm({ rateNote: rateNoteProp, termsLabel = 'Affilia
   // Already signed in: MicroStore creation is instant and self-service
   // (no `applications` endpoint for it, unlike Affiliate) — skip straight
   // to a focused create form instead of the affiliate-shaped fields below.
-  if (isAuthenticated && program === 'microstore') return <MicrostoreQuickCreate />;
+  if (isAuthenticated && program === 'microstore') return <StoreQuickCreate program="microstore" />;
 
   // Celebrity Store creation is instant and self-service (no `applications`
   // endpoint for it, same as MicroStore) — skip straight to a focused create
   // form instead of the affiliate-shaped fields below.
-  if (isAuthenticated && program === 'celebrity') return <CelebrityQuickCreate />;
+  if (isAuthenticated && program === 'celebrity') return <StoreQuickCreate program="celebrity" />;
 
   const submit = async (e) => {
     e.preventDefault();

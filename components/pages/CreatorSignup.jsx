@@ -10,6 +10,7 @@ import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { OtpInput } from '@/components/pages/AuthPage';
 import { FormAlert } from '@/components/forms/Shared';
+import { StoreAudienceFields, emptyStoreApplication, storeAudiencePayload } from '@/components/forms/StoreAudienceFields';
 import { Breadcrumbs } from '@/components/ui/Shared';
 import { authApi, affiliateApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { ApiError } from '@/lib/api/client';
@@ -91,9 +92,10 @@ export function CreatorSignupPage({ program }) {
         name: f.storeName.trim(),
         tagline: f.tagline.trim() || undefined,
         bio: f.bio.trim() || undefined,
+        ...storeAudiencePayload(f),
       }),
-      successTitle: copy("programs.your-microstore-is-live"),
-      successBody: copy("programs.your-account-and-storefront-have-both-been"),
+      successTitle: 'Microstore application submitted',
+      successBody: 'Your storefront will become public after an admin reviews and approves your application.',
     },
     celebrity: {
       label: copy("programs.celebrity-store"),
@@ -111,9 +113,10 @@ export function CreatorSignupPage({ program }) {
         name: f.storeName.trim(),
         tagline: f.tagline.trim() || undefined,
         bio: f.bio.trim() || undefined,
+        ...storeAudiencePayload(f),
       }),
-      successTitle: copy("programs.your-celebrity-store-is-live"),
-      successBody: copy("programs.your-account-and-storefront-have-both-been-2"),
+      successTitle: 'Celebrity Store application submitted',
+      successBody: 'Your storefront will become public after an admin reviews and approves your application.',
     },
   };
 
@@ -122,6 +125,7 @@ export function CreatorSignupPage({ program }) {
   const [step, setStep] = useState('form'); // form -> otp -> success
   const [f, setF] = useState(() => ({
     name: '', email: '', password: '', confirm: '',
+    ...emptyStoreApplication,
     ...Object.fromEntries(cfg.details.map((d) => [d.key, d.default || ''])),
   }));
   const [errs, setErrs] = useState({});
@@ -245,6 +249,7 @@ export function CreatorSignupPage({ program }) {
                 {cfg.details.map((d) => (
                   <Field key={d.key} def={d} value={f[d.key]} onChange={(v) => set(d.key, v)} err={errs[d.key]} />
                 ))}
+                {program !== 'affiliate' && <StoreAudienceFields form={f} onChange={set} />}
               </div>
               <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={loading} style={{ marginTop: 18 }}>
                 {loading ? <span className="auth-spin" /> : <>{copy("create-my") + " "}{cfg.label}{" " + copy("account") + " "}<Icon name="arrowr" size={18} /></>}

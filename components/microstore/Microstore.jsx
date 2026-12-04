@@ -22,6 +22,7 @@ import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
 import { Pager, usePager, SkeletonRows } from '@/components/admin/AdminShared';
 import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
 import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
+import { StoreApplicationResubmission } from '@/components/forms/StoreAudienceFields';
 import { naira, PRODUCTS, REAL_IMG } from '@/lib/data';
 import { myMicrostoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -36,7 +37,6 @@ const fmtDate = (v) => { if (!v) return '—'; const d = new Date(v); return Num
 
 const MS_ORDER_STATUS_LABEL = { pending_payment: 'Pending payment', confirmed: 'Confirmed', processing: 'Processing', shipped: 'Shipped', in_transit: 'In transit', delivered: 'Delivered', cancelled: 'Cancelled' };
 const MS_ORDER_STATUS_CLS = { delivered: 'ok', cancelled: 'bad', shipped: 'info', in_transit: 'info', processing: 'warn', confirmed: 'warn', pending_payment: 'muted' };
-const MS_STATUS_UPDATE_OPTIONS = ['processing', 'shipped', 'in_transit', 'delivered', 'cancelled'];
 
 export const MS_NAV = [
   ['Overview', [['dashboard', 'Dashboard', 'grid']]],
@@ -262,7 +262,7 @@ export function MicrostoreDashboardFrame({ children }) {
   const current = MS_NAV.flatMap(([, items]) => items).find(([key]) => isActive(key));
   const currentLabel = current?.[1] || 'Dashboard';
   const greetingName = store?.name || 'there';
-  const storeHref = store?.slug ? `/microstores/${store.slug}` : null;
+  const storeHref = store?.status === 'active' && store?.moderation_status === 'approved' && store.slug ? `/microstores/${store.slug}` : null;
 
   return (
     <div className="page page-fade">
@@ -302,6 +302,8 @@ export function MicrostoreDashboardFrame({ children }) {
             <div className="ms-dash-top">
               <div>
                 <span className="muted">{currentLabel === 'Dashboard' ? `Good day, ${greetingName}` : currentLabel}</span>
+                {store?.moderation_status === 'pending' && <p role="status" className="muted">Application pending review. Your store is private.</p>}
+                {store?.moderation_status === 'rejected' && <button className="link-btn" onClick={() => router.push(msPath('settings'))}>Update and resubmit your application</button>}
                 <h1 style={{ marginTop: 2 }}>{currentLabel === 'Dashboard' ? 'Welcome back to your MicroStore!' : currentLabel}</h1>
                 {headerConfig?.subtitle && <p className="muted" style={{ marginTop: 6 }}>{headerConfig.subtitle}</p>}
               </div>
@@ -700,11 +702,11 @@ export function MSProducts() {
 /* ---- Storefront ---- */
 export function MSStorefront() {
   const { store } = useMicrostore();
-  const href = store?.slug ? `/microstores/${store.slug}` : null;
+  const href = store?.status === 'active' && store?.moderation_status === 'approved' && store.slug ? `/microstores/${store.slug}` : null;
   return (
     <div className="panel" style={{ textAlign: 'center', padding: '40px 20px' }}>
       <h3 style={{ marginBottom: 8 }}>{store?.name}</h3>
-      <p className="muted" style={{ marginBottom: 20 }}>{store?.tagline || 'Your live MicroStore storefront.'}</p>
+      <p className="muted" style={{ marginBottom: 20 }}>{store?.tagline || 'Your Microstore storefront.'}</p>
       {href ? (
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
           <a className="btn btn-primary" href={href} target="_blank" rel="noreferrer"><Icon name="eye" size={15} /> Preview storefront</a>
@@ -714,7 +716,7 @@ export function MSStorefront() {
           ><Icon name="copy" size={15} /> Copy link</button>
         </div>
       ) : (
-        <p className="muted">Your storefront link isn&rsquo;t ready yet.</p>
+        <p className="muted">Your storefront link is available once your store is approved and active.</p>
       )}
     </div>
   );
@@ -822,6 +824,7 @@ export function MSSettings() {
 
   return (
     <>
+      {store?.moderation_status === "rejected" && <StoreApplicationResubmission store={store} api={myMicrostoreApi} onSubmitted={updateStoreLocal} />}
       <div className="panel">
         <h3>Store Appearance</h3>
         <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Update your store logo and cover image. These will be visible on your MicroStore.</p>
@@ -995,24 +998,20 @@ export function MSPromotion() {
 function normalizeStoreOrder(o) {
   return {
     raw: o,
-    id: pick(o, ['id', 'order_id'], '—'),
+    id: pick(o, ['order_item_id', 'id', 'order_id'], '—'),
     product: pick(o, ['product_name'], null) || pick(o.product || {}, ['name', 'title'], null) || `Product #${pick(o, ['product_id'], '—')}`,
-    customer: pick(o, ['customer_name'], null) || pick(o.customer || o.user || {}, ['name'], 'Customer'),
+    customer: pick(o, ['customer_name', 'buyer_ref'], null) || pick(o.customer || o.user || {}, ['name'], 'Customer'),
     qty: Number(pick(o, ['quantity', 'qty'], 1)),
     total: Number(pick(o, ['total', 'amount', 'price', 'line_total'], 0)),
-    status: pick(o, ['status'], 'processing'),
+    status: pick(o, ['order_status', 'status'], 'processing'),
     date: pick(o, ['created_at', 'date', 'ordered_at'], null),
   };
 }
 
 export function MSOrders() {
-  const { toast } = useStore();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(null);
-  const [selected, setSelected] = useState(() => new Set());
-  const [bulkStatus, setBulkStatus] = useState(null);
-  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -1023,25 +1022,6 @@ export function MSOrders() {
   useEffect(() => { load(); }, [load]);
 
   const { shown, pagerProps } = usePager(items, '');
-  const toggle = (id) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const pageAllSelected = shown.length > 0 && shown.every((o) => selected.has(o.id));
-  const toggleAll = () => setSelected((s) => { const n = new Set(s); shown.forEach((o) => pageAllSelected ? n.delete(o.id) : n.add(o.id)); return n; });
-
-  // Body shape for POST /my-microstore/orders/bulk-status is undocumented —
-  // order_ids + status is the common Laravel convention used elsewhere in
-  // this app's bulk endpoints.
-  const submitBulkStatus = async () => {
-    if (!bulkStatus?.status) return;
-    setSaving(true);
-    try {
-      await myMicrostoreApi.bulkUpdateOrderStatus({ order_ids: [...selected], status: bulkStatus.status });
-      toast(`Status updated for ${selected.size} order${selected.size === 1 ? '' : 's'}`);
-      setBulkStatus(null);
-      setSelected(new Set());
-      await load();
-    } catch (e) { toast(messageFrom(e)); } finally { setSaving(false); }
-  };
-
   if (loadError) {
     return <div className="panel">
       <p role="alert">{loadError}</p>
@@ -1054,22 +1034,12 @@ export function MSOrders() {
 
   return (
     <div className="panel" style={{ padding: 0 }}>
-      {selected.size > 0 && (
-        <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-          <small><b>{selected.size}</b> order{selected.size === 1 ? '' : 's'} selected</small>
-          <div className="row" style={{ gap: 8 }}>
-            <button className="adm-btn primary" onClick={() => setBulkStatus({ status: MS_STATUS_UPDATE_OPTIONS[0] })}><Icon name="edit" size={14} /> Update status</button>
-            <button className="adm-btn ghost" onClick={() => setSelected(new Set())}>Clear</button>
-          </div>
-        </div>
-      )}
       <div className="adm-table-wrap">
         <table className="adm-table">
-          <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleAll} aria-label="Select all on this page" /></th><th>Product</th><th>Customer</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th></tr></thead>
+          <thead><tr><th>Product</th><th>Customer</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th></tr></thead>
           <tbody>
-            {!loaded ? <tr><td colSpan={7} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((o) => (
+            {!loaded ? <tr><td colSpan={6} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((o) => (
               <tr key={o.id}>
-                <td data-label=""><input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={`Select order ${o.id}`} /></td>
                 <td data-label="Product"><b>{o.product}</b></td>
                 <td data-label="Customer">{o.customer}</td>
                 <td data-label="Qty">{o.qty}</td>
@@ -1083,25 +1053,6 @@ export function MSOrders() {
         <Pager {...pagerProps} />
       </div>
 
-      {bulkStatus && (
-        <>
-          <div className="adm-drawer-scrim" onClick={() => setBulkStatus(null)} />
-          <div className="adm-modal" role="dialog" aria-label="Update order status">
-            <div className="adm-drawer-h"><h3>Update status · {selected.size} order{selected.size === 1 ? '' : 's'}</h3><button className="adm-icon-btn" onClick={() => setBulkStatus(null)} aria-label="Close"><Icon name="close" size={20} /></button></div>
-            <div className="adm-drawer-body">
-              <label className="adm-field"><span>New status</span>
-                <select value={bulkStatus.status} onChange={(e) => setBulkStatus((c) => ({ ...c, status: e.target.value }))}>
-                  {MS_STATUS_UPDATE_OPTIONS.map((s) => <option key={s} value={s}>{MS_ORDER_STATUS_LABEL[s]}</option>)}
-                </select>
-              </label>
-            </div>
-            <div className="adm-drawer-f">
-              <button className="adm-btn ghost" onClick={() => setBulkStatus(null)}>Cancel</button>
-              <button className="adm-btn primary" disabled={saving} onClick={submitBulkStatus}>{saving ? 'Updating…' : 'Update status'}</button>
-            </div>
-          </div>
-        </>
-      )}
     </div>
   );
 }
@@ -1428,7 +1379,7 @@ export function MSMessages() {
 
   useStoreChatSocket(user?.id ? `private-store-inbox.${user.id}` : null, () => {
     loadConversations().catch(() => {});
-  });
+  }, 15000);
 
   useEffect(() => {
     loadConversations()

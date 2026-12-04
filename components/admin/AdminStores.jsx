@@ -1,46 +1,99 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi } from '@/components/charts/Charts';
-import { adminMicrostoresApi } from '@/lib/api/endpoints';
+import { adminCelebrityStoresApi, adminMicrostoresApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
 import { useAdminToast } from './AdminToastContext';
-import { AdmHead, EmptyState, Pager, usePager } from './AdminShared';
+import { AdmHead, Pager, usePager } from './AdminShared';
 
 const asList = (res) => (Array.isArray(res) ? res : res?.items || res?.data || []);
 
-// MicroStore moderation (GET/moderate/feature on /admin/microstores) is a
-// real, documented admin endpoint — used below as-is. There is no
-// corresponding /admin/celebrity-stores endpoint at all (confirmed against
-// the API spec), so AdminCelebrityStores below stays an honest empty state
-// instead of reusing this console with an unverified "is this microstore
-// actually a celebrity store" guess. Neither mode has a real admin-side
-// creation endpoint either (only GET/moderate/feature are documented), so
-// there's no "Create store" action here — stores are only created by their
-// own owner, via /my-microstore or /my-celebrity-store.
-function StoreConsole() {
+function SocialReview({ store, canManage, busy, onClose, onDecision }) {
+  const dialog = useRef(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [notes, setNotes] = useState('');
+  const handles = store.social_handles || [];
+
+  useEffect(() => { dialog.current.showModal(); }, []);
+
+  return (
+    <dialog ref={dialog} className="adm-modal" aria-labelledby="social-review-title"
+      style={{ margin: 0, padding: 0, color: 'inherit' }}
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+      <div className="adm-drawer-h">
+        <h3 id="social-review-title">Review {store.name}</h3>
+        <button type="button" className="adm-icon-btn" aria-label="Close review" disabled={busy} onClick={onClose}><Icon name="close" size={18} /></button>
+      </div>
+      <div className="adm-drawer-body" style={{ overflowY: 'auto' }}>
+        <p><b>Estimated total followers</b> {store.estimated_followers == null ? 'Unavailable' : Number(store.estimated_followers).toLocaleString('en-NG')}</p>
+        {handles.length > 0 ? (
+          <ul style={{ marginBlock: 12, paddingLeft: 20 }}>
+            {handles.map(({ platform, handle }, index) => (
+              <li key={index} style={{ marginBottom: 6, overflowWrap: 'anywhere' }}>
+                <b>{platform}</b>{' '}
+                {/^(https?:)\/\//i.test(handle)
+                  ? <a href={handle} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>{handle}</a>
+                  : handle}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted">No social profiles were submitted with this application.</p>}
+        {canManage && store.moderation_status !== 'approved' && handles.length > 0 && (
+          <label className="check" style={{ marginTop: 14 }}>
+            <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+            <span className="cbox" aria-hidden="true"><Icon name="check" size={12} stroke={3} /></span>
+            I reviewed the social profiles and estimated follower count.
+          </label>
+        )}
+        {canManage && store.moderation_status !== 'approved' && (
+          <label className="adm-field" style={{ marginTop: 14 }}>
+            <span>Notes for the applicant (optional)</span>
+            <textarea maxLength={1000} rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
+          </label>
+        )}
+      </div>
+      {canManage && store.moderation_status !== 'approved' && (
+        <div className="adm-drawer-foot">
+          <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => onDecision('rejected', notes)}>Reject</button>
+          <button type="button" className="adm-btn primary" disabled={busy || (handles.length > 0 && !confirmed)} onClick={() => onDecision('approved', notes, confirmed)}>Approve store</button>
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+function StoreConsole({ celebrity = false }) {
   const { user } = useStore();
-  const canManage = hasPermission(user, 'microstores.manage');
+  const api = celebrity ? adminCelebrityStoresApi : adminMicrostoresApi;
+  const canManage = hasPermission(user, celebrity ? 'celebrity_stores.manage' : 'microstores.manage');
   const addToast = useAdminToast();
 
   const [stores, setStores] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [review, setReview] = useState(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await adminMicrostoresApi.list({ per_page: 100 });
-      setStores(asList(res));
+      const first = await api.list({ per_page: 100 });
+      const pages = Number(first?.pagination?.last_page) || 1;
+      const stores = [...asList(first)];
+      for (let page = 2; page <= pages; page++) {
+        stores.push(...asList(await api.list({ per_page: 100, page })));
+      }
+      setStores(stores);
     } catch (err) {
       addToast(messageFrom(err));
     } finally {
       setLoaded(true);
     }
-  }, [addToast]);
+  }, [addToast, api]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
@@ -59,9 +112,14 @@ function StoreConsole() {
 
   const { shown, pagerProps } = usePager(filtered, q + statusFilter);
 
-  const moderate = async (store, moderation_status) => {
+  const moderate = async (store, moderation_status, notes, confirmed) => {
     try {
-      await adminMicrostoresApi.moderate(store.id, { moderation_status });
+      await api.moderate(store.id, {
+        moderation_status,
+        moderation_notes: notes?.trim() || undefined,
+        social_review_confirmed: confirmed || undefined,
+      });
+      setReview(null);
       addToast(`${store.name} marked as ${moderation_status}`);
       await load();
     } catch (err) {
@@ -69,9 +127,15 @@ function StoreConsole() {
     }
   };
 
+  const submitReview = async (status, notes, confirmed) => {
+    setReviewBusy(true);
+    try { await moderate(review, status, notes, confirmed); }
+    finally { setReviewBusy(false); }
+  };
+
   const toggleFeature = async (store) => {
     try {
-      await adminMicrostoresApi.toggleFeatured(store.id, { is_featured: !store.is_featured });
+      await api.toggleFeatured(store.id, { is_featured: !store.is_featured });
       addToast(store.is_featured ? `${store.name} unfeatured` : `${store.name} featured`);
       await load();
     } catch (err) {
@@ -79,14 +143,14 @@ function StoreConsole() {
     }
   };
 
-  const activeCount = stores.filter((s) => s.status === 'active' || s.moderation_status === 'approved').length;
+  const activeCount = stores.filter((s) => s.status === 'active' && s.moderation_status === 'approved').length;
   const pendingCount = stores.filter((s) => s.moderation_status === 'pending' || s.moderation_status === 'pending_review').length;
   const featuredCount = stores.filter((s) => Boolean(s.is_featured)).length;
 
   return (
     <>
       <AdmHead
-        title="MicroStores"
+        title={celebrity ? "Celebrity Stores" : "MicroStores"}
         sub="Moderate creator storefronts, featured placements, and store status."
       >
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
@@ -104,7 +168,7 @@ function StoreConsole() {
           <Icon name="search" size={16} className="muted" />
           <input placeholder="Search store name, slug, owner…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        {['all', 'approved', 'pending', 'suspended', 'featured'].map((st) => (
+        {['all', 'approved', 'pending', 'rejected', 'suspended', 'featured'].map((st) => (
           <button key={st} className={'adm-chip' + (statusFilter === st ? ' on' : '')} onClick={() => setStatusFilter(st)} style={{ textTransform: 'capitalize' }}>
             {st}
           </button>
@@ -162,13 +226,15 @@ function StoreConsole() {
                       </span>
                     </td>
                     <td>
-                      {canManage && (
-                        <div className="adm-rowact">
-                          <button title={s.is_featured ? 'Unfeature' : 'Feature'} onClick={() => toggleFeature(s)}><Icon name="star" size={15} /></button>
-                          <button title="Approve" onClick={() => moderate(s, 'approved')}><Icon name="check" size={15} /></button>
-                          <button className="del" title="Suspend" onClick={() => moderate(s, 'suspended')}><Icon name="close" size={15} /></button>
-                        </div>
-                      )}
+                      <div className="adm-rowact">
+                        <button type="button" className="adm-btn ghost" style={{ width: 'auto', paddingInline: 8 }} onClick={() => setReview(s)}>Review</button>
+                        {canManage && (
+                          <>
+                            <button title={s.is_featured ? 'Unfeature' : 'Feature'} onClick={() => toggleFeature(s)}><Icon name="star" size={15} /></button>
+                            <button className="del" title="Suspend" onClick={() => moderate(s, 'suspended')}><Icon name="close" size={15} /></button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -178,6 +244,7 @@ function StoreConsole() {
           <Pager {...pagerProps} />
         </div>
       </div>
+      {review && <SocialReview key={review.id} store={review} canManage={canManage} busy={reviewBusy} onClose={() => setReview(null)} onDecision={submitReview} />}
     </>
   );
 }
@@ -186,20 +253,6 @@ export function AdminMicrostores() {
   return <StoreConsole />;
 }
 
-// No /admin/celebrity-stores endpoint exists (confirmed against the API
-// spec) — reusing the microstore console here would just show microstores
-// mislabeled as celebrity stores, so this stays an honest empty state
-// instead until the backend has a real endpoint for it.
 export function AdminCelebrityStores() {
-  return (
-    <>
-      <AdmHead title="Celebrity Stores" sub="Curate and feature verified celebrity storefronts." />
-      <EmptyState
-        icon="star"
-        title="Not available yet"
-        description="There's no admin endpoint for Celebrity Stores on the backend yet — this will populate once that's added."
-      />
-    </>
-  );
+  return <StoreConsole celebrity />;
 }
-
