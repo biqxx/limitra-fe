@@ -14,6 +14,7 @@
    The overview uses the analytics endpoint for sales and the earnings endpoint for balance. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import styles from './StoreAppearance.module.css';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi, BarChart } from '@/components/charts/Charts';
 import { useStore } from '@/components/store/StoreProvider';
@@ -761,60 +762,65 @@ export function MSStorefront() {
 }
 
 /* ---- Store settings ---- */
-function ImageSlot({ label, value, onChange, file, onFileChange, disabled, round, recommended }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value || '');
+function ImageSlot({ label, value, onChange, file, onFileChange, disabled, round }) {
+  const picker = useRef(null);
   const [preview, setPreview] = useState('');
+  const [failedImage, setFailedImage] = useState('');
   const [error, setError] = useState('');
+  const [draft, setDraft] = useState(null);
   useEffect(() => {
     if (!file) return;
     const url = URL.createObjectURL(file);
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
   const image = file ? preview : value;
-  const chooseFile = (event) => {
-    const chosen = event.target.files?.[0];
-    event.target.value = '';
-    if (!chosen) return;
-    setError('');
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(chosen.type) || chosen.size > 5 * 1024 * 1024) {
+  const hasPreview = image && image !== failedImage;
+  const choose = (imageFile) => {
+    if (!imageFile || disabled) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(imageFile.type) || imageFile.size > 5 * 1024 * 1024) {
       setError('Choose a JPG, PNG or WebP image up to 5 MB.');
       return;
     }
-    onFileChange(chosen);
-    setEditing(false);
+    onFileChange(imageFile);
+    setError('');
+    setDraft(null);
   };
-  const size = round ? 90 : undefined;
+  const useLink = () => {
+    const address = draft.trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(address)) {
+      setError('Enter a valid image URL.');
+      return;
+    }
+    onChange(address);
+    onFileChange(null);
+    setError('');
+    setDraft(null);
+  };
   return (
-    <div className="panel" style={{ flex: round ? '0 0 220px' : '1 1 320px' }}>
-      <b style={{ display: 'block', marginBottom: 12 }}>{label}</b>
-      {image ? (
-        <img src={image} alt="" style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', objectFit: 'cover', background: 'var(--surface-2)', display: 'block' }} />
-      ) : (
-        <div style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', background: 'var(--surface-2)', display: 'grid', placeItems: 'center' }}>
-          <Icon name="store" size={22} className="muted" />
-        </div>
-      )}
-      <label className="adm-field" style={{ marginTop: 12 }}>
-        <span>Upload {label.toLowerCase()}</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={chooseFile} />
-      </label>
-      {file && <p className="muted">Selected {file.name}. Save changes to upload it.</p>}
-      {error && <p role="alert">{error}</p>}
-      {editing ? (
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <input className="input" placeholder="Paste image URL" value={draft} onChange={(e) => setDraft(e.target.value)} style={{ flex: 1 }} />
-          <button className="adm-btn primary sm" disabled={disabled} onClick={() => { onFileChange(null); onChange(draft.trim()); setEditing(false); }}>Save</button>
-        </div>
-      ) : (
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <button className="adm-btn ghost sm" disabled={disabled} onClick={() => { setDraft(value || ''); setEditing(true); }}>Use image URL</button>
-          {(value || file) && <button className="adm-btn danger sm" disabled={disabled} onClick={() => { onFileChange(null); onChange(''); }}>Remove image</button>}
-        </div>
-      )}
-      <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{recommended} JPG, PNG or WebP up to 5 MB.</p>
-    </div>
+    <section className={styles.asset}>
+      <div className={styles.assetHeader}><strong>{label}</strong><span>{round ? '500 ? 500 px' : '1200 ? 400 px'}</span></div>
+      <input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled}
+        onChange={(event) => { choose(event.target.files?.[0]); event.target.value = ''; }} />
+      <button type="button" className={styles.dropzone} disabled={disabled} aria-label={'Upload ' + label.toLowerCase()}
+        onClick={() => picker.current?.click()} onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => { event.preventDefault(); choose(event.dataTransfer.files[0]); }}>
+        {hasPreview ? <img className={round ? styles.logo : styles.banner} src={image} alt={label + ' preview'} onError={() => setFailedImage(image)} /> :
+          <span className={styles.placeholder}><Icon name="paperclip" size={23} /><strong>Choose an image</strong><small>or drop it here</small></span>}
+        {hasPreview && <span className={styles.replace}><Icon name="edit" size={14} /> Replace image</span>}
+      </button>
+      {file ? <p className={styles.caption}>{file.name} ? Ready to save</p> : image && !hasPreview ? <p className={styles.caption}>Preview unavailable. Choose a replacement or update the link.</p> : null}
+      <div className={styles.actions}>
+        <button type="button" className="link-btn" disabled={disabled} onClick={() => { setDraft(draft === null ? value : null); setError(''); }}><Icon name="link" size={14} /> Use image link</button>
+        {(file || value) && <button type="button" className="link-btn" disabled={disabled} onClick={() => { onFileChange(null); onChange(''); setDraft(null); setError(''); }}>Remove</button>}
+      </div>
+      {draft !== null && <div className={styles.linkEditor}>
+        <input className="input" type="url" aria-label={label + ' URL'} placeholder="https://?" maxLength={500} value={draft} onChange={(event) => setDraft(event.target.value)} />
+        <button type="button" className="adm-btn primary sm" disabled={disabled} onClick={useLink}>Use link</button>
+      </div>}
+      {error && <p className="err-msg" role="alert">{error}</p>}
+    </section>
   );
 }
 
@@ -829,8 +835,17 @@ function LockedField({ label, placeholder }) {
 
 const THEME_SWATCHES = ['#0438B6', '#DC2626', '#059669', '#D97706', '#7C3AED', '#DB2777', '#111827'];
 
+function MicrostoreSettingsHeader(props) {
+  useMsPageHeader(props);
+  return null;
+}
+
 export function MSSettings() {
-  const { store, updateStoreLocal } = useMicrostore();
+  return <StoreSettings api={myMicrostoreApi} dashboard={useMicrostore()} Header={MicrostoreSettingsHeader} />;
+}
+
+export function StoreSettings({ api, dashboard, Header }) {
+  const { store, updateStoreLocal } = dashboard;
   const { toast } = useStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -876,7 +891,7 @@ export function MSSettings() {
         if (logoFile) payload.set('logo', logoFile);
         if (bannerFile) payload.set('banner', bannerFile);
       }
-      const updated = await myMicrostoreApi.update(payload);
+      const updated = await api.update(payload);
       setLogoFile(null);
       setBannerFile(null);
       updateStoreLocal(updated);
@@ -886,24 +901,18 @@ export function MSSettings() {
     } finally {
       setSaving(false);
     }
-  }, [name, description, bio, logoUrl, bannerUrl, logoFile, bannerFile, themeColor, updateStoreLocal, toast]);
-
-  useMsPageHeader({
-    subtitle: 'Manage your store information, brand assets and policies',
-    actionLabel: 'Save Changes',
-    onAction: save,
-    actionBusy: saving,
-  });
+  }, [name, description, bio, logoUrl, bannerUrl, logoFile, bannerFile, themeColor, api, updateStoreLocal, toast]);
 
   return (
     <>
-      {store?.moderation_status === "rejected" && <StoreApplicationResubmission store={store} api={myMicrostoreApi} onSubmitted={updateStoreLocal} />}
+      <Header subtitle="Manage your store information, brand assets and policies" actionLabel="Save Changes" onAction={save} actionBusy={saving} />
+      {store?.moderation_status === "rejected" && <StoreApplicationResubmission store={store} api={api} onSubmitted={updateStoreLocal} />}
       <div className="panel">
         <h3>Store Appearance</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Update your store logo and cover image. These will be visible on your MicroStore.</p>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} file={logoFile} onFileChange={setLogoFile} disabled={saving} round recommended="Recommended: 500x500px." />
-          <ImageSlot label="Banner" value={bannerUrl} onChange={setBannerUrl} file={bannerFile} onFileChange={setBannerFile} disabled={saving} recommended="Recommended: 1200x400px." />
+        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>JPG, PNG or WebP up to 5 MB per image. Select Save Changes to publish your updates.</p>
+        <div className={styles.grid}>
+          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} file={logoFile} onFileChange={setLogoFile} disabled={saving} round />
+          <ImageSlot label="Banner" value={bannerUrl} onChange={setBannerUrl} file={bannerFile} onFileChange={setBannerFile} disabled={saving} />
         </div>
       </div>
 

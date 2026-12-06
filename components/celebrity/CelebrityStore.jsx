@@ -14,7 +14,7 @@
    Store overview, product controls, orders and withdrawals are shared with Microstores. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { StoreOverview, StoreProducts, StoreOrders, StoreWithdrawals } from '@/components/microstore/Microstore';
+import { StoreOverview, StoreProducts, StoreOrders, StoreWithdrawals, StoreSettings } from '@/components/microstore/Microstore';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi } from '@/components/charts/Charts';
 import { useStore } from '@/components/store/StoreProvider';
@@ -22,7 +22,6 @@ import { Breadcrumbs } from '@/components/ui/Shared';
 import { Pager, usePager, SkeletonRows } from '@/components/admin/AdminShared';
 import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
 import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
-import { StoreApplicationResubmission } from '@/components/forms/StoreAudienceFields';
 import { naira } from '@/lib/data';
 import { myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -381,176 +380,13 @@ export function CSStorefront() {
   );
 }
 
-/* ---- Store settings ---- */
-// logo_url/banner_url must be a real, valid URL under 500 characters
-// (confirmed live: a 422 rejects anything else, including an embedded
-// data: URL) — and there's no upload endpoint for a store owner to get a
-// hosted URL from (only generic admin media and the user's own profile
-// avatar exist, neither of which fits here). So this has to stay a pasted
-// link to an already-hosted image, not a real file picker, until the
-// backend adds a dedicated upload endpoint.
-function ImageSlot({ label, value, onChange, round, recommended }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value || '');
-  const size = round ? 90 : undefined;
-  return (
-    <div className="panel" style={{ flex: round ? '0 0 220px' : '1 1 320px' }}>
-      <b style={{ display: 'block', marginBottom: 12 }}>{label}</b>
-      {value ? (
-        <img src={value} alt="" style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', objectFit: 'cover', background: 'var(--surface-2)', display: 'block' }} />
-      ) : (
-        <div style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', background: 'var(--surface-2)', display: 'grid', placeItems: 'center' }}>
-          <Icon name="store" size={22} className="muted" />
-        </div>
-      )}
-      {editing ? (
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <input className="input" placeholder="Paste image URL" value={draft} onChange={(e) => setDraft(e.target.value)} style={{ flex: 1 }} />
-          <button className="adm-btn primary sm" onClick={() => { onChange(draft.trim()); setEditing(false); }}>Save</button>
-        </div>
-      ) : (
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <button className="adm-btn ghost sm" onClick={() => { setDraft(value || ''); setEditing(true); }}>Change image</button>
-          {value && <button className="adm-btn danger sm" onClick={() => onChange('')}>Remove image</button>}
-        </div>
-      )}
-      <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{recommended} Paste a link to an already-hosted image (max 500 characters) — there&rsquo;s no file upload for this yet.</p>
-    </div>
-  );
+function CelebritySettingsHeader(props) {
+  useCsPageHeader(props);
+  return null;
 }
-
-function LockedField({ label, placeholder }) {
-  return (
-    <label className="adm-field">
-      <span>{label} <small className="muted">(coming soon)</small></span>
-      <input disabled placeholder={placeholder} style={{ opacity: .55, cursor: 'not-allowed' }} />
-    </label>
-  );
-}
-
-const THEME_SWATCHES = ['#0438B6', '#DC2626', '#059669', '#D97706', '#7C3AED', '#DB2777', '#111827'];
 
 export function CSSettings() {
-  const { store, refresh } = useCelebrityStore();
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [bio, setBio] = useState('');
-  const [logoUrl, setLogoUrl] = useState('');
-  const [bannerUrl, setBannerUrl] = useState('');
-  const [themeColor, setThemeColor] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setName(store?.name || ''); // eslint-disable-line react-hooks/set-state-in-effect
-    setDescription(store?.tagline || '');
-    setBio(store?.bio || '');
-    setLogoUrl(store?.logo_url || '');
-    setBannerUrl(store?.banner_url || '');
-    setThemeColor(store?.theme_color || '');
-  }, [store]);
-
-  const save = useCallback(async () => {
-    setSaving(true);
-    try {
-      await myCelebrityStoreApi.update({
-        name: name.trim(),
-        tagline: description.trim() || undefined,
-        bio: bio.trim() || undefined,
-        logo_url: logoUrl.trim() || undefined,
-        banner_url: bannerUrl.trim() || undefined,
-        theme_color: themeColor || undefined,
-      });
-      await refresh();
-    } finally {
-      setSaving(false);
-    }
-  }, [name, description, bio, logoUrl, bannerUrl, themeColor, refresh]);
-
-  useCsPageHeader({
-    subtitle: 'Manage your store information, brand assets and policies',
-    actionLabel: 'Save Changes',
-    onAction: save,
-    actionBusy: saving,
-  });
-
-  return (
-    <>
-      {store?.moderation_status === "rejected" && <StoreApplicationResubmission store={store} api={myCelebrityStoreApi} onSubmitted={refresh} />}
-      <div className="panel">
-        <h3>Store Appearance</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Update your store logo and cover image. These will be visible on your Celebrity Store.</p>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} round recommended="Recommended: 500x500px." />
-          <ImageSlot label="Cover image" value={bannerUrl} onChange={setBannerUrl} recommended="Recommended: 1200x400px." />
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>Store Information</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Tell customers about your store and where you&rsquo;re located.</p>
-        <div className="adm-field-row">
-          <label className="adm-field"><span>Store name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-          <label className="adm-field"><span>Tagline</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
-        </div>
-        <label className="adm-field" style={{ marginTop: 10, display: 'block' }}>
-          <span>Bio</span>
-          <textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell customers more about your store" />
-        </label>
-        <div className="adm-field-row" style={{ marginTop: 10 }}>
-          <LockedField label="Store category" placeholder="e.g. Gaming and Tech" />
-          <LockedField label="Contact email" placeholder="you@email.com" />
-        </div>
-        <div className="adm-field-row" style={{ marginTop: 10 }}>
-          <LockedField label="Store location" placeholder="e.g. Lagos, Nigeria" />
-          <LockedField label="Phone number" placeholder="+234…" />
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>Theme Color</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Pick an accent color for your storefront.</p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-          <input type="color" value={themeColor || '#0438B6'} onChange={(e) => setThemeColor(e.target.value)} style={{ width: 44, height: 44, padding: 0, border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer' }} />
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {THEME_SWATCHES.map((c) => (
-              <button
-                key={c}
-                type="button"
-                title={c}
-                onClick={() => setThemeColor(c)}
-                style={{ width: 26, height: 26, borderRadius: '50%', background: c, border: themeColor === c ? '2px solid var(--text)' : '1px solid var(--border)', cursor: 'pointer' }}
-              />
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>Store Links</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Add your social media and website links.</p>
-        <div className="adm-field-row">
-          <LockedField label="Instagram" placeholder="yourhandle" />
-          <LockedField label="Facebook" placeholder="yourhandle" />
-        </div>
-        <div className="adm-field-row" style={{ marginTop: 10 }}>
-          <LockedField label="TikTok" placeholder="yourhandle" />
-          <LockedField label="Website" placeholder="https://" />
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>Store Policies</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Add your store policies to build trust with your customers.</p>
-        <div className="adm-field-row">
-          <LockedField label="Shipping policy" placeholder="" />
-          <LockedField label="Return & refund policy" placeholder="" />
-        </div>
-        <div className="adm-field-row" style={{ marginTop: 10 }}>
-          <LockedField label="Consolidation policy" placeholder="" />
-        </div>
-      </div>
-    </>
-  );
+  return <StoreSettings api={myCelebrityStoreApi} dashboard={useCelebrityStore()} Header={CelebritySettingsHeader} />;
 }
 
 /* ---- Analytics (real endpoint, undocumented shape) ---- */
