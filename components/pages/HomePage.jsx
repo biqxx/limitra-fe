@@ -233,7 +233,7 @@ export function HeroCarousel({ initialSlides = null }) {
 }
 
 export function OurMicrostores({ microstores = [] }) {
-  const list = (Array.isArray(microstores) ? microstores : []).filter((store) => store?.slug).slice(0, 16);
+  const list = (Array.isArray(microstores) ? microstores : []).filter((store) => store?.slug).slice(0, 8);
   if (list.length === 0) return null;
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
@@ -518,7 +518,7 @@ export function HomePage() {
       contentApi.page(HERO_CONTENT_SLUG),
       contentApi.page(HOME_CARDS_CONTENT_SLUG),
       contentApi.page(DEALS_CONTENT_SLUG),
-      microstoresApi.list({ per_page: 16 }),
+      microstoresApi.list({ per_page: 8 }),
     ]).then(([homeRes, heroRes, cardsRes, dealsRes, storesRes]) => {
       if (!active) return;
       if (heroRes.status === 'fulfilled' && heroRes.value) {
@@ -533,7 +533,7 @@ export function HomePage() {
       }
       if (storesRes.status === 'fulfilled' && storesRes.value) {
         const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
-        setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 16) : []);
+        setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 8) : []);
       }
       setHomeReady(true);
     });
