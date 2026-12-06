@@ -11,19 +11,19 @@
    earnings/withdrawals/transactions) but, like everything else undocumented
    in this app, with no published field names — every normalizer below reads
    defensively and degrades to an empty state rather than fabricating data.
-   Order Status / Top Performing Products on the Overview page still have no
-   dedicated endpoint, so those stay ComingSoon panels. */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, Fragment } from 'react';
+   Store overview, product controls, orders and withdrawals are shared with Microstores. */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
+import { StoreOverview, StoreProducts, StoreOrders, StoreWithdrawals } from '@/components/microstore/Microstore';
 import { Icon } from '@/components/icons/Icon';
-import { Kpi, BarChart } from '@/components/charts/Charts';
+import { Kpi } from '@/components/charts/Charts';
 import { useStore } from '@/components/store/StoreProvider';
-import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
+import { Breadcrumbs } from '@/components/ui/Shared';
 import { Pager, usePager, SkeletonRows } from '@/components/admin/AdminShared';
 import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
 import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
 import { StoreApplicationResubmission } from '@/components/forms/StoreAudienceFields';
-import { naira, PRODUCTS, REAL_IMG } from '@/lib/data';
+import { naira } from '@/lib/data';
 import { myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 
@@ -35,8 +35,6 @@ const pick = (obj, keys, fallback) => { for (const k of keys) { if (obj?.[k] != 
 const unwrapList = (res) => Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : Array.isArray(res?.items) ? res.items : [];
 const fmtDate = (v) => { if (!v) return '—'; const d = new Date(v); return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString(); };
 
-const CS_ORDER_STATUS_LABEL = { pending_payment: 'Pending payment', confirmed: 'Confirmed', processing: 'Processing', shipped: 'Shipped', in_transit: 'In transit', delivered: 'Delivered', cancelled: 'Cancelled' };
-const CS_ORDER_STATUS_CLS = { delivered: 'ok', cancelled: 'bad', shipped: 'info', in_transit: 'info', processing: 'warn', confirmed: 'warn', pending_payment: 'muted' };
 
 export const CS_NAV = [
   ['Overview', [['dashboard', 'Dashboard', 'grid']]],
@@ -75,11 +73,11 @@ export function useCelebrityStore() {
 // instead of assuming `.products` is the only one.
 function extractProducts(s, raw) {
   for (const obj of [s, raw]) {
-    for (const key of ['products', 'curated_products', 'store_products', 'celebrity_store_products', 'items']) {
+    for (const key of ['products', 'curated_products', 'store_products', 'microstore_products', 'items']) {
       if (Array.isArray(obj?.[key])) return obj[key];
     }
   }
-  return [];
+  return null;
 }
 
 const productKeyOf = (p) => p.product_id ?? p.id;
@@ -89,42 +87,42 @@ export function CelebrityStoreProvider({ children }) {
   const [store, setStore] = useState(null);
   const [products, setProducts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
+  const refreshId = useRef(0);
 
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     setLoading(true);
     setError('');
+    setAnalyticsError('');
     try {
-      const [storeRes, analyticsRes] = await Promise.all([
-        myCelebrityStoreApi.get(),
-        myCelebrityStoreApi.analytics().catch(() => null),
-      ]);
-      const s = storeRes?.celebrity_store || storeRes;
+      myCelebrityStoreApi.analytics().then((result) => {
+        if (id === refreshId.current) setAnalytics(result?.analytics || result || null);
+      }).catch((error) => {
+        if (id === refreshId.current) setAnalyticsError(messageFrom(error));
+      });
+      const storeRes = await myCelebrityStoreApi.get();
+      if (id !== refreshId.current) return;
+      const s = storeRes?.microstore || storeRes;
       if (!s) {
         setNotFound(true);
         setStore(null);
       } else {
         setNotFound(false);
         setStore(s);
-        // Merge rather than replace: if the server's GET omits the relation
-        // (missing ?include, stale read replica, etc.) this must not wipe out
-        // products that were just optimistically added this session.
         const fetched = extractProducts(s, storeRes);
-        setProducts((prev) => {
-          const byKey = new Map(prev.map((p) => [productKeyOf(p), p]));
-          fetched.forEach((p) => byKey.set(productKeyOf(p), p));
-          return Array.from(byKey.values());
-        });
+        if (fetched) setProducts(fetched);
       }
-      setAnalytics(analyticsRes?.analytics || analyticsRes || null);
     } catch (e) {
-      setNotFound(true);
-      setStore(null);
-      setError(messageFrom(e, 'Could not load your Celebrity Store'));
+      if (id !== refreshId.current) return;
+      setNotFound(e?.status === 404);
+      if (e?.status === 404) setStore(null);
+      else setError(messageFrom(e));
     } finally {
-      setLoading(false);
+      if (id === refreshId.current) setLoading(false);
     }
   }, []);
 
@@ -142,7 +140,7 @@ export function CelebrityStoreProvider({ children }) {
 
   // Optimistic local mutators — update the UI immediately from what the
   // add/update/remove endpoints themselves return or imply, instead of
-  // depending on a follow-up GET /my-celebrity-store to echo the relation back
+  // depending on a follow-up GET /my-microstore to echo the relation back
   // correctly (see extractProducts above for why that can't be trusted alone).
   const addProductLocal = useCallback((item) => {
     setProducts((prev) => {
@@ -158,9 +156,13 @@ export function CelebrityStoreProvider({ children }) {
     setProducts((prev) => prev.filter((p) => productKeyOf(p) !== productId));
   }, []);
 
+  const updateStoreLocal = useCallback((updated) => {
+    setStore((current) => ({ ...current, ...updated }));
+  }, []);
+
   const value = useMemo(
-    () => ({ store, products, analytics, loading, notFound, error, refresh, addProductLocal, updateProductLocal, removeProductLocal }),
-    [store, products, analytics, loading, notFound, error, refresh, addProductLocal, updateProductLocal, removeProductLocal],
+    () => ({ store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
+    [store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
   );
 
   return <CelebrityStoreCtx.Provider value={value}>{children}</CelebrityStoreCtx.Provider>;
@@ -233,7 +235,7 @@ export function CelebrityStoreDashboardFrame({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, isAuthenticated, userResolved } = useStore();
-  const { store, loading, notFound } = useCelebrityStore();
+  const { store, loading, notFound, error, refresh } = useCelebrityStore();
   const [headerConfig, setHeaderConfig] = useState(null);
 
   useEffect(() => {
@@ -250,6 +252,8 @@ export function CelebrityStoreDashboardFrame({ children }) {
   if (!userResolved || !isAuthenticated || (loading && !store) || notFound) {
     return <CelebrityStoreDashboardSkeleton />;
   }
+
+  if (error && !store) return <div className="wrap panel"><p role="alert">{error}</p><button className="btn btn-ghost" onClick={refresh}>Retry</button></div>;
 
   const isActive = (key) => pathname === csPath(key);
   const current = CS_NAV.flatMap(([, items]) => items).find(([key]) => isActive(key));
@@ -350,347 +354,9 @@ export function ComingSoon({ title, desc, icon, bullets }) {
 }
 
 /* ---- Overview ---- */
-export function CSOverview() {
-  const { products, analytics } = useCelebrityStore();
-  const totalSales = analytics?.total_sales ?? analytics?.total_revenue ?? null;
-  const ordersCount = analytics?.orders_count ?? analytics?.total_orders ?? null;
-  const availableBalance = analytics?.available_balance ?? analytics?.balance ?? null;
-  const series = Array.isArray(analytics?.series) ? analytics.series : [];
-  const chartSlice = series.slice(-10);
-  const chartData = chartSlice.map((d) => Number(d.sales ?? d.revenue ?? d.total ?? 0));
-  const chartLabels = chartSlice.map((d) => String(d.date || '').slice(5));
+export function CSOverview() { return <StoreOverview api={myCelebrityStoreApi} dashboard={useCelebrityStore()} />; }
 
-  return (
-    <>
-      <div className="kpi-grid">
-        <Kpi ic="bag" tint="#0438B6" label="Products" val={String(products.length)} />
-        <Kpi ic="dollar" tint="#1F8A5B" label="Total sales" val={totalSales != null ? fn(Number(totalSales)) : 'Coming soon'} />
-        <Kpi ic="cart" tint="#F5A623" label="Orders" val={ordersCount != null ? String(ordersCount) : 'Coming soon'} />
-        <Kpi ic="wallet" tint="#7A5AE0" label="Available balance" val={availableBalance != null ? fn(Number(availableBalance)) : 'Coming soon'} />
-      </div>
-
-      <div className="panel">
-        <div className="panel-h"><h3>Sales overview</h3></div>
-        {chartData.some((v) => v > 0)
-          ? <BarChart data={chartData} labels={chartLabels} alt />
-          : <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>No sales data available yet — this will populate once your store has orders.</p>}
-      </div>
-
-      <div className="adm-row c2">
-        <ComingSoon title="Order status" />
-        <ComingSoon title="Top performing products" desc="Per-product sales ranking isn't available for Celebrity Stores yet." />
-      </div>
-
-      <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="panel-h" style={{ padding: '18px 20px 0' }}><h3>My products ({products.length})</h3></div>
-        {products.length === 0 ? (
-          <p className="muted" style={{ textAlign: 'center', padding: 28 }}>No products curated yet.</p>
-        ) : (
-          <div className="adm-table-wrap">
-            <table className="adm-table">
-              <thead><tr><th>Product</th><th>Status</th></tr></thead>
-              <tbody>
-                {products.slice(0, 5).map((p) => (
-                  <tr key={p.id || p.product_id}>
-                    <td><b>{p.custom_title || p.product?.name || p.name || `Product #${p.product_id || p.id}`}</b></td>
-                    <td><span className={'adm-pill ' + (p.is_pinned ? 'ok' : 'muted')}>{p.is_pinned ? 'Pinned' : 'Standard'}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
-
-/* ---- Products ---- */
-/* Mirrors Admin's "Add product" modal chrome (.adm-drawer-scrim/.adm-modal/
-   .adm-drawer-h/-body/-f) for visual consistency — but a Celebrity Store owner
-   curates from the existing live catalog rather than creating a new product
-   (myCelebrityStoreApi.addProduct only takes a product_id + note), so this is a
-   searchable picker over the real PRODUCTS catalog, not a creation form.
-
-   Supports picking several products at once: there's no bulk-create endpoint
-   (confirmed in lib/api.json — POST /my-celebrity-store/products only accepts
-   one product_id, mirroring MicroStore's), so "Add N products" just fires that
-   same call once per picked product in sequence, reporting a per-item toast if
-   any individual add fails instead of aborting the whole batch. Per-product
-   custom title/description only make sense for a single pick, so those fields
-   are hidden once more than one product is selected (the "pin to top" toggle
-   still applies to all of them, since pinning several at once is reasonable). */
-function AddProductModal({ excludeIds, onClose, onAdded }) {
-  // Subscribes this component to StoreProvider so it re-renders once the
-  // async catalog load (StoreProvider.loadCatalog) populates PRODUCTS — see
-  // lib/data.js's note on why this is a plain computation below, not a
-  // useMemo: PRODUCTS is a reassigned module-level binding, not state, so a
-  // memo keyed on search/excludeIds alone would stay stuck on whatever
-  // PRODUCTS looked like on this component's first render.
-  const { toast } = useStore();
-  const [search, setSearch] = useState('');
-  const [picked, setPicked] = useState([]); // array of full product objects, in pick order
-  const [title, setTitle] = useState('');
-  const [desc, setDesc] = useState('');
-  const [pinned, setPinned] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [addedCount, setAddedCount] = useState(0);
-
-  const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
-  const single = picked.length === 1 ? picked[0] : null;
-
-  const term = search.trim().toLowerCase();
-  const results = PRODUCTS
-    .filter((p) => !excludeIds.has(p.id))
-    .filter((p) => !term || p.name.toLowerCase().includes(term) || (p.brand || '').toLowerCase().includes(term))
-    .slice(0, 40);
-
-  const togglePick = (p) => {
-    setPicked((list) => (list.some((x) => x.id === p.id) ? list.filter((x) => x.id !== p.id) : [...list, p]));
-  };
-
-  const removePick = (id) => setPicked((list) => list.filter((x) => x.id !== id));
-
-  const resetSelection = () => {
-    setPicked([]);
-    setTitle('');
-    setDesc('');
-    setPinned(false);
-    setSearch('');
-  };
-
-  // Syncs the name/description editor fields to whichever single product is
-  // currently picked (they're hidden entirely once more than one is picked).
-  useEffect(() => {
-    if (single) { setTitle(single.name); setDesc(single.desc || ''); }
-    else { setTitle(''); setDesc(''); }
-  }, [single?.id]);
-
-  const addOne = async (p) => {
-    const body = single
-      ? {
-          product_id: p.id,
-          custom_title: title.trim() && title.trim() !== p.name ? title.trim() : undefined,
-          custom_description: desc.trim() || undefined,
-          is_pinned: pinned || undefined,
-        }
-      : { product_id: p.id, is_pinned: pinned || undefined };
-    const res = await myCelebrityStoreApi.addProduct(body);
-    // Use whatever the server actually returns for the new curated record if
-    // it looks like one; otherwise fall back to a client-built item so it
-    // shows up immediately regardless of what the response shape is.
-    const created = res?.celebrity_store_product || res?.product || res;
-    return (created && typeof created === 'object' && (created.product_id || created.id))
-      ? created
-      : { ...body, product: { id: p.id, name: p.name, price: p.price } };
-  };
-
-  // Adds every picked product (one request each — see the file-level note on
-  // why there's no bulk endpoint) and keeps the modal open afterwards so the
-  // owner can pick more straight away. excludeIds (from CSProducts) is
-  // recomputed from the live curated list on every refresh, so already-added
-  // products drop out of this picker's results automatically.
-  const confirm = async () => {
-    if (!picked.length) return;
-    setSaving(true);
-    let okCount = 0;
-    const failed = [];
-    for (const p of picked) {
-      try {
-        const item = await addOne(p);
-        onAdded(item);
-        okCount += 1;
-      } catch (e) {
-        failed.push({ name: p.name, message: messageFrom(e, 'Could not add this product') });
-      }
-    }
-    if (okCount > 0) {
-      toast(okCount === 1 ? `Added "${picked[0]?.name}" to your store` : `Added ${okCount} products to your store`);
-      setAddedCount((n) => n + okCount);
-    }
-    failed.forEach((f) => toast(`${f.name}: ${f.message}`, 'error'));
-    resetSelection();
-    setSaving(false);
-  };
-
-  return (
-    <>
-      <div className="adm-drawer-scrim" onClick={onClose} />
-      <div className="adm-modal adm-modal-lg" role="dialog" aria-modal="true" aria-label="Add product">
-        <div className="adm-drawer-h">
-          <div><h3>Add products to your Celebrity Store</h3><small className="muted">Base product, photo & variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small></div>
-          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
-        </div>
-        <div className="adm-drawer-body">
-          <div className="adm-prod-modal-grid">
-            <div className="adm-prod-modal-side">
-              <div className="adm-img-drop" style={{ cursor: 'default', height: 160 }}>
-                {single
-                  ? <div className="ms-thumb-fit" style={{ height: '100%' }}><Thumb product={single} src={REAL_IMG[single.id]} /></div>
-                  : picked.length > 1
-                    ? <span className="adm-img-empty"><Icon name="check" size={24} /><b>{picked.length} products selected</b><small>They&rsquo;ll all be added together</small></span>
-                    : <span className="adm-img-empty"><Icon name="package" size={24} /><b>No product selected</b><small>Pick one or more below</small></span>}
-              </div>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.4, display: 'flex', gap: 5, alignItems: 'flex-start' }}><Icon name="lock" size={12} style={{ marginTop: 2, flex: 'none' }} /> <span>Photo is managed by Limitra&rsquo;s catalog &mdash; there&rsquo;s no per-store photo upload.</span></p>
-
-              <label className="adm-field">
-                <span>Base product{picked.length > 1 ? `s (${picked.length} selected)` : ''}</span>
-                <input placeholder="Search by name or brand…" value={search} onChange={(e) => setSearch(e.target.value)} />
-              </label>
-
-              {picked.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 2 }}>
-                  {picked.map((p) => (
-                    <span key={p.id} className="adm-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {p.name}
-                      <button type="button" onClick={() => removePick(p.id)} aria-label={`Remove ${p.name}`} style={{ display: 'flex' }}><Icon name="close" size={11} /></button>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div style={{ maxHeight: 260, overflowY: 'auto', display: 'grid', gap: 6, border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: 6 }}>
-                {results.length === 0 ? (
-                  <p className="muted" style={{ textAlign: 'center', padding: 16, fontSize: 13 }}>No matching products.</p>
-                ) : results.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => togglePick(p)}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: 8, borderRadius: 'var(--r-sm)', textAlign: 'left',
-                      background: pickedIds.has(p.id) ? 'var(--primary-soft)' : 'var(--surface-2)',
-                      border: pickedIds.has(p.id) ? '1.5px solid var(--primary)' : '1.5px solid transparent',
-                    }}
-                  >
-                    <div className="ms-thumb-fit" style={{ width: 36, height: 36, flex: 'none', borderRadius: 'var(--r-sm)' }}><Thumb product={p} src={REAL_IMG[p.id]} /></div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <b style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</b>
-                      <span className="muted" style={{ fontSize: 12 }}>{p.brand} · {fn(Number(p.price || 0))}</span>
-                    </div>
-                    {pickedIds.has(p.id) && <Icon name="check" size={16} stroke={3} style={{ color: 'var(--primary)', flex: 'none' }} />}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="adm-prod-modal-main">
-              {picked.length > 1 ? (
-                <p className="muted" style={{ fontSize: 12.5 }}>Custom name &amp; description can only be set when adding one product at a time &mdash; edit them individually afterwards from your curated products list.</p>
-              ) : (
-                <>
-                  <label className="adm-field">
-                    <span>Product name</span>
-                    <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={!single} placeholder={single ? '' : 'Select a base product first'} />
-                    <small className="muted">Shown on your storefront in place of the catalog name.</small>
-                  </label>
-                  <label className="adm-field">
-                    <span>Description</span>
-                    <textarea rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} disabled={!single} placeholder={single ? 'Why you recommend it' : 'Select a base product first'} />
-                  </label>
-                </>
-              )}
-              <div className="row between" style={{ padding: '2px 0' }}>
-                <span style={{ fontSize: 13.5, fontWeight: 600 }}>Pin to the top of my storefront</span>
-                <button
-                  type="button"
-                  className={'toggle' + (pinned ? ' on' : '')}
-                  onClick={() => setPinned((p) => !p)}
-                  disabled={!picked.length}
-                  style={{ opacity: picked.length ? 1 : .5 }}
-                  role="switch"
-                  aria-checked={pinned}
-                  aria-label="Pin to top of storefront"
-                />
-              </div>
-
-              {picked.length <= 1 && (
-                <div className="adm-field" style={{ opacity: .65 }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                    Variations <Icon name="lock" size={11} /> <small className="muted" style={{ textTransform: 'none', fontWeight: 400, letterSpacing: 0 }}>not editable per Celebrity Store</small>
-                  </span>
-                  {single ? (
-                    single.variants?.length > 0 ? (
-                      <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
-                        {single.variants.map((v) => (
-                          <p key={v.name} className="muted" style={{ fontSize: 12.5, margin: 0, wordBreak: 'break-word' }}>
-                            <b style={{ color: 'var(--text)' }}>{v.name}:</b> {(v.options || []).map((o) => o.name || o).join(', ')}
-                          </p>
-                        ))}
-                      </div>
-                    ) : <p className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>This product has no variations.</p>
-                  ) : <p className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>Select a base product to see its variations.</p>}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="adm-drawer-f">
-          {addedCount > 0 && <span className="muted" style={{ fontSize: 12.5, marginRight: 'auto', alignSelf: 'center' }}>{addedCount} product{addedCount === 1 ? '' : 's'} added</span>}
-          <button className="adm-btn ghost" onClick={onClose}>{addedCount > 0 ? 'Done' : 'Cancel'}</button>
-          <button className="adm-btn primary" disabled={!picked.length || saving} onClick={confirm}>{saving ? 'Adding…' : `Add ${picked.length > 1 ? `${picked.length} products` : 'product'}`}</button>
-        </div>
-      </div>
-    </>
-  );
-}
-
-export function CSProducts() {
-  const { products, refresh, addProductLocal, updateProductLocal, removeProductLocal } = useCelebrityStore();
-  const [picker, setPicker] = useState(false);
-
-  const excludeIds = useMemo(() => new Set(products.map((p) => p.product_id || p.id)), [products]);
-
-  const togglePinned = async (p) => {
-    const key = p.product_id || p.id;
-    updateProductLocal(key, { is_pinned: !p.is_pinned });
-    await myCelebrityStoreApi.updateProduct(key, { is_pinned: !p.is_pinned }).catch(() => {});
-    refresh();
-  };
-
-  const removeProd = async (p) => {
-    const key = p.product_id || p.id;
-    removeProductLocal(key);
-    await myCelebrityStoreApi.removeProduct(key).catch(() => {});
-    refresh();
-  };
-
-  return (
-    <>
-      {picker && (
-        <AddProductModal
-          excludeIds={excludeIds}
-          onClose={() => setPicker(false)}
-          onAdded={(item) => { addProductLocal(item); refresh(); }}
-        />
-      )}
-
-      <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="panel-h" style={{ padding: '18px 20px 0' }}>
-          <h3>Curated products ({products.length})</h3>
-          <button className="adm-btn primary" onClick={() => setPicker(true)}><Icon name="plus" size={15} /> Add product</button>
-        </div>
-        <div className="adm-table-wrap">
-          <table className="adm-table">
-            <thead><tr><th>Product</th><th>Price</th><th>Pinned</th><th></th></tr></thead>
-            <tbody>
-              {products.length === 0 ? (
-                <tr><td colSpan={4} className="muted" style={{ textAlign: 'center', padding: 24 }}>No curated products yet.</td></tr>
-              ) : products.map((p) => (
-                <tr key={p.id || p.product_id}>
-                  <td><b>{p.custom_title || p.product?.name || p.name || `Product #${p.product_id || p.id}`}</b></td>
-                  <td>{fn(Number(p.product?.price || p.price || 0))}</td>
-                  <td><button className={'adm-pill ' + (p.is_pinned ? 'ok' : 'muted')} onClick={() => togglePinned(p)}>{p.is_pinned ? 'Pinned' : 'Standard'}</button></td>
-                  <td><div className="adm-rowact"><button className="del" title="Remove" onClick={() => removeProd(p)}><Icon name="trash" size={15} /></button></div></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </>
-  );
-}
+export function CSProducts() { return <StoreProducts api={myCelebrityStoreApi} dashboard={useCelebrityStore()} />; }
 
 /* ---- Storefront ---- */
 export function CSStorefront() {
@@ -909,11 +575,13 @@ function analyticsIcon(key) {
 const isIdField = (key) => /(^|[_\s])id$/i.test(key.trim());
 
 export function CSAnalytics() {
-  const { analytics } = useCelebrityStore();
+  const { analytics, analyticsError, refresh } = useCelebrityStore();
   const entries = analytics && typeof analytics === 'object'
-    ? Object.entries(analytics).filter(([k, v]) => (typeof v === 'number' || typeof v === 'string') && !isIdField(k))
+    ? Object.entries(analytics).filter(([k, v]) => typeof v === 'number' && !isIdField(k))
     : [];
 
+  if (analyticsError) return <p role="alert">{analyticsError} <button className="link-btn" onClick={refresh}>Retry</button></p>;
+  if (!analytics) return <p role="status">Loading analytics...</p>;
   if (entries.length === 0) {
     return <ComingSoon title="Analytics" desc="No analytics data is available for your Celebrity Store yet." />;
   }
@@ -980,60 +648,7 @@ export function CSPromotion() {
 }
 
 /* ---- Orders ---- */
-function normalizeStoreOrder(o) {
-  return {
-    raw: o,
-    id: pick(o, ['order_item_id', 'id', 'order_id'], '—'),
-    product: pick(o, ['product_name'], null) || pick(o.product || {}, ['name', 'title'], null) || `Product #${pick(o, ['product_id'], '—')}`,
-    customer: pick(o, ['customer_name', 'buyer_ref'], null) || pick(o.customer || o.user || {}, ['name'], 'Customer'),
-    qty: Number(pick(o, ['quantity', 'qty'], 1)),
-    total: Number(pick(o, ['total', 'amount', 'price', 'line_total'], 0)),
-    status: pick(o, ['order_status', 'status'], 'processing'),
-    date: pick(o, ['created_at', 'date', 'ordered_at'], null),
-  };
-}
-
-export function CSOrders() {
-  const { toast } = useStore();
-  const [items, setItems] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-
-  const load = useCallback(async () => {
-    try { setItems(unwrapList(await myCelebrityStoreApi.orders({ per_page: 100 })).map(normalizeStoreOrder)); }
-    catch (e) { toast(messageFrom(e, 'Could not load orders')); }
-    finally { setLoaded(true); }
-  }, [toast]);
-  useEffect(() => { load(); }, [load]);
-
-  const { shown, pagerProps } = usePager(items, '');
-  if (loaded && items.length === 0) {
-    return <ComingSoon title="Orders" icon="cart" desc="No orders for your Celebrity Store yet — they'll show up here once a customer buys one of your curated products." />;
-  }
-
-  return (
-    <div className="panel" style={{ padding: 0 }}>
-      <div className="adm-table-wrap">
-        <table className="adm-table">
-          <thead><tr><th>Product</th><th>Customer</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th></tr></thead>
-          <tbody>
-            {!loaded ? <tr><td colSpan={6} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((o) => (
-              <tr key={o.id}>
-                <td data-label="Product"><b>{o.product}</b></td>
-                <td data-label="Customer">{o.customer}</td>
-                <td data-label="Qty">{o.qty}</td>
-                <td data-label="Total"><b>{fn(o.total)}</b></td>
-                <td data-label="Status"><span className={'adm-pill ' + (CS_ORDER_STATUS_CLS[o.status] || 'muted')}>{CS_ORDER_STATUS_LABEL[o.status] || o.status}</span></td>
-                <td data-label="Date" className="muted">{fmtDate(o.date)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <Pager {...pagerProps} />
-      </div>
-
-    </div>
-  );
-}
+export function CSOrders() { return <StoreOrders api={myCelebrityStoreApi} storeLabel="Celebrity Store" />; }
 
 /* ---- Inventory (read-only — no stock-adjustment endpoint for Celebrity Stores) ---- */
 export function CSInventory() {
@@ -1218,84 +833,7 @@ export function CSEarnings() {
 }
 
 /* ---- Withdrawals ---- */
-export function CSWithdrawals() {
-  const { toast } = useStore();
-  const [items, setItems] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-  const [requesting, setRequesting] = useState(null);
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      setItems(unwrapList(await myCelebrityStoreApi.withdrawals({ per_page: 100 })).map((w) => ({
-        amount: Number(pick(w, ['amount'], 0)),
-        status: pick(w, ['status'], 'pending'),
-        date: pick(w, ['created_at', 'date'], null),
-      })));
-    } catch (e) { toast(messageFrom(e, 'Could not load withdrawals')); }
-    finally { setLoaded(true); }
-  }, [toast]);
-  useEffect(() => { load(); }, [load]);
-
-  const submitRequest = async () => {
-    const amount = Number(requesting?.amount);
-    if (!amount || amount <= 0) return;
-    setSaving(true);
-    try {
-      await myCelebrityStoreApi.requestWithdrawal({ amount });
-      toast('Withdrawal requested');
-      setRequesting(null);
-      await load();
-    } catch (e) { toast(messageFrom(e)); } finally { setSaving(false); }
-  };
-
-  const { shown, pagerProps } = usePager(items, '');
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <button className="adm-btn primary" onClick={() => setRequesting({ amount: '' })}><Icon name="plus" size={14} /> Request withdrawal</button>
-      </div>
-      {loaded && items.length === 0 ? (
-        <ComingSoon title="Withdrawals" icon="wallet" desc="No withdrawal requests yet." />
-      ) : (
-        <div className="panel" style={{ padding: 0 }}>
-          <div className="adm-table-wrap">
-            <table className="adm-table">
-              <thead><tr><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
-              <tbody>
-                {!loaded ? <tr><td colSpan={3} style={{ padding: 0 }}><SkeletonRows rows={4} /></td></tr> : shown.map((w, idx) => (
-                  <tr key={idx}>
-                    <td data-label="Amount"><b>{fn(w.amount)}</b></td>
-                    <td data-label="Status"><span className={'adm-pill ' + (w.status === 'paid' || w.status === 'approved' ? 'ok' : w.status === 'rejected' ? 'bad' : 'warn')}>{w.status}</span></td>
-                    <td data-label="Date" className="muted">{fmtDate(w.date)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pager {...pagerProps} />
-          </div>
-        </div>
-      )}
-
-      {requesting && (
-        <>
-          <div className="adm-drawer-scrim" onClick={() => setRequesting(null)} />
-          <div className="adm-modal" role="dialog" aria-label="Request withdrawal">
-            <div className="adm-drawer-h"><h3>Request withdrawal</h3><button className="adm-icon-btn" onClick={() => setRequesting(null)} aria-label="Close"><Icon name="close" size={20} /></button></div>
-            <div className="adm-drawer-body">
-              <label className="adm-field"><span>Amount (₦)</span><input type="number" min="1" value={requesting.amount} onChange={(e) => setRequesting((c) => ({ ...c, amount: e.target.value }))} placeholder="e.g. 20000" autoFocus /></label>
-            </div>
-            <div className="adm-drawer-f">
-              <button className="adm-btn ghost" onClick={() => setRequesting(null)}>Cancel</button>
-              <button className="adm-btn primary" disabled={!requesting.amount || saving} onClick={submitRequest}>{saving ? 'Submitting…' : 'Request withdrawal'}</button>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
+export function CSWithdrawals() { return <StoreWithdrawals api={myCelebrityStoreApi} storeLabel="Celebrity Store" />; }
 
 /* ---- Transactions (read-only ledger) ---- */
 export function CSTransactions() {

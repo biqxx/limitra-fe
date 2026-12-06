@@ -10,7 +10,7 @@ import { naira, byId, unitPriceOf } from '@/lib/data';
 import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
-import { storeSourceForCart, storeAttributionSession } from '@/lib/storeAttribution';
+import { storeSourcesForCart, storeAttributionSession } from '@/lib/storeAttribution';
 
 // Real payment_method values the backend accepts (POST /checkout/quote) — the
 // UI's own radio values (card/transfer) map to these at submit time.
@@ -299,6 +299,7 @@ export function CheckoutPage() {
   const [email, setEmail] = useState(user?.email || '');
   useEffect(() => { if (user?.email) setEmail(e => e || user.email); }, [user]);
   const [method, setMethod] = useState(null);
+  const [deliveryRetry, setDeliveryRetry] = useState(0);
   const [deliveryOptions, setDeliveryOptions] = useState([]);
   const [deliveryLoading, setDeliveryLoading] = useState(false);
   const [deliveryError, setDeliveryError] = useState('');
@@ -314,8 +315,10 @@ export function CheckoutPage() {
   const [errs, setErrs] = useState({});
 
   const activeAddr = addresses.find(a => a.id === selAddr);
-  const selectedOption = deliveryOptions.find(o => o.value === method);
-  const isPickupMode = !!selectedOption?.isPickup;
+  const selectedOption = deliveryOptions.find(o => o.value === method && !o.disabled);
+  const isGigPickup = selectedOption?.carrier === 'gig' && selectedOption.pickupType === 1;
+  const isPickupMode = isGigPickup || !!selectedOption?.isPickup;
+  const needsPickupLocation = isPickupMode && !isGigPickup;
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [step]);
 
@@ -341,6 +344,7 @@ export function CheckoutPage() {
     let cancelled = false;
     (async () => {
       setDeliveryLoading(true);
+      setDeliveryOptions([]);
       setDeliveryError('');
       try {
         const res = await deliveryApi.options({
@@ -358,10 +362,17 @@ export function CheckoutPage() {
         // deeper — flatten those into a plain list of methods.
         if (list.length && list.every(x => Array.isArray(x?.methods))) list = list.flatMap(z => z.methods);
         const normalized = list.map(o => {
-          const label = o.name ?? o.label ?? o.title ?? 'Delivery option';
+          const code = String(o.code ?? o.method ?? o.slug ?? o.key ?? o.id ?? o.name ?? '');
+          const pickupType = o.pickup_type == null ? null : Number(o.pickup_type);
+          const name = o.name ?? o.label ?? o.title ?? 'Delivery option';
+          const label = o.carrier === 'gig' && pickupType != null
+            ? name + (pickupType === 1 ? ' - Service centre pickup' : ' - Home delivery') : name;
           return {
-            value: String(o.code ?? o.method ?? o.slug ?? o.key ?? o.id ?? o.name ?? ''),
+            code,
+            value: code && (pickupType == null ? code : code + ':' + pickupType),
             label,
+            carrier: o.carrier,
+            pickupType,
             sub: o.description ?? o.eta ?? o.duration ?? o.delivery_time ?? '',
             fee: Number(o.fee ?? o.price ?? o.amount ?? o.cost ?? 0),
             disabled: o.available === false || o.is_available === false || !!o.disabled,
@@ -369,27 +380,32 @@ export function CheckoutPage() {
             // method — inferred from its own type/flag fields or, failing that,
             // its label text, since "pickup" methods need a location picked from
             // GET /pickup-locations rather than just being delivered.
-            isPickup: !!(o.type === 'pickup' || o.requires_pickup_location || o.is_pickup || /pickup|collect/i.test(label)),
+            isPickup: o.carrier === 'gig' && pickupType != null ? pickupType === 1
+              : !!(o.type === 'pickup' || o.requires_pickup_location || o.is_pickup || /pickup|collect/i.test(label)),
           };
         }).filter(o => o.value);
         if (cancelled) return;
         if (normalized.length === 0) console.warn('[delivery] GET /delivery/options returned no usable options — raw response:', res);
         setDeliveryOptions(normalized);
         setMethod(prev => {
-          if (prev && normalized.some(o => o.value === prev)) return prev;
-          return (normalized.find(o => !o.disabled) || normalized[0])?.value ?? null;
+          if (prev && normalized.some(o => o.value === prev && !o.disabled)) return prev;
+          return normalized.find(o => !o.disabled)?.value ?? null;
         });
       } catch (e) {
-        if (!cancelled) setDeliveryError(messageFrom(e));
+        if (!cancelled) {
+          setDeliveryOptions([]);
+          setMethod(null);
+          setDeliveryError(messageFrom(e));
+        }
       } finally {
         if (!cancelled) setDeliveryLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [cartId, selAddr, activeAddr?.country, activeAddr?.state, activeAddr?.city]);
+  }, [cartId, selAddr, activeAddr?.country, activeAddr?.state, activeAddr?.city, activeAddr?.gig_station_id, activeAddr?.gig_service_centre_id, activeAddr?.latitude, activeAddr?.longitude, activeAddr?.redstar_city_code, activeAddr?.redstar_town_id, deliveryRetry]);
 
   useEffect(() => {
-    if (!isPickupMode) return;
+    if (!needsPickupLocation) return;
     let cancelled = false;
     (async () => {
       setPickupLoading(true);
@@ -415,7 +431,7 @@ export function CheckoutPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [isPickupMode]);
+  }, [needsPickupLocation, activeAddr?.gig_station_id]);
 
   // Returning from a payment gateway's hosted page (card/bank_transfer
   // redirect via `callback_url`). The exact query param a gateway appends
@@ -473,8 +489,8 @@ export function CheckoutPage() {
     const e = {};
     if (!activeAddr) e.addr = 'Select or add a delivery address';
     if (!/^\S+@\S+\.\S+$/.test(email)) e.email = 'Enter a valid email';
-    if (!method) e.method = 'Select a delivery method';
-    if (isPickupMode && !selectedPickup) e.pickup = 'Select a pickup location';
+    if (deliveryLoading || !selectedOption) e.method = 'Select an available delivery method';
+    if (needsPickupLocation && !selectedPickup) e.pickup = 'Select a pickup location';
     setErrs(e); return Object.keys(e).length === 0;
   };
 
@@ -509,7 +525,7 @@ export function CheckoutPage() {
   }
 
   async function retryOrderPayment() {
-    if (placing) return;
+    if (placing || deliveryLoading || !selectedOption) return;
     setPlacing(true);
     try {
       await payOrder(await ordersApi.get(orderId));
@@ -521,7 +537,7 @@ export function CheckoutPage() {
   }
 
   const placeOrder = async () => {
-    if (placing) return;
+    if (placing || deliveryLoading || !selectedOption) return;
     setPlacing(true);
     setPlaceError('');
     const apiMethod = PAYMENT_METHOD_API[payMethod];
@@ -534,8 +550,9 @@ export function CheckoutPage() {
       const quote = await checkoutApi.quote({
         cart_id: cartId,
         address_id: selAddr,
-        delivery_method: method,
-        pickup_location_id: isPickupMode ? selectedPickup || undefined : undefined,
+        delivery_method: selectedOption.code,
+        pickup_type: selectedOption?.carrier === 'gig' ? selectedOption.pickupType : undefined,
+        pickup_location_id: needsPickupLocation ? selectedPickup || undefined : undefined,
         payment_method: apiMethod,
         promotion_code: promo?.code || undefined,
         use_wallet_credit: useCredit || undefined,
@@ -545,7 +562,7 @@ export function CheckoutPage() {
         quote_id: quoteId,
         payment_method: apiMethod,
         contact_email: email,
-        microstore_slug: storeSourceForCart(cart),
+        microstore_sources: storeSourcesForCart(cart),
         microstore_session_id: storeAttributionSession(),
       }, idemKey);
       if (!order?.id) throw new Error('The order response is missing its identifier.');
@@ -611,13 +628,14 @@ export function CheckoutPage() {
               {deliveryError && (
                 <div className="co-note" style={{ color: 'var(--danger)', marginBottom: 10 }}>
                   <Icon name="info" size={17} />{deliveryError}
+                  <button type="button" className="link-btn" onClick={() => setDeliveryRetry((attempt) => attempt + 1)}>Retry</button>
                 </div>
               )}
-              {activeAddr && !deliveryOptions.length && !activeAddr.gig_station_id && !deliveryLoading ? (
+              {activeAddr && !deliveryOptions.length && !activeAddr.gig_station_id && !(activeAddr.redstar_city_code && activeAddr.redstar_town_id) && !deliveryLoading && !deliveryError ? (
                 <div className="co-note" style={{ marginBottom: 10 }}>
                   <Icon name="info" size={17} />
-                  <span>This saved address needs a GIG Logistics station before shipping can be calculated.</span>
-                  <button type="button" className="link-btn" onClick={() => setAddrModal(activeAddr)} style={{ marginLeft: 8 }}>Update address</button>
+                  <span>Update this saved address with a supported delivery location.</span>
+                  <button type="button" className="link-btn" onClick={() => setAddrModal('edit-' + activeAddr.id)} style={{ marginLeft: 8 }}>Update address</button>
                 </div>
               ) : deliveryOptions.length === 0 && !deliveryLoading ? (
                 <p className="muted">No delivery options are available for this address.</p>
@@ -634,7 +652,7 @@ export function CheckoutPage() {
                 </div>
               )}
 
-              {isPickupMode && (
+              {needsPickupLocation && (
                 <div style={{ marginTop: 16 }}>
                   <h4 className="co-sub">Pickup location</h4>
                   {errs.pickup && <span className="err-msg" style={{ marginBottom: 10, display: 'block' }}>{errs.pickup}</span>}
@@ -704,7 +722,8 @@ export function CheckoutPage() {
                 <div className="rb-head"><span><Icon name="location" size={16} /> Delivery to</span><button className="link-btn" onClick={() => setStep(0)}>Edit</button></div>
                 {activeAddr && <p><b>{activeAddr.recipient_name || (activeAddr.type === 'billing' ? 'Billing address' : 'Delivery address')}</b>{activeAddr.phone && <> · {activeAddr.phone}</>}<br />{[activeAddr.line1 ?? activeAddr.address_line_1, activeAddr.line2 ?? activeAddr.address_line_2].filter(Boolean).join(', ')}, {activeAddr.city}{activeAddr.state ? ', ' + activeAddr.state : ''}<br />{email}</p>}
                 <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>{methodLabel}</div>
-                {isPickupMode && (() => { const p = pickupLocations.find(l => l.id === selectedPickup); return p ? <div className="muted" style={{ fontSize: 13 }}>Pickup at: <b>{p.name}</b>{p.address ? ` — ${p.address}` : ''}</div> : null; })()}
+                {isGigPickup && <div className="muted" style={{ fontSize: 13 }}>Pickup at your saved GIG service centre</div>}
+                {needsPickupLocation && (() => { const p = pickupLocations.find(l => l.id === selectedPickup); return p ? <div className="muted" style={{ fontSize: 13 }}>Pickup at: <b>{p.name}</b>{p.address ? ` — ${p.address}` : ''}</div> : null; })()}
               </div>
               <div className="review-block">
                 <div className="rb-head"><span><Icon name="card" size={16} /> Payment</span><button className="link-btn" onClick={() => setStep(1)}>Edit</button></div>
@@ -746,8 +765,8 @@ export function CheckoutPage() {
           <div className="co-nav">
             <button className="btn btn-ghost" onClick={() => step === 0 ? go('cart') : setStep(s => s - 1)}><Icon name="chevleft" size={16} /> {step === 0 ? 'Back to cart' : 'Back'}</button>
             {step < 2
-              ? <button className="btn btn-primary btn-lg" onClick={next}>Continue <Icon name="arrowr" size={17} /></button>
-              : <button className="btn btn-accent btn-lg" disabled={placing} onClick={placeOrder}><Icon name="lock" size={17} /> {placing ? 'Placing order…' : 'Place order'}</button>}
+              ? <button className="btn btn-primary btn-lg" disabled={deliveryLoading} onClick={next}>Continue <Icon name="arrowr" size={17} /></button>
+              : <button className="btn btn-accent btn-lg" disabled={placing || deliveryLoading || !selectedOption} onClick={placeOrder}><Icon name="lock" size={17} /> {placing ? 'Placing order…' : 'Place order'}</button>}
           </div>
         </div>
 

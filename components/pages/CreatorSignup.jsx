@@ -5,7 +5,7 @@
    signup -> verify-email -> apply/create automatically, so joining a program
    never requires setting up a plain customer account first. */
 import { usePageCopy } from '@/lib/usePageCopy';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { OtpInput } from '@/components/pages/AuthPage';
@@ -120,7 +120,11 @@ export function CreatorSignupPage({ program }) {
     },
   };
 
-  const { go, toast } = useStore();
+  const { go, toast, isAuthenticated, userResolved, hasMicrostore, hasCelebrityStore } = useStore();
+  const isStoreApplication = program === 'microstore' || program === 'celebrity';
+  const existingApplicant = isStoreApplication && isAuthenticated;
+  const alreadyOwnsStore = program === 'celebrity' ? hasCelebrityStore : hasMicrostore;
+  const draftKey = `limitra.${program}.application`;
   const cfg = PROGRAMS[program];
   const [step, setStep] = useState('form'); // form -> otp -> success
   const [f, setF] = useState(() => ({
@@ -135,15 +139,38 @@ export function CreatorSignupPage({ program }) {
   const [loading, setLoading] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
+  useEffect(() => {
+    if (!isStoreApplication) return;
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
+      if (draft) setF((fields) => ({ ...fields, ...draft }));
+    } catch {}
+  }, [draftKey, isStoreApplication]);
+
+  const saveApplication = () => {
+    if (!isStoreApplication) return;
+    try {
+      const { storeName, tagline, bio, socialHandles, estimatedFollowers } = f;
+      sessionStorage.setItem(draftKey, JSON.stringify({ storeName, tagline, bio, socialHandles, estimatedFollowers }));
+    } catch {}
+  };
+
+  const submitApplication = async () => {
+    await cfg.submit(f);
+    if (isStoreApplication) {
+      try { sessionStorage.removeItem(draftKey); sessionStorage.removeItem('limitra.store.application.resume'); } catch {}
+    }
+  };
+
   const set = (key, v) => setF((s) => ({ ...s, [key]: v }));
 
   const submitForm = async (e) => {
     e.preventDefault();
     const er = {};
-    if (!f.name.trim()) er.name = 'Enter your full name';
-    if (!/^\S+@\S+\.\S+$/.test(f.email)) er.email = 'Enter a valid email';
-    if (f.password.length < 6) er.password = 'At least 6 characters';
-    if (f.confirm !== f.password) er.confirm = 'Passwords don’t match';
+    if (!existingApplicant && !f.name.trim()) er.name = 'Enter your full name';
+    if (!existingApplicant && !/^\S+@\S+\.\S+$/.test(f.email)) er.email = 'Enter a valid email';
+    if (!existingApplicant && f.password.length < 8) er.password = 'At least 8 characters';
+    if (!existingApplicant && f.confirm !== f.password) er.confirm = 'Passwords don’t match';
     cfg.details.forEach((d) => { if (!d.optional && !String(f[d.key] || '').trim()) er[d.key] = 'Required'; });
     setErrs(er);
     setFormError('');
@@ -151,6 +178,12 @@ export function CreatorSignupPage({ program }) {
 
     setLoading(true);
     try {
+      if (existingApplicant) {
+        await submitApplication();
+        setStep('success');
+        return;
+      }
+      saveApplication();
       await authApi.signup({
         name: f.name.trim(),
         email: f.email.trim(),
@@ -162,7 +195,7 @@ export function CreatorSignupPage({ program }) {
       setStep('otp');
     } catch (err) {
       const fe = err instanceof ApiError && err.status === 422 ? fieldErrorsFrom(err) : {};
-      if (Object.keys(fe).length) {
+      if (!existingApplicant && Object.keys(fe).some((key) => ['name', 'email', 'password', 'password_confirmation'].includes(key))) {
         setErrs({ name: fe.name, email: fe.email, password: fe.password, confirm: fe.password_confirmation });
       } else {
         setFormError(messageFrom(err));
@@ -189,7 +222,7 @@ export function CreatorSignupPage({ program }) {
       }
       if (cfg.submit) {
         try {
-          await cfg.submit(f);
+          await submitApplication();
           setSubmitError('');
         } catch (err) {
           setSubmitError(messageFrom(err, `We couldn’t set up your ${cfg.label} account.`));
@@ -213,7 +246,7 @@ export function CreatorSignupPage({ program }) {
     if (!cfg.submit) return;
     setLoading(true);
     try {
-      await cfg.submit(f);
+      await submitApplication();
       setSubmitError('');
       toast(`${cfg.label} account set up!`);
     } catch (err) {
@@ -238,23 +271,28 @@ export function CreatorSignupPage({ program }) {
             </div>
           )}
 
-          {step === 'form' && (
+          {step === 'form' && existingApplicant && alreadyOwnsStore && (
+            <button className="btn btn-primary" onClick={() => go(program === 'celebrity' ? 'celebrityStoreDashboard' : 'microstoreDashboard')}>Open your dashboard</button>
+          )}
+          {step === 'form' && !(existingApplicant && alreadyOwnsStore) && (
             <form className="aff-form card" onSubmit={submitForm}>
               <FormAlert>{formError}</FormAlert>
               <div className="form-grid">
+                {!existingApplicant && <>
                 <Field def={{ key: 'name', label: 'Full name', placeholder: 'Lucy Limitra' }} value={f.name} onChange={(v) => set('name', v)} err={errs.name} />
                 <Field def={{ key: 'email', label: 'Email address', placeholder: 'you@email.com' }} value={f.email} onChange={(v) => set('email', v)} err={errs.email} />
                 <Field def={{ key: 'password', label: 'Password', placeholder: '••••••••' }} value={f.password} onChange={(v) => set('password', v)} err={errs.password} />
                 <Field def={{ key: 'confirm', label: 'Confirm password', placeholder: '••••••••' }} value={f.confirm} onChange={(v) => set('confirm', v)} err={errs.confirm} />
+                </>}
                 {cfg.details.map((d) => (
                   <Field key={d.key} def={d} value={f[d.key]} onChange={(v) => set(d.key, v)} err={errs[d.key]} />
                 ))}
                 {program !== 'affiliate' && <StoreAudienceFields form={f} onChange={set} />}
               </div>
-              <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={loading} style={{ marginTop: 18 }}>
-                {loading ? <span className="auth-spin" /> : <>{copy("create-my") + " "}{cfg.label}{" " + copy("account") + " "}<Icon name="arrowr" size={18} /></>}
+              <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={loading || (isStoreApplication && !userResolved)} style={{ marginTop: 18 }}>
+                {loading ? <span className="auth-spin" /> : existingApplicant ? 'Submit application' : <>{copy("create-my") + " "}{cfg.label}{" " + copy("account") + " "}<Icon name="arrowr" size={18} /></>}
               </button>
-              <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>{copy("already-have-a-limitra-account") + " "}<a className="link-btn" onClick={() => go('auth', 'signin')}>{copy("sign-in")}</a>{" " + copy("instead")}</p>
+              {!existingApplicant && <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 12 }}>{copy("already-have-a-limitra-account") + " "}<a className="link-btn" onClick={() => { saveApplication(); if (isStoreApplication) { try { sessionStorage.setItem('limitra.store.application.resume', program); } catch {} } go('auth', 'signin'); }}>{copy("sign-in")}</a>{" " + copy("instead")}</p>}
             </form>
           )}
 

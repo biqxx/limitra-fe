@@ -66,6 +66,66 @@ function SocialReview({ store, canManage, busy, onClose, onDecision }) {
   );
 }
 
+function WithdrawalQueue({ api }) {
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState('pending');
+  const [result, setResult] = useState(null);
+  const [decision, setDecision] = useState(null);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const load = useCallback(async () => {
+    setError('');
+    setResult(null);
+    try { setResult(await api.withdrawals({ page, status, per_page: 20 })); }
+    catch (error) { setError(messageFrom(error)); }
+  }, [api, page, status]);
+  useEffect(() => { load(); }, [load]);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (saving || !decision) return;
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setSaving(true);
+    setError('');
+    try {
+      await api.updateWithdrawal(decision.id, { status: decision.status, ...fields });
+      setDecision(null);
+      if (page === 1) await load();
+      else setPage(1);
+    } catch (error) { setError(messageFrom(error)); }
+    finally { setSaving(false); }
+  };
+  return <section className="panel">
+    <div className="panel-h"><h3>Withdrawal requests</h3>
+      <select aria-label="Withdrawal status" className="input" value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}>
+        <option value="">All statuses</option>
+        {['pending', 'approved', 'rejected', 'paid'].map((item) => <option key={item} value={item}>{item}</option>)}
+      </select>
+    </div>
+    {error && <p role="alert">{error} {!decision && <button className="link-btn" onClick={load}>Retry</button>}</p>}
+    {!result && !error && <p role="status">Loading withdrawal requests...</p>}
+    {result && <div className="adm-table-wrap"><table className="adm-table">
+      <thead><tr><th>Store</th><th>Request</th><th>Amount</th><th>Bank details</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{result.items.length ? result.items.map((item) => <tr key={item.id}>
+        <td>{item.microstore?.name}</td><td>{item.reference}</td>
+        <td>{Number(item.amount).toLocaleString('en-NG', { style: 'currency', currency: item.currency || 'NGN' })}</td>
+        <td>{item.payout_details?.bank_name}<br />{item.payout_details?.account_number}<br />{item.payout_details?.account_name}</td>
+        <td>{item.status}{item.payout_reference && <><br />{item.payout_reference}</>}</td>
+        <td>{item.status === 'pending' && <button className="adm-btn ghost" onClick={() => setDecision({ ...item, status: 'approved' })}>Approve</button>}
+          {item.status === 'approved' && <button className="adm-btn ghost" onClick={() => setDecision({ ...item, status: 'paid' })}>Mark paid</button>}
+          {['pending', 'approved'].includes(item.status) && <button className="adm-btn ghost" onClick={() => setDecision({ ...item, status: 'rejected' })}>Reject</button>}</td>
+      </tr>) : <tr><td colSpan={6}>No withdrawal requests found.</td></tr>}</tbody>
+    </table></div>}
+    {result && <Pager page={page} pages={result.pagination.last_page} total={result.pagination.total} perPage={20} onPage={setPage} />}
+    {decision && <form className="panel" key={decision.id + decision.status} onSubmit={submit}>
+      <h4>Confirm {decision.status} for {decision.reference}</h4>
+      {decision.status === 'paid' && <label className="adm-field">Bank transfer reference<input name="payout_reference" maxLength={100} required /></label>}
+      {decision.status === 'rejected' && <label className="adm-field">Rejection reason<textarea name="reason" maxLength={500} required /></label>}
+      <button type="button" className="adm-btn ghost" disabled={saving} onClick={() => setDecision(null)}>Cancel</button>
+      <button type="submit" className="adm-btn primary" disabled={saving}>{saving ? 'Saving...' : 'Confirm'}</button>
+    </form>}
+  </section>;
+}
+
 function StoreConsole({ celebrity = false }) {
   const { user } = useStore();
   const api = celebrity ? adminCelebrityStoresApi : adminMicrostoresApi;
@@ -78,6 +138,7 @@ function StoreConsole({ celebrity = false }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [review, setReview] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [showWithdrawals, setShowWithdrawals] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -153,9 +214,11 @@ function StoreConsole({ celebrity = false }) {
         title={celebrity ? "Celebrity Stores" : "MicroStores"}
         sub="Moderate creator storefronts, featured placements, and store status."
       >
+        {canManage && <button className="adm-btn ghost" onClick={() => setShowWithdrawals((visible) => !visible)}>{showWithdrawals ? 'Hide withdrawals' : 'Review withdrawals'}</button>}
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
 
+      {canManage && showWithdrawals && <WithdrawalQueue api={api} />}
       <div className="kpi-grid">
         <Kpi ic="store" tint="#0438B6" label="Total stores" val={loaded ? stores.length : '—'} delta="" up />
         <Kpi ic="check" tint="#1F8A5B" label="Approved / Active" val={loaded ? activeCount : '—'} delta="" up />

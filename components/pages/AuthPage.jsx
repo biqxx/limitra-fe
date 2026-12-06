@@ -107,6 +107,7 @@ export function AuthPage({ mode = 'signin' }) {
   // Admin/affiliate are flagged on the user object itself; a MicroStore isn't
   // (there's no role or flag for it — see lib/api/endpoints.js's myMicrostoreApi
   // comment), so the only way to know is to ask the backend directly.
+  const applicationResume = useRef(null);
   const routeAfterAuth = async (signedIn) => {
     if (hasAnyAdminAccess(signedIn)) {
       const dest = firstPermittedAdminPath(signedIn);
@@ -114,6 +115,15 @@ export function AuthPage({ mode = 'signin' }) {
       go('admin');
       return;
     }
+    try {
+      const program = applicationResume.current ?? sessionStorage.getItem('limitra.store.application.resume');
+      if (program === 'microstore' || program === 'celebrity') {
+        applicationResume.current = program;
+        sessionStorage.removeItem('limitra.store.application.resume');
+        go(program === 'celebrity' ? 'becomeCelebrity' : 'startMicrostore');
+        return;
+      }
+    } catch {}
     if (hasAffiliateAccess(signedIn)) { go('affiliateDashboard'); return; }
     try {
       const res = await myMicrostoreApi.get();

@@ -11,8 +11,7 @@
    earnings/withdrawals/transactions) but, like everything else undocumented
    in this app, with no published field names — every normalizer below reads
    defensively and degrades to an empty state rather than fabricating data.
-   Order Status / Top Performing Products on the Overview page still have no
-   dedicated endpoint, so those stay ComingSoon panels. */
+   The overview uses the analytics endpoint for sales and the earnings endpoint for balance. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
@@ -79,7 +78,7 @@ function extractProducts(s, raw) {
       if (Array.isArray(obj?.[key])) return obj[key];
     }
   }
-  return [];
+  return null;
 }
 
 const productKeyOf = (p) => p.product_id ?? p.id;
@@ -89,6 +88,7 @@ export function MicrostoreProvider({ children }) {
   const [store, setStore] = useState(null);
   const [products, setProducts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
@@ -98,10 +98,13 @@ export function MicrostoreProvider({ children }) {
     const id = ++refreshId.current;
     setLoading(true);
     setError('');
+    setAnalyticsError('');
     try {
       myMicrostoreApi.analytics().then((result) => {
         if (id === refreshId.current) setAnalytics(result?.analytics || result || null);
-      }).catch(() => {});
+      }).catch((error) => {
+        if (id === refreshId.current) setAnalyticsError(messageFrom(error));
+      });
       const storeRes = await myMicrostoreApi.get();
       if (id !== refreshId.current) return;
       const s = storeRes?.microstore || storeRes;
@@ -111,21 +114,14 @@ export function MicrostoreProvider({ children }) {
       } else {
         setNotFound(false);
         setStore(s);
-        // Merge rather than replace: if the server's GET omits the relation
-        // (missing ?include, stale read replica, etc.) this must not wipe out
-        // products that were just optimistically added this session.
         const fetched = extractProducts(s, storeRes);
-        setProducts((prev) => {
-          const byKey = new Map(prev.map((p) => [productKeyOf(p), p]));
-          fetched.forEach((p) => byKey.set(productKeyOf(p), p));
-          return Array.from(byKey.values());
-        });
+        if (fetched) setProducts(fetched);
       }
     } catch (e) {
       if (id !== refreshId.current) return;
-      setNotFound(true);
-      setStore(null);
-      setError(messageFrom(e, 'Could not load your MicroStore'));
+      setNotFound(e?.status === 404);
+      if (e?.status === 404) setStore(null);
+      else setError(messageFrom(e));
     } finally {
       if (id === refreshId.current) setLoading(false);
     }
@@ -166,8 +162,8 @@ export function MicrostoreProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ store, products, analytics, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
-    [store, products, analytics, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
+    () => ({ store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
+    [store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
   );
 
   return <MicrostoreCtx.Provider value={value}>{children}</MicrostoreCtx.Provider>;
@@ -240,7 +236,7 @@ export function MicrostoreDashboardFrame({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, isAuthenticated, userResolved } = useStore();
-  const { store, loading, notFound } = useMicrostore();
+  const { store, loading, notFound, error, refresh } = useMicrostore();
   const [headerConfig, setHeaderConfig] = useState(null);
 
   useEffect(() => {
@@ -257,6 +253,8 @@ export function MicrostoreDashboardFrame({ children }) {
   if (!userResolved || !isAuthenticated || (loading && !store) || notFound) {
     return <MicrostoreDashboardSkeleton />;
   }
+
+  if (error && !store) return <div className="wrap panel"><p role="alert">{error}</p><button className="btn btn-ghost" onClick={refresh}>Retry</button></div>;
 
   const isActive = (key) => pathname === msPath(key);
   const current = MS_NAV.flatMap(([, items]) => items).find(([key]) => isActive(key));
@@ -357,13 +355,24 @@ export function ComingSoon({ title, desc, icon, bullets }) {
 }
 
 /* ---- Overview ---- */
-export function MSOverview() {
-  const { products, analytics } = useMicrostore();
+export function MSOverview() { return <StoreOverview api={myMicrostoreApi} dashboard={useMicrostore()} />; }
+
+export function StoreOverview({ api, dashboard }) {
+  const { products, analytics, analyticsError, refresh } = dashboard;
+  const [balance, setBalance] = useState({ loading: true });
+  useEffect(() => {
+    let active = true;
+    api.earnings().then((result) => {
+      if (active) setBalance({ value: result?.available_balance });
+    }).catch((error) => {
+      if (active) setBalance({ error: messageFrom(error) });
+    });
+    return () => { active = false; };
+  }, [api]);
   const totalSales = analytics?.total_sales ?? analytics?.total_revenue ?? null;
   const ordersCount = analytics?.orders_count ?? analytics?.total_orders ?? null;
-  const availableBalance = analytics?.available_balance ?? analytics?.balance ?? null;
   const series = Array.isArray(analytics?.series) ? analytics.series : [];
-  const chartSlice = series.slice(-10);
+  const chartSlice = series;
   const chartData = chartSlice.map((d) => Number(d.sales ?? d.revenue ?? d.total ?? 0));
   const chartLabels = chartSlice.map((d) => String(d.date || '').slice(5));
 
@@ -371,21 +380,35 @@ export function MSOverview() {
     <>
       <div className="kpi-grid">
         <Kpi ic="bag" tint="#0438B6" label="Products" val={String(products.length)} />
-        <Kpi ic="dollar" tint="#1F8A5B" label="Total sales" val={totalSales != null ? fn(Number(totalSales)) : 'Coming soon'} />
-        <Kpi ic="cart" tint="#F5A623" label="Orders" val={ordersCount != null ? String(ordersCount) : 'Coming soon'} />
-        <Kpi ic="wallet" tint="#7A5AE0" label="Available balance" val={availableBalance != null ? fn(Number(availableBalance)) : 'Coming soon'} />
+        <Kpi ic="dollar" tint="#1F8A5B" label="Sales after returns" val={totalSales != null ? fn(Number(totalSales)) : analyticsError ? 'Unavailable' : 'Loading…'} />
+        <Kpi ic="cart" tint="#F5A623" label="Orders" val={ordersCount != null ? String(ordersCount) : analyticsError ? 'Unavailable' : 'Loading…'} />
+        <Kpi ic="wallet" tint="#7A5AE0" label="Available balance" val={balance.loading ? 'Loading…' : balance.value != null ? fn(Number(balance.value)) : 'Unavailable'} />
       </div>
 
       <div className="panel">
-        <div className="panel-h"><h3>Sales overview</h3></div>
+        <div className="panel-h"><h3>Sales after returns over the last 30 days</h3></div>
+        {analyticsError && <p role="alert">{analyticsError} <button className="link-btn" onClick={refresh}>Retry</button></p>}
+        {balance.error && <p role="alert">{balance.error}</p>}
         {chartData.some((v) => v > 0)
           ? <BarChart data={chartData} labels={chartLabels} alt />
-          : <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>No sales data available yet — this will populate once your store has orders.</p>}
+          : analytics && <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>No sales data available yet — this will populate once your store has orders.</p>}
       </div>
 
       <div className="adm-row c2">
-        <ComingSoon title="Order status" />
-        <ComingSoon title="Top performing products" desc="Per-product sales ranking isn't available for MicroStores yet." />
+        <section className="panel">
+          <div className="panel-h"><h3>Order status</h3></div>
+          {Object.entries(analytics?.order_status_breakdown || {}).map(([status, count]) => (
+            <p key={status}>{MS_ORDER_STATUS_LABEL[status] || status} <strong>{count}</strong></p>
+          ))}
+          {analytics && !Object.keys(analytics.order_status_breakdown || {}).length && <p>No orders yet.</p>}
+        </section>
+        <section className="panel">
+          <div className="panel-h"><h3>Top performing products</h3></div>
+          {(analytics?.top_performing_products || []).map((product) => (
+            <p key={product.product_id}>{product.product_name} <strong>{product.units_sold} sold</strong> · {fn(product.revenue)}</p>
+          ))}
+          {analytics && !analytics.top_performing_products?.length && <p>No paid sales yet.</p>}
+        </section>
       </div>
 
       <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
@@ -416,7 +439,7 @@ export function MSOverview() {
 /* Mirrors Admin's "Add product" modal chrome (.adm-drawer-scrim/.adm-modal/
    .adm-drawer-h/-body/-f) for visual consistency — but a MicroStore owner
    curates from the existing live catalog rather than creating a new product
-   (myMicrostoreApi.addProduct only takes a product_id + note), so this is a
+   (api.addProduct only takes a product_id + note), so this is a
    searchable picker over the real PRODUCTS catalog, not a creation form.
 
    Supports picking several products at once: there's no bulk-create endpoint
@@ -427,7 +450,7 @@ export function MSOverview() {
    only make sense for a single pick, so those fields are hidden once more
    than one product is selected (the "pin to top" toggle still applies to all
    of them, since pinning several at once is a reasonable bulk action). */
-function AddProductModal({ excludeIds, onClose, onAdded }) {
+function AddProductModal({ api, excludeIds, onClose, onAdded }) {
   // Subscribes this component to StoreProvider so it re-renders once the
   // async catalog load (StoreProvider.loadCatalog) populates PRODUCTS — see
   // lib/data.js's note on why this is a plain computation below, not a
@@ -482,7 +505,7 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
           is_pinned: pinned || undefined,
         }
       : { product_id: p.id, is_pinned: pinned || undefined };
-    const res = await myMicrostoreApi.addProduct(body);
+    const res = await api.addProduct(body);
     // Use whatever the server actually returns for the new curated record if
     // it looks like one; otherwise fall back to a client-built item so it
     // shows up immediately regardless of what the response shape is.
@@ -500,23 +523,24 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
   const confirm = async () => {
     if (!picked.length) return;
     setSaving(true);
-    let okCount = 0;
+    const added = [];
     const failed = [];
     for (const p of picked) {
       try {
         const item = await addOne(p);
         onAdded(item);
-        okCount += 1;
+        added.push(p);
       } catch (e) {
-        failed.push({ name: p.name, message: messageFrom(e, 'Could not add this product') });
+        failed.push({ product: p, message: messageFrom(e) });
       }
     }
-    if (okCount > 0) {
-      toast(okCount === 1 ? `Added "${picked[0]?.name}" to your store` : `Added ${okCount} products to your store`);
-      setAddedCount((n) => n + okCount);
+    if (added.length > 0) {
+      toast(added.length === 1 ? `Added "${added[0].name}" to your store` : `Added ${added.length} products to your store`);
+      setAddedCount((n) => n + added.length);
     }
-    failed.forEach((f) => toast(`${f.name}: ${f.message}`, 'error'));
-    resetSelection();
+    failed.forEach(({ product, message }) => toast(`${product.name}: ${message}`, 'error'));
+    if (failed.length) setPicked(failed.map(({ product }) => product));
+    else resetSelection();
     setSaving(false);
   };
 
@@ -525,7 +549,7 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
       <div className="adm-drawer-scrim" onClick={onClose} />
       <div className="adm-modal adm-modal-lg" role="dialog" aria-modal="true" aria-label="Add product">
         <div className="adm-drawer-h">
-          <div><h3>Add products to your MicroStore</h3><small className="muted">Base product, photo & variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small></div>
+          <div><h3>Add products to your store</h3><small className="muted">Base product, photo & variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small></div>
           <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
         </div>
         <div className="adm-drawer-body">
@@ -642,33 +666,47 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
   );
 }
 
-export function MSProducts() {
-  const { products, refresh, addProductLocal, updateProductLocal, removeProductLocal } = useMicrostore();
+export function MSProducts() { return <StoreProducts api={myMicrostoreApi} dashboard={useMicrostore()} />; }
+
+export function StoreProducts({ api, dashboard }) {
+  const { products, addProductLocal, updateProductLocal, removeProductLocal } = dashboard;
   const [picker, setPicker] = useState(false);
+  const [productError, setProductError] = useState('');
+  const [pendingProduct, setPendingProduct] = useState(null);
 
   const excludeIds = useMemo(() => new Set(products.map((p) => p.product_id || p.id)), [products]);
 
   const togglePinned = async (p) => {
     const key = p.product_id || p.id;
-    updateProductLocal(key, { is_pinned: !p.is_pinned });
-    await myMicrostoreApi.updateProduct(key, { is_pinned: !p.is_pinned }).catch(() => {});
-    refresh();
+    setProductError('');
+    setPendingProduct(key);
+    try {
+      const updated = await api.updateProduct(key, { is_pinned: !p.is_pinned });
+      updateProductLocal(key, updated);
+    } catch (error) { setProductError(messageFrom(error)); }
+    finally { setPendingProduct(null); }
   };
 
   const removeProd = async (p) => {
     const key = p.product_id || p.id;
-    removeProductLocal(key);
-    await myMicrostoreApi.removeProduct(key).catch(() => {});
-    refresh();
+    setProductError('');
+    setPendingProduct(key);
+    try {
+      await api.removeProduct(key);
+      removeProductLocal(key);
+    } catch (error) { setProductError(messageFrom(error)); }
+    finally { setPendingProduct(null); }
   };
 
   return (
     <>
+      {productError && <p role="alert">{productError}</p>}
       {picker && (
         <AddProductModal
+          api={api}
           excludeIds={excludeIds}
           onClose={() => setPicker(false)}
-          onAdded={(item) => { addProductLocal(item); refresh(); }}
+          onAdded={addProductLocal}
         />
       )}
 
@@ -687,8 +725,8 @@ export function MSProducts() {
                 <tr key={p.id || p.product_id}>
                   <td><b>{p.custom_title || p.product?.name || p.name || `Product #${p.product_id || p.id}`}</b></td>
                   <td>{fn(Number(p.product?.price || p.price || 0))}</td>
-                  <td><button className={'adm-pill ' + (p.is_pinned ? 'ok' : 'muted')} onClick={() => togglePinned(p)}>{p.is_pinned ? 'Pinned' : 'Standard'}</button></td>
-                  <td><div className="adm-rowact"><button className="del" title="Remove" onClick={() => removeProd(p)}><Icon name="trash" size={15} /></button></div></td>
+                  <td><button className={'adm-pill ' + (p.is_pinned ? 'ok' : 'muted')} disabled={pendingProduct !== null} onClick={() => togglePinned(p)}>{p.is_pinned ? 'Pinned' : 'Standard'}</button></td>
+                  <td><div className="adm-rowact"><button className="del" title="Remove" disabled={pendingProduct !== null} onClick={() => removeProd(p)}><Icon name="trash" size={15} /></button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -723,39 +761,59 @@ export function MSStorefront() {
 }
 
 /* ---- Store settings ---- */
-// logo_url/banner_url must be a real, valid URL under 500 characters
-// (confirmed live: a 422 rejects anything else, including an embedded
-// data: URL) — and there's no upload endpoint for a store owner to get a
-// hosted URL from (only generic admin media and the user's own profile
-// avatar exist, neither of which fits here). So this has to stay a pasted
-// link to an already-hosted image, not a real file picker, until the
-// backend adds a dedicated upload endpoint.
-function ImageSlot({ label, value, onChange, round, recommended }) {
+function ImageSlot({ label, value, onChange, file, onFileChange, disabled, round, recommended }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value || '');
+  const [preview, setPreview] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const image = file ? preview : value;
+  const chooseFile = (event) => {
+    const chosen = event.target.files?.[0];
+    event.target.value = '';
+    if (!chosen) return;
+    setError('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(chosen.type) || chosen.size > 5 * 1024 * 1024) {
+      setError('Choose a JPG, PNG or WebP image up to 5 MB.');
+      return;
+    }
+    onFileChange(chosen);
+    setEditing(false);
+  };
   const size = round ? 90 : undefined;
   return (
     <div className="panel" style={{ flex: round ? '0 0 220px' : '1 1 320px' }}>
       <b style={{ display: 'block', marginBottom: 12 }}>{label}</b>
-      {value ? (
-        <img src={value} alt="" style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', objectFit: 'cover', background: 'var(--surface-2)', display: 'block' }} />
+      {image ? (
+        <img src={image} alt="" style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', objectFit: 'cover', background: 'var(--surface-2)', display: 'block' }} />
       ) : (
         <div style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', background: 'var(--surface-2)', display: 'grid', placeItems: 'center' }}>
           <Icon name="store" size={22} className="muted" />
         </div>
       )}
+      <label className="adm-field" style={{ marginTop: 12 }}>
+        <span>Upload {label.toLowerCase()}</span>
+        <input type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled} onChange={chooseFile} />
+      </label>
+      {file && <p className="muted">Selected {file.name}. Save changes to upload it.</p>}
+      {error && <p role="alert">{error}</p>}
       {editing ? (
         <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
           <input className="input" placeholder="Paste image URL" value={draft} onChange={(e) => setDraft(e.target.value)} style={{ flex: 1 }} />
-          <button className="adm-btn primary sm" onClick={() => { onChange(draft.trim()); setEditing(false); }}>Save</button>
+          <button className="adm-btn primary sm" disabled={disabled} onClick={() => { onFileChange(null); onChange(draft.trim()); setEditing(false); }}>Save</button>
         </div>
       ) : (
         <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <button className="adm-btn ghost sm" onClick={() => { setDraft(value || ''); setEditing(true); }}>Change image</button>
-          {value && <button className="adm-btn danger sm" onClick={() => onChange('')}>Remove image</button>}
+          <button className="adm-btn ghost sm" disabled={disabled} onClick={() => { setDraft(value || ''); setEditing(true); }}>Use image URL</button>
+          {(value || file) && <button className="adm-btn danger sm" disabled={disabled} onClick={() => { onFileChange(null); onChange(''); }}>Remove image</button>}
         </div>
       )}
-      <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{recommended} Paste a link to an already-hosted image (max 500 characters) — there&rsquo;s no file upload for this yet.</p>
+      <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{recommended} JPG, PNG or WebP up to 5 MB.</p>
     </div>
   );
 }
@@ -779,6 +837,8 @@ export function MSSettings() {
   const [bio, setBio] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
+  const [logoFile, setLogoFile] = useState(null);
+  const [bannerFile, setBannerFile] = useState(null);
   const [themeColor, setThemeColor] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -798,14 +858,27 @@ export function MSSettings() {
     }
     setSaving(true);
     try {
-      const updated = await myMicrostoreApi.update({
+      const values = {
         name: name.trim(),
         tagline: description.trim() || undefined,
         bio: bio.trim() || undefined,
-        logo_url: logoUrl.trim() || undefined,
-        banner_url: bannerUrl.trim() || undefined,
+        logo_url: logoUrl.trim() || null,
+        banner_url: bannerUrl.trim() || null,
         theme_color: themeColor || undefined,
-      });
+      };
+      let payload = values;
+      if (logoFile || bannerFile) {
+        payload = new FormData();
+        payload.set('_method', 'PATCH');
+        Object.entries(values).forEach(([key, value]) => {
+          if (value !== undefined) payload.set(key, value ?? '');
+        });
+        if (logoFile) payload.set('logo', logoFile);
+        if (bannerFile) payload.set('banner', bannerFile);
+      }
+      const updated = await myMicrostoreApi.update(payload);
+      setLogoFile(null);
+      setBannerFile(null);
       updateStoreLocal(updated);
       toast('Store settings saved.');
     } catch (error) {
@@ -813,7 +886,7 @@ export function MSSettings() {
     } finally {
       setSaving(false);
     }
-  }, [name, description, bio, logoUrl, bannerUrl, themeColor, updateStoreLocal, toast]);
+  }, [name, description, bio, logoUrl, bannerUrl, logoFile, bannerFile, themeColor, updateStoreLocal, toast]);
 
   useMsPageHeader({
     subtitle: 'Manage your store information, brand assets and policies',
@@ -829,8 +902,8 @@ export function MSSettings() {
         <h3>Store Appearance</h3>
         <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Update your store logo and cover image. These will be visible on your MicroStore.</p>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} round recommended="Recommended: 500x500px." />
-          <ImageSlot label="Cover image" value={bannerUrl} onChange={setBannerUrl} recommended="Recommended: 1200x400px." />
+          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} file={logoFile} onFileChange={setLogoFile} disabled={saving} round recommended="Recommended: 500x500px." />
+          <ImageSlot label="Banner" value={bannerUrl} onChange={setBannerUrl} file={bannerFile} onFileChange={setBannerFile} disabled={saving} recommended="Recommended: 1200x400px." />
         </div>
       </div>
 
@@ -924,11 +997,13 @@ function analyticsIcon(key) {
 const isIdField = (key) => /(^|[_\s])id$/i.test(key.trim());
 
 export function MSAnalytics() {
-  const { analytics } = useMicrostore();
+  const { analytics, analyticsError, refresh } = useMicrostore();
   const entries = analytics && typeof analytics === 'object'
-    ? Object.entries(analytics).filter(([k, v]) => (typeof v === 'number' || typeof v === 'string') && !isIdField(k))
+    ? Object.entries(analytics).filter(([k, v]) => typeof v === 'number' && !isIdField(k))
     : [];
 
+  if (analyticsError) return <div className="panel"><p role="alert">{analyticsError}</p><button className="btn btn-ghost" onClick={refresh}>Retry</button></div>;
+  if (!analytics) return <div className="panel" role="status">Loading analytics...</div>;
   if (entries.length === 0) {
     return <ComingSoon title="Analytics" desc="No analytics data is available for your MicroStore yet." />;
   }
@@ -1008,49 +1083,73 @@ function normalizeStoreOrder(o) {
   };
 }
 
-export function MSOrders() {
+export function MSOrders() { return <StoreOrders api={myMicrostoreApi} storeLabel="Microstore" />; }
+
+export function StoreOrders({ api, storeLabel }) {
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(null);
 
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [pagination, setPagination] = useState(null);
+  const requestId = useRef(0);
   const load = useCallback(async () => {
+    const id = ++requestId.current;
+    setLoaded(false);
     setLoadError(null);
-    try { setItems(unwrapList(await myMicrostoreApi.orders({ per_page: 100 })).map(normalizeStoreOrder)); }
-    catch (error) { setLoadError(messageFrom(error, 'Could not load orders')); }
-    finally { setLoaded(true); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
+    try {
+      const response = await api.orders({ page, per_page: 20, status, search: query });
+      if (id !== requestId.current) return;
+      setItems(unwrapList(response).map(normalizeStoreOrder));
+      setPagination(response?.pagination);
+    } catch (error) {
+      if (id === requestId.current) setLoadError(messageFrom(error));
+    } finally {
+      if (id === requestId.current) setLoaded(true);
+    }
+  }, [api, page, status, query]);
+  useEffect(() => { load(); return () => { requestId.current += 1; }; }, [load]);
 
-  const { shown, pagerProps } = usePager(items, '');
   if (loadError) {
     return <div className="panel">
       <p role="alert">{loadError}</p>
       <button className="btn btn-ghost" onClick={load}>Retry</button>
     </div>;
   }
-  if (loaded && items.length === 0) {
-    return <ComingSoon title="Orders" icon="cart" desc="No orders for your MicroStore yet — they'll show up here once a customer buys one of your curated products." />;
+  if (loaded && items.length === 0 && !status && !query) {
+    return <ComingSoon title="Orders" icon="cart" desc={`No orders from your ${storeLabel} yet.`} />;
   }
 
   return (
     <div className="panel" style={{ padding: 0 }}>
+      <form className="row" onSubmit={(event) => { event.preventDefault(); setPage(1); setQuery(search.trim()); }}>
+        <input className="input" aria-label="Search orders" placeholder="Order reference, product or SKU" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <select className="input" aria-label="Order status" value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}>
+          <option value="">All statuses</option>
+          {Object.entries(MS_ORDER_STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <button className="btn btn-ghost" type="submit">Search</button>
+      </form>
       <div className="adm-table-wrap">
         <table className="adm-table">
           <thead><tr><th>Product</th><th>Customer</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th></tr></thead>
           <tbody>
-            {!loaded ? <tr><td colSpan={6} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((o) => (
+            {!loaded ? <tr><td colSpan={6} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : items.length === 0 ? <tr><td colSpan={6}>No matching orders.</td></tr> : items.map((o) => (
               <tr key={o.id}>
-                <td data-label="Product"><b>{o.product}</b></td>
+                <td data-label="Product"><b>{o.product}</b><br />{o.raw.order_number}</td>
                 <td data-label="Customer">{o.customer}</td>
                 <td data-label="Qty">{o.qty}</td>
                 <td data-label="Total"><b>{fn(o.total)}</b></td>
-                <td data-label="Status"><span className={'adm-pill ' + (MS_ORDER_STATUS_CLS[o.status] || 'muted')}>{MS_ORDER_STATUS_LABEL[o.status] || o.status}</span></td>
+                <td data-label="Status"><span className={'adm-pill ' + (MS_ORDER_STATUS_CLS[o.status] || 'muted')}>{MS_ORDER_STATUS_LABEL[o.status] || o.status}</span><br /><small>{[o.raw.payment_status, o.raw.fulfilment_status].filter(Boolean).map((value) => value.replaceAll('_', ' ')).join(' / ')}</small></td>
                 <td data-label="Date" className="muted">{fmtDate(o.date)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <Pager {...pagerProps} />
+        {pagination && <Pager page={page} pages={pagination.last_page} total={pagination.total} perPage={20} onPage={setPage} />}
       </div>
 
     </div>
@@ -1240,83 +1339,73 @@ export function MSEarnings() {
 }
 
 /* ---- Withdrawals ---- */
-export function MSWithdrawals() {
+export function MSWithdrawals() { return <StoreWithdrawals api={myMicrostoreApi} storeLabel="Microstore" />; }
+
+export function StoreWithdrawals({ api, storeLabel }) {
   const { toast } = useStore();
-  const [items, setItems] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-  const [requesting, setRequesting] = useState(null);
+  const [result, setResult] = useState(null);
+  const [page, setPage] = useState(1);
+  const [error, setError] = useState('');
+  const [request, setRequest] = useState(null);
+  const [requestError, setRequestError] = useState('');
   const [saving, setSaving] = useState(false);
-
   const load = useCallback(async () => {
-    try {
-      setItems(unwrapList(await myMicrostoreApi.withdrawals({ per_page: 100 })).map((w) => ({
-        amount: Number(pick(w, ['amount'], 0)),
-        status: pick(w, ['status'], 'pending'),
-        date: pick(w, ['created_at', 'date'], null),
-      })));
-    } catch (e) { toast(messageFrom(e, 'Could not load withdrawals')); }
-    finally { setLoaded(true); }
-  }, [toast]);
+    setError('');
+    try { setResult(await api.withdrawals({ page, per_page: 20 })); }
+    catch (error) { setError(messageFrom(error)); }
+  }, [api, page]);
   useEffect(() => { load(); }, [load]);
-
-  const submitRequest = async () => {
-    const amount = Number(requesting?.amount);
-    if (!amount || amount <= 0) return;
+  const balance = result?.available_balance;
+  const fields = [['bank_name', 'Bank name', 120], ['account_number', 'Account number', 40], ['account_name', 'Account holder', 150]];
+  const submit = async (event) => {
+    event.preventDefault();
+    if (saving || balance == null) return;
+    const data = new FormData(event.currentTarget);
+    const amount = Number(data.get('amount'));
+    if (!Number.isFinite(amount) || amount < 100 || amount > balance) return;
+    const payout_details = Object.fromEntries(fields.map(([key]) => [key, data.get(key).trim()]));
     setSaving(true);
+    setRequestError('');
     try {
-      await myMicrostoreApi.requestWithdrawal({ amount });
+      await api.requestWithdrawal({ amount, payout_details });
+      setRequest(null);
       toast('Withdrawal requested');
-      setRequesting(null);
-      await load();
-    } catch (e) { toast(messageFrom(e)); } finally { setSaving(false); }
+      if (page === 1) await load();
+      else setPage(1);
+    } catch (error) { setRequestError(messageFrom(error)); }
+    finally { setSaving(false); }
   };
-
-  const { shown, pagerProps } = usePager(items, '');
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <button className="adm-btn primary" onClick={() => setRequesting({ amount: '' })}><Icon name="plus" size={14} /> Request withdrawal</button>
-      </div>
-      {loaded && items.length === 0 ? (
-        <ComingSoon title="Withdrawals" icon="wallet" desc="No withdrawal requests yet." />
-      ) : (
-        <div className="panel" style={{ padding: 0 }}>
-          <div className="adm-table-wrap">
-            <table className="adm-table">
-              <thead><tr><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
-              <tbody>
-                {!loaded ? <tr><td colSpan={3} style={{ padding: 0 }}><SkeletonRows rows={4} /></td></tr> : shown.map((w, idx) => (
-                  <tr key={idx}>
-                    <td data-label="Amount"><b>{fn(w.amount)}</b></td>
-                    <td data-label="Status"><span className={'adm-pill ' + (w.status === 'paid' || w.status === 'approved' ? 'ok' : w.status === 'rejected' ? 'bad' : 'warn')}>{w.status}</span></td>
-                    <td data-label="Date" className="muted">{fmtDate(w.date)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pager {...pagerProps} />
-          </div>
-        </div>
-      )}
-
-      {requesting && (
-        <>
-          <div className="adm-drawer-scrim" onClick={() => setRequesting(null)} />
-          <div className="adm-modal" role="dialog" aria-label="Request withdrawal">
-            <div className="adm-drawer-h"><h3>Request withdrawal</h3><button className="adm-icon-btn" onClick={() => setRequesting(null)} aria-label="Close"><Icon name="close" size={20} /></button></div>
-            <div className="adm-drawer-body">
-              <label className="adm-field"><span>Amount (₦)</span><input type="number" min="1" value={requesting.amount} onChange={(e) => setRequesting((c) => ({ ...c, amount: e.target.value }))} placeholder="e.g. 20000" autoFocus /></label>
-            </div>
-            <div className="adm-drawer-f">
-              <button className="adm-btn ghost" onClick={() => setRequesting(null)}>Cancel</button>
-              <button className="adm-btn primary" disabled={!requesting.amount || saving} onClick={submitRequest}>{saving ? 'Submitting…' : 'Request withdrawal'}</button>
-            </div>
-          </div>
-        </>
-      )}
+  return <div className="panel">
+    <div className="panel-h">
+      <h3>Withdrawals</h3>
+      <button className="adm-btn primary" disabled={balance == null || balance < 100} onClick={() => { setRequestError(''); setRequest(true); }}>Request withdrawal</button>
     </div>
-  );
+    <p>Available balance <strong>{balance == null ? 'Unavailable' : fn(balance)}</strong></p>
+    {error && <p role="alert">{error} <button className="link-btn" onClick={load}>Retry</button></p>}
+    {result && <div className="adm-table-wrap"><table className="adm-table">
+      <thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+      <tbody>{result.items?.length ? result.items.map((item) => <tr key={item.id}>
+        <td>{item.reference}</td><td>{fn(Number(item.amount))}</td><td>{item.status}</td><td>{fmtDate(item.created_at)}</td>
+      </tr>) : <tr><td colSpan={4}>No withdrawal requests yet.</td></tr>}</tbody>
+    </table></div>}
+    {result?.pagination && <Pager page={page} pages={result.pagination.last_page} total={result.pagination.total} perPage={20} onPage={setPage} />}
+    {request && <>
+      <div className="adm-drawer-scrim" onClick={() => { if (!saving) setRequest(null); }} />
+      <form className="adm-modal" role="dialog" aria-label={'Request ' + storeLabel + ' withdrawal'} onSubmit={submit}>
+        <div className="adm-drawer-h"><h3>Request withdrawal</h3></div>
+        <div className="adm-drawer-body">
+          <p>Minimum withdrawal {fn(100)}</p>
+          <label className="adm-field"><span>Amount</span><input name="amount" type="number" min="100" max={balance} step="0.01" required /></label>
+          {fields.map(([key, label, maxLength]) => <label className="adm-field" key={key}><span>{label}</span><input name={key} maxLength={maxLength} inputMode={key === 'account_number' ? 'numeric' : undefined} required /></label>)}
+          {requestError && <p role="alert">{requestError}</p>}
+        </div>
+        <div className="adm-drawer-f">
+          <button type="button" className="adm-btn ghost" disabled={saving} onClick={() => setRequest(null)}>Cancel</button>
+          <button type="submit" className="adm-btn primary" disabled={saving}>{saving ? 'Submitting...' : 'Request withdrawal'}</button>
+        </div>
+      </form>
+    </>}
+  </div>;
 }
 
 /* ---- Transactions (read-only ledger) ---- */
