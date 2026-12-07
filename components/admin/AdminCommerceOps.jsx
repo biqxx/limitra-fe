@@ -5,7 +5,6 @@ import { Icon } from '@/components/icons/Icon';
 import { adminProcurementApi, adminReviewsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
-import { hasPermission } from '@/lib/auth/permissions';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, Pager, usePager, SkeletonRows } from './AdminShared';
 
@@ -13,7 +12,6 @@ const asList = (res) => (Array.isArray(res) ? res : res?.items || res?.data || [
 
 export function AdminProcurement() {
   const { user } = useStore();
-  const canManage = hasPermission(user, 'procurement.manage');
   const addToast = useAdminToast();
   const [orders, setOrders] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -41,19 +39,9 @@ export function AdminProcurement() {
 
   const { shown, pagerProps } = usePager(filtered, q + orders.length);
 
-  const syncOrder = async (id) => {
-    try {
-      await adminProcurementApi.sync(id);
-      addToast(`Procurement order #${id} synced`);
-      await load();
-    } catch (err) {
-      addToast(messageFrom(err));
-    }
-  };
-
   return (
     <>
-      <AdmHead title="Supplier Procurement" sub="Track supplier purchase orders, fulfillment sync, and upstream status.">
+      <AdmHead title="Supplier Procurement" sub="Track supplier purchase orders and upstream status.">
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
       <div className="adm-filters">
@@ -65,25 +53,18 @@ export function AdminProcurement() {
       <div className="panel" style={{ padding: 0 }}>
         <div className="adm-table-wrap">
           <table className="adm-table">
-            <thead><tr><th>PO #</th><th>Supplier</th><th>Order Ref</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th>PO #</th><th>Supplier</th><th>Order Ref</th><th>Status</th></tr></thead>
             <tbody>
               {!loaded ? (
-                <tr><td colSpan={5} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
+                <tr><td colSpan={4} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr>
               ) : shown.length === 0 ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No procurement orders found.</td></tr>
+                <tr><td colSpan={4} className="muted" style={{ textAlign: 'center', padding: 28 }}>No procurement orders found.</td></tr>
               ) : shown.map((o) => (
                 <tr key={o.id}>
                   <td><b>#{o.id}</b></td>
                   <td>{o.supplier || o.provider || '—'}</td>
                   <td className="muted">{o.external_order_id || o.order_id || '—'}</td>
                   <td><span className="adm-pill info" style={{ textTransform: 'capitalize' }}>{String(o.status || 'pending').replace(/_/g, ' ')}</span></td>
-                  <td>
-                    {canManage && (
-                      <div className="adm-rowact">
-                        <button title="Sync supplier status" onClick={() => syncOrder(o.id)}><Icon name="refresh" size={15} /></button>
-                      </div>
-                    )}
-                  </td>
                 </tr>
               ))}
             </tbody>
