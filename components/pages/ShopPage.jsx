@@ -89,9 +89,9 @@ export function FilterPanel({ f, setF, brands, priceCap, idPrefix = 'a' }) {
   );
 }
 
-function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
+function ShopShell({ baseList, title, eyebrow, crumbLabel, hideChrome = false }) {
   const { go } = useStore();
-  const brands = useMemo(() => [...new Set(baseList.map(p => p.brand))].sort(), [baseList]);
+  const brands = useMemo(() => [...new Set(baseList.map(p => (p.brand || '').trim()).filter(Boolean))].sort(), [baseList]);
   const priceCap = useMemo(() => Math.max(100000, Math.ceil(Math.max(...baseList.map(p => p.price), 0) / 100000) * 100000), [baseList]);
   const [f, setF] = useState({ maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false });
   const [sort, setSort] = useState('relevance');
@@ -120,11 +120,11 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
   return (
     <div className="page page-fade">
       <div className="wrap">
-        <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: crumbLabel }]} />
+        {!hideChrome && <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: crumbLabel }]} />}
         <div className="shop-head">
           <div>
-            {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-            <h1 style={{ fontSize: 30 }}>{title}</h1>
+            {!hideChrome && eyebrow && <div className="eyebrow">{eyebrow}</div>}
+            {!hideChrome && <h1 style={{ fontSize: 30 }}>{title}</h1>}
             <p className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 600, marginTop: 4 }}>{filtered.length} products</p>
           </div>
           <div className="shop-tools">
@@ -201,9 +201,11 @@ export function ListCard({ product, onOpen, onAdd }) {
       </div>
       <div className="lc-buy">
         <Price now={product.price} was={product.was} />
-        {product.stock <= 5 && <span className="badge badge-soft" style={{ marginTop: 8 }}>Only {product.stock} left</span>}
+        {product.stock <= 0
+          ? <span className="badge badge-soft" style={{ marginTop: 8, color: 'var(--red)' }}>Out of stock</span>
+          : product.stock <= 5 && <span className="badge badge-soft" style={{ marginTop: 8 }}>Only {product.stock} left</span>}
         <button className="btn btn-ghost btn-sm" style={{ marginTop: 12 }} onClick={e => { e.stopPropagation(); toggleWish(product.id); }}><Icon name="heart" size={15} fill={wish.includes(product.id) ? 'currentColor' : 'none'} /> Save</button>
-        <button className="btn btn-primary" style={{ marginTop: 8 }} onClick={e => { e.stopPropagation(); onAdd?.(product.id); addToCart(product); }}><Icon name="cart" size={16} /> Add to cart</button>
+        <button className="btn btn-primary" style={{ marginTop: 8 }} disabled={product.stock <= 0} onClick={e => { e.stopPropagation(); onAdd?.(product.id); addToCart(product); }}><Icon name="cart" size={16} /> {product.stock <= 0 ? 'Out of stock' : 'Add to cart'}</button>
       </div>
     </article>
   );
@@ -312,9 +314,13 @@ export function SearchPage({ q }) {
   // parent — see ShopPage's own useStore() call above for the other half).
   const results = useMemo(() => {
     if (isBlank) return PRODUCTS;
-    return PRODUCTS.filter(p => (p.name + ' ' + p.brand + ' ' + p.category + ' ' + p.shot).toLowerCase().includes(clean));
+    const words = clean.split(/\s+/).filter(Boolean);
+    return PRODUCTS.filter(p => {
+      const hay = [p.name, p.brand, p.category, p.subcategoryName, p.desc].filter(Boolean).join(' ').toLowerCase();
+      return words.every(w => hay.includes(w));
+    });
   }, [clean, catalogVersion]);
-  const popular = ['Apex 14 Pro', 'Power bank', '4K Monitor', 'Drone', 'Mechanical keyboard'];
+  const popular = ['Smartphones', 'Power bank', 'Headphones', 'Sneakers', 'Watches'];
 
   if (catalogLoading) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Loading products…</div>;
 
@@ -348,7 +354,7 @@ export function SearchPage({ q }) {
         </div>
       )}
     </div>
-      <ShopShell baseList={results} title={(isBlank ? 'All products' : 'Search results')} crumbLabel="Search" />
+      <ShopShell baseList={results} title={(isBlank ? 'All products' : 'Search results')} crumbLabel="Search" hideChrome />
     </div>
   );
 }

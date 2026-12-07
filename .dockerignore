@@ -8,3 +8,8 @@ npm-debug.log*
 Dockerfile*
 compose*.yml
 DEPLOYMENT.md
+.agents
+.vscode
+AGENTS.md
+CLAUDE.md
+HANDOFF.md

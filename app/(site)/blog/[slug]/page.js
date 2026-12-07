@@ -1,3 +1,4 @@
+import { notFound } from 'next/navigation';
 import { BlogPostClient } from '@/components/pages/BlogPostClient';
 import {
   JsonLd,
@@ -10,23 +11,14 @@ import {
 
 async function getBlogPost(slug) {
   if (!slug) return null;
-  const data = await fetchApiJson(`/blog/posts/${encodeURIComponent(slug)}`, { revalidate: 300 });
+  const data = await fetchApiJson(`/blog/posts/${encodeURIComponent(slug)}`, { revalidate: 300, requireSuccess: true });
   return data?.post || data || null;
 }
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
   const post = await getBlogPost(slug);
-
-  if (!post) {
-    return buildMetadata({
-      title: 'Blog Article',
-      noindex: true,
-      description: `Read articles and buying guides on ${SITE_NAME}.`,
-      path: `/blog/${encodeURIComponent(slug)}`,
-      type: 'article',
-    });
-  }
+  if (!post) notFound();
 
   return buildMetadata({
     title: post.title,
@@ -44,35 +36,34 @@ export async function generateMetadata({ params }) {
 export default async function BlogPostPage({ params }) {
   const { slug } = await params;
   const post = await getBlogPost(slug);
-  const articleUrl = canonicalUrl(`/blog/${encodeURIComponent(post?.slug || slug)}`);
+  if (!post) notFound();
+  const articleUrl = canonicalUrl(`/blog/${encodeURIComponent(post.slug || slug)}`);
 
-  const jsonLd = post
-    ? {
-        '@context': 'https://schema.org',
-        '@graph': [
-          {
-            '@type': 'BlogPosting',
-            headline: post.title,
-            url: articleUrl,
-            ...(post.excerpt ? { description: truncateText(post.excerpt, 300) } : {}),
-            ...(post.cover_image_url || post.image_url
-              ? { image: post.cover_image_url || post.image_url }
-              : {}),
-            ...(post.published_at ? { datePublished: post.published_at } : {}),
-            ...(post.updated_at ? { dateModified: post.updated_at } : {}),
-            publisher: { '@type': 'Organization', name: SITE_NAME },
-          },
-          {
-            '@type': 'BreadcrumbList',
-            itemListElement: [
-              { '@type': 'ListItem', position: 1, name: 'Home', item: canonicalUrl('/') },
-              { '@type': 'ListItem', position: 2, name: 'Blog', item: canonicalUrl('/blog') },
-              { '@type': 'ListItem', position: 3, name: post.title, item: articleUrl },
-            ],
-          },
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'BlogPosting',
+        headline: post.title,
+        url: articleUrl,
+        ...(post.excerpt ? { description: truncateText(post.excerpt, 300) } : {}),
+        ...(post.cover_image_url || post.image_url
+          ? { image: post.cover_image_url || post.image_url }
+          : {}),
+        ...(post.published_at ? { datePublished: post.published_at } : {}),
+        ...(post.updated_at ? { dateModified: post.updated_at } : {}),
+        publisher: { '@type': 'Organization', name: SITE_NAME },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: canonicalUrl('/') },
+          { '@type': 'ListItem', position: 2, name: 'Blog', item: canonicalUrl('/blog') },
+          { '@type': 'ListItem', position: 3, name: post.title, item: articleUrl },
         ],
-      }
-    : null;
+      },
+    ],
+  };
 
   return (
     <>

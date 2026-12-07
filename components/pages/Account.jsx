@@ -13,6 +13,7 @@ import {
   authApi, profileApi, ordersApi, favoritesApi, sharedWishlistsApi, supportTicketsApi,
   privacyApi, walletApi, returnsApi, notificationsApi, userPreferencesApi, referralsApi, supportAttachmentsApi, contentApi,
 } from '@/lib/api/endpoints';
+import { apiFetch } from '@/lib/api/client';
 import { messageFrom } from '@/lib/api/errors';
 import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
 
@@ -320,7 +321,7 @@ function OrderList({ orders, onChange }) {
             {['pending_payment', 'confirmed'].includes(o.status) && (
               <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={async () => {
                 if (!window.confirm('Cancel this order?')) return;
-                try { await ordersApi.cancel(o.id, { reason: 'Customer cancelled' }); toast('Order cancelled'); onChange?.(); }
+                try { await ordersApi.cancel(o.id, 'Customer cancelled'); toast('Order cancelled'); onChange?.(); }
                 catch (e) { toast(messageFrom(e)); }
               }}>Cancel</button>
             )}
@@ -683,6 +684,16 @@ function Profile() {
   const { toast, go, user, refreshUser } = useStore();
   const [f, setF] = useState({ name: displayName(user), username: user?.username || '', email: user?.email || '', phone: user?.phone || '' });
   const [saving, setSaving] = useState(false);
+  const [consents, setConsents] = useState({ marketing_emails: false, analytics: false });
+  const [savingConsents, setSavingConsents] = useState(false);
+  useEffect(() => {
+    privacyApi.getConsents()
+      .then((res) => {
+        const c = res?.consents || res || {};
+        setConsents({ marketing_emails: Boolean(c.marketing_emails), analytics: Boolean(c.analytics) });
+      })
+      .catch(() => {});
+  }, []);
   const [channels, setChannels] = useState({
     app: { connected: true, value: 'iPhone · this device' },
     email: { connected: true, value: user?.email || '' },
@@ -727,9 +738,9 @@ function Profile() {
             <label>Username</label>
             <div className="input" style={{ display: 'flex', alignItems: 'center', padding: 0, overflow: 'hidden' }}>
               <span style={{ padding: '0 0 0 14px', color: 'var(--text-faint)', fontFamily: 'var(--font-display)', fontWeight: 600 }}>@</span>
-              <input value={f.username} onChange={e => setF(s => ({ ...s, username: e.target.value.replace(/[^a-z0-9_.]/gi, '').toLowerCase() }))} style={{ flex: 1, border: 'none', outline: 'none', background: 'none', padding: '13px 14px 13px 4px' }} placeholder="lucylimitra" />
+              <input value={f.username} onChange={e => setF(s => ({ ...s, username: e.target.value.replace(/[^a-z0-9_.]/gi, '').toLowerCase() }))} style={{ flex: 1, border: 'none', outline: 'none', background: 'none', padding: '13px 14px 13px 4px' }} placeholder="username" />
             </div>
-            <span className="muted" style={{ fontSize: 12, marginTop: 5, display: 'block' }}>limitra.ng/@{f.username || 'username'}</span>
+            <span className="muted" style={{ fontSize: 12, marginTop: 5, display: 'block' }}>@{f.username || 'username'}</span>
           </div>
           <Field label="Email address" full value={f.email} onChange={v => setF(s => ({ ...s, email: v }))} />
           <Field label="Phone number" full value={f.phone} onChange={v => setF(s => ({ ...s, phone: v }))} />
@@ -769,20 +780,42 @@ function Profile() {
 
       <div className="acct-panel" style={{ maxWidth: 560, marginTop: 20 }}>
         <h3 style={{ marginBottom: 6 }}>Privacy &amp; Data</h3>
-        <p className="muted" style={{ fontSize: 13.5, marginBottom: 16 }}>Download a copy of your account data or request account deletion.</p>
+        <p className="muted" style={{ fontSize: 13.5, marginBottom: 14 }}>Manage your communication &amp; analytics consent, export your account data, or request account deletion.</p>
+        <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={consents.marketing_emails}
+              onChange={(e) => setConsents((c) => ({ ...c, marketing_emails: e.target.checked }))}
+            />
+            <span>Receive promotional and product-update emails</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={consents.analytics}
+              onChange={(e) => setConsents((c) => ({ ...c, analytics: e.target.checked }))}
+            />
+            <span>Allow analytics to improve product recommendations</span>
+          </label>
+        </div>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <button
             className="btn btn-outline btn-sm"
+            disabled={savingConsents}
             onClick={async () => {
+              setSavingConsents(true);
               try {
-                await privacyApi.updateConsents({ marketing_emails: true, analytics: true });
+                await privacyApi.updateConsents(consents);
                 toast('Privacy consents saved.');
               } catch (err) {
                 toast(messageFrom(err));
+              } finally {
+                setSavingConsents(false);
               }
             }}
           >
-            Save privacy consents
+            {savingConsents ? 'Saving…' : 'Save privacy consents'}
           </button>
           <button
             className="btn btn-outline btn-sm"
@@ -804,10 +837,18 @@ function Profile() {
                 const res = await privacyApi.exportData();
                 const expId = res?.id ?? res?.data?.id;
                 if (expId) {
-                  await privacyApi.getExport(expId).catch(() => {});
-                  window.open(privacyApi.downloadExportUrl(expId), '_blank', 'noopener');
+                  const statusRes = await privacyApi.getExport(expId).catch(() => null);
+                  if (statusRes?.status === 'completed' || statusRes?.status === 'ready') {
+                    const blob = await apiFetch(`/privacy/exports/${expId}/download`, { responseType: 'blob' });
+                    const dlUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = dlUrl;
+                    a.download = `limitra-data-export-${expId}.json`;
+                    a.click();
+                    URL.revokeObjectURL(dlUrl);
+                  }
                 }
-                toast(expId ? `Data export #${expId} queued.` : 'Data export requested.');
+                toast(expId ? `Data export #${expId} ready/queued.` : 'Data export requested.');
               } catch (err) {
                 toast(messageFrom(err));
               }
@@ -851,7 +892,7 @@ function Profile() {
 
 function Referrals() {
   const { referral, walletBalance, REFERRAL_REWARD, toast, go } = useStore();
-  const link = 'limitra.ng/r/' + referral.code;
+  const link = `https://limitra.com.ng/auth/signup?ref=${encodeURIComponent(referral.code || '')}`;
   const completed = referral.referrals.filter(r => r.status === 'Completed').length;
   const enc = encodeURIComponent;
   const msg = `Shop premium tech, fashion & beauty on Limitra! Use my link and we both win: ${link}`;
@@ -1015,7 +1056,9 @@ function AccountWallet() {
       const url = dep?.authorization_url || dep?.url;
       const ref = dep?.reference;
       if (url) {
-        window.location.href = url;
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:') throw new Error('Invalid payment gateway URL.');
+        window.location.href = parsed.toString();
         return;
       }
       if (ref) await walletApi.verifyDeposit(ref);

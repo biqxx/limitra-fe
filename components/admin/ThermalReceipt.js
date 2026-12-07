@@ -350,11 +350,11 @@ export function buildShippingLabelHtml(rawOrder) {
     <div class="hr"></div>
 
     <div class="barcode-box">
-      <div class="hdr">GIG WAYBILL ID</div>
+      <div class="hdr">${esc(courier.toUpperCase())} WAYBILL ID</div>
       ${gigWaybill
         ? `<div class="barcode-bars">*${esc(gigWaybill)}*</div>
            <div><b>${esc(gigWaybill)}</b></div>`
-        : `<div class="bold" style="padding:4px 0;">NOT REGISTERED WITH GIG LOGISTICS</div>`}
+        : `<div class="bold" style="padding:4px 0;">NOT REGISTERED WITH ${esc(courier.toUpperCase())}</div>`}
       <div class="small">${esc(orderNo)} · ${esc(fmtDateTime(rawOrder?.created_at))}</div>
     </div>
   </div>

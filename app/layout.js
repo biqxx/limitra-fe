@@ -1,15 +1,7 @@
 import { Suspense } from 'react';
-import { Quicksand } from 'next/font/google';
 import '@/styles/styles.css';
 import TopProgressBar from '@/components/ui/TopProgressBar';
 import { DEFAULT_DESCRIPTION, JsonLd, SITE_NAME, SITE_URL } from '@/lib/seo';
-
-const quicksand = Quicksand({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-quicksand',
-  display: 'swap',
-});
 
 export const metadata = {
   metadataBase: new URL(SITE_URL),
@@ -42,7 +34,7 @@ const SITE_GRAPH_LD = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en-NG" className={quicksand.variable}>
+    <html lang="en-NG">
       <body>
         <JsonLd data={SITE_GRAPH_LD} />
         <Suspense fallback={null}>

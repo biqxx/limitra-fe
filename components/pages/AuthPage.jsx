@@ -1,6 +1,7 @@
 'use client';
 /* LIMITRA, Authentication (sign in / sign up / forgot / OTP) — ported from legacy/pages-auth.jsx */
 import { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
@@ -116,6 +117,12 @@ export function AuthPage({ mode = 'signin' }) {
       return;
     }
     try {
+      const returnTo = sessionStorage.getItem('limitra.auth.returnTo');
+      if (returnTo === 'checkout') {
+        sessionStorage.removeItem('limitra.auth.returnTo');
+        go('checkout');
+        return;
+      }
       const program = applicationResume.current ?? sessionStorage.getItem('limitra.store.application.resume');
       if (program === 'microstore' || program === 'celebrity') {
         applicationResume.current = program;
@@ -528,7 +535,7 @@ export function AuthPage({ mode = 'signin' }) {
             {m === 'reset' && <><a className="link-btn" onClick={() => { setM('otp'); setErrs({}); setFormError(''); }}>← Re-enter code</a></>}
           </p>
 
-          {m === 'signup' && <p className="auth-terms">By creating an account you agree to Limitra’s <a>Terms</a> and <a>Privacy Policy</a>.</p>}
+          {m === 'signup' && <p className="auth-terms">By creating an account you agree to Limitra’s <Link href="/pages/terms-of-service">Terms</Link> and <Link href="/pages/privacy-policy">Privacy Policy</Link>.</p>}
         </div>
       </div>
     </div>

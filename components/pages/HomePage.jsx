@@ -573,7 +573,7 @@ function PromoteModal({ data, onClose }) {
   const { p, pct, earn } = data;
   const [copied, setCopied] = useState(false);
   const refCode = user?.affiliate_code || user?.referral_code || referral?.code || '';
-  const url = `https://limitra.ng/product/${p.slug || p.id}${refCode ? `?ref=${encodeURIComponent(refCode)}` : ''}`;
+  const url = `https://limitra.com.ng/product/${p.slug || p.id}${refCode ? `?ref=${encodeURIComponent(refCode)}` : ''}`;
   const msg = `Check out ${p.name} on Limitra — ${naira(p.price)}`;
   const enc = encodeURIComponent;
   const copy = async () => {try {await navigator.clipboard.writeText(url);} catch (e) {}setCopied(true);toast('Referral link copied');setTimeout(() => setCopied(false), 1800);};

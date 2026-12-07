@@ -243,7 +243,7 @@ function ReviewBreakdown({ product }) {
 }
 
 export function ProductPage({ id, initialProduct }) {
-  const { go, addToCart, toggleWish, wish, catalogLoading, isAuthenticated, toast } = useStore();
+  const { go, addToCart, toggleWish, wish, catalogLoading, isAuthenticated, toast, trackEvent } = useStore();
   const catalogProduct = bySlug(id) || byId(id);
   const [productDetails, setProductDetails] = useState(() => initialProduct ? mapProductDetails(initialProduct, false) : null);
   const [detailLoading, setDetailLoading] = useState(true);
@@ -354,6 +354,16 @@ export function ProductPage({ id, initialProduct }) {
     setQty(1);
     setTab('desc');
   }, [id]);
+
+  useEffect(() => {
+    if (!product?.id) return;
+    trackEvent?.('view_item', {
+      item_id: product.id,
+      item_name: product.name,
+      value: Number(product.price || 0),
+      currency: 'NGN',
+    });
+  }, [product?.id, product?.name, product?.price, trackEvent]);
 
   useEffect(() => {
     if (!product) return;
@@ -581,7 +591,7 @@ export function ProductPage({ id, initialProduct }) {
             : !outOfStock && maxQty <= 5 && <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {maxQty} left</p>}
 
           <div className="pdp-perks">
-            {[['truck', 'Free delivery', 'Nationwide in 10–14 days'], ['refresh', '7-day returns', 'No questions asked']].map(([ic, t, s]) => (
+            {[['truck', 'Nationwide delivery', 'Tracked shipping across Nigeria'], ['refresh', '7-day returns', 'Easy return policy']].map(([ic, t, s]) => (
               <div key={t} className="perk"><span className="perk-ic"><Icon name={ic} size={18} /></span><div><b>{t}</b><small>{s}</small></div></div>
             ))}
           </div>

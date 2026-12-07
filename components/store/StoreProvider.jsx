@@ -10,6 +10,7 @@ import { routeFor, parseRoute } from '@/lib/routes';
 import { getToken, clearTokens, getStoredUser } from '@/lib/auth';
 import { authApi, profileApi, cartApi, cartItemsApi, favoritesApi, categoriesApi, productsApi, addressesApi, walletApi, referralsApi, publicSettingsApi, analyticsApi, savedCardsApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { hasAnyAdminAccess } from '@/lib/auth/permissions';
+import { hasAnalyticsConsent } from '@/components/ui/CookieConsent';
 import { messageFrom } from '@/lib/api/errors';
 
 // cosmetic placeholder tints, cycled per category — the backend has no color/theme
@@ -34,7 +35,7 @@ let _catalogPromise = null;
 function needsCatalogOnRoute(pathname) {
   if (!pathname) return false;
   if (pathname === '/' || pathname.startsWith('/admin')) return true;
-  return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-store', '/store'].some(
+  return ['/shop', '/search', '/checkout', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-store', '/store'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
@@ -132,7 +133,17 @@ export function StoreProvider({ children }) {
   const [publicSettings, setPublicSettings] = useState(null);
 
   const trackEvent = useCallback((event, payload = {}) => {
+    if (!hasAnalyticsConsent()) return;
     analyticsApi.track({ events: [{ type: event, page: pathname || '/', properties: payload }] }).catch(() => {});
+    try {
+      if (typeof window !== 'undefined' && typeof window.gtag === 'function') {
+        window.gtag('event', event, payload);
+      }
+      if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+        const fbMap = { view_item: 'ViewContent', add_to_cart: 'AddToCart', begin_checkout: 'InitiateCheckout', purchase: 'Purchase' };
+        if (fbMap[event]) window.fbq('track', fbMap[event], payload);
+      }
+    } catch {}
   }, [pathname]);
 
   useEffect(() => {
@@ -140,7 +151,9 @@ export function StoreProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (pathname) analyticsApi.track({ events: [{ type: 'page_view', page: pathname }] }).catch(() => {});
+    if (pathname && hasAnalyticsConsent()) {
+      analyticsApi.track({ events: [{ type: 'page_view', page: pathname }] }).catch(() => {});
+    }
   }, [pathname]);
 
   const loadCartAndFavorites = useCallback(async () => {
@@ -330,8 +343,12 @@ export function StoreProvider({ children }) {
     setFavorites([]);
     setAddresses([]);
     setWallet(null);
+    setPromo(null);
     setHasMicrostore(false);
     setHasCelebrityStore(false);
+    try {
+      ['lim_use_credit', 'lim_referral', 'lim_rewards', 'lim_spin_used', 'lim_search'].forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
   }, []);
 
   /* catalog — categories + products, both public (no auth) endpoints. Mutates
@@ -660,6 +677,7 @@ export function StoreProvider({ children }) {
         }];
       });
       toast(`Added to cart · ${product.name.split(',')[0]}`);
+      trackEvent('add_to_cart', { item_id: product.id, item_name: product.name, value: Number(unitPrice || 0) * qty, quantity: qty, currency: 'NGN' });
       return true;
     }
 
@@ -697,13 +715,14 @@ export function StoreProvider({ children }) {
         await refreshRemoteCart();
       }
       toast(`Added to cart · ${product.name.split(',')[0]}`);
+      trackEvent('add_to_cart', { item_id: product.id, item_name: product.name, value: Number(unitPrice || 0) * qty, quantity: qty, currency: 'NGN' });
       return true;
     } catch (e) {
       setRemoteCart(prevCart);
       toast(messageFrom(e), 'error');
       return false;
     }
-  }, [isAuthenticated, toast, refreshRemoteCart]);
+  }, [isAuthenticated, toast, refreshRemoteCart, trackEvent]);
 
   const setQty = useCallback(async (key, qty) => {
     if (!isAuthenticated) {

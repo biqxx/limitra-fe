@@ -189,7 +189,7 @@ export function VideoModal({ video, onClose, autoplay }) {
 
 function VideoShare({ video, compact }) {
   const { toast } = useStore();
-  const url = typeof window !== 'undefined' ? `${window.location.origin}/videos/${video.id}` : `https://limitra.ng/videos/${video.id}`;
+  const url = typeof window !== 'undefined' ? `${window.location.origin}/videos/${video.id}` : `https://limitra.com.ng/videos/${video.id}`;
   const msg = `Watch "${video.title}" on Limitra, ${url}`;
   const enc = encodeURIComponent;
   const opts = [

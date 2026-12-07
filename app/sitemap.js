@@ -5,9 +5,13 @@ export const revalidate = 3600;
 const STATIC_PUBLIC_ROUTES = [
   { path: '/', changeFrequency: 'daily', priority: 1.0 },
   { path: '/shop/all', changeFrequency: 'daily', priority: 0.9 },
+  { path: '/shop/deals', changeFrequency: 'daily', priority: 0.8 },
+  { path: '/shop/new', changeFrequency: 'daily', priority: 0.8 },
+  { path: '/shop/trending', changeFrequency: 'daily', priority: 0.8 },
   { path: '/microstores', changeFrequency: 'daily', priority: 0.8 },
   { path: '/microstores/explore', changeFrequency: 'daily', priority: 0.8 },
   { path: '/celebrity-stores', changeFrequency: 'daily', priority: 0.8 },
+  { path: '/celebrity-stores/explore', changeFrequency: 'daily', priority: 0.8 },
   { path: '/videos', changeFrequency: 'weekly', priority: 0.7 },
   { path: '/blog', changeFrequency: 'daily', priority: 0.8 },
   { path: '/affiliate', changeFrequency: 'weekly', priority: 0.7 },
@@ -18,6 +22,12 @@ const STATIC_PUBLIC_ROUTES = [
   { path: '/careers', changeFrequency: 'weekly', priority: 0.6 },
   { path: '/channels', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/help', changeFrequency: 'monthly', priority: 0.6 },
+  { path: '/pages/privacy-policy', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/terms-of-service', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/cookie-policy', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/returns-and-refunds', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/shipping-and-delivery', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/buyer-protection', changeFrequency: 'monthly', priority: 0.4 },
 ];
 
 function safeDate(value) {
@@ -49,10 +59,11 @@ export default async function sitemap() {
     });
   }
 
-  const [categoriesData, products, microstores, blogPosts] = await Promise.all([
+  const [categoriesData, products, microstores, celebrityStores, blogPosts] = await Promise.all([
     fetchApiJson('/categories', { revalidate }),
     fetchPaginatedAll('/products', { perPage: 25, maxPages: 400, revalidate }),
     fetchPaginatedAll('/microstores', { perPage: 50, maxPages: 50, revalidate }),
+    fetchPaginatedAll('/celebrity-stores', { perPage: 50, maxPages: 50, revalidate }),
     fetchPaginatedAll('/blog/posts', { perPage: 50, maxPages: 50, revalidate }),
   ]);
 
@@ -98,17 +109,19 @@ export default async function sitemap() {
     });
   }
 
-  for (const store of microstores) {
-    if (!store?.slug) continue;
-    const storeImages = [store.avatar_url, store.banner_url].filter(
-      (src) => typeof src === 'string' && /^https?:\/\//i.test(src)
-    );
-    addEntry(`/microstores/${encodeURIComponent(store.slug)}`, {
-      lastModified: safeDate(store.updated_at || store.created_at),
-      changeFrequency: 'weekly',
-      priority: 0.75,
-      images: storeImages,
-    });
+  for (const [base, stores] of [['/microstores', microstores], ['/celebrity-stores', celebrityStores]]) {
+    for (const store of stores) {
+      if (!store?.slug) continue;
+      const storeImages = [store.avatar_url, store.banner_url].filter(
+        (src) => typeof src === 'string' && /^https?:\/\//i.test(src)
+      );
+      addEntry(`${base}/${encodeURIComponent(store.slug)}`, {
+        lastModified: safeDate(store.updated_at || store.created_at),
+        changeFrequency: 'weekly',
+        priority: 0.75,
+        images: storeImages,
+      });
+    }
   }
 
   for (const post of blogPosts) {

@@ -1,6 +1,6 @@
 'use client';
 /* LIMITRA, Cart & Checkout flow — ported from legacy/pages-cart.jsx */
-import { Fragment, useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -67,7 +67,7 @@ export function OrderSummary({ items, promo, ship, children, cta, onCta, ctaIcon
       <h3>Order summary</h3>
       <div className="sum-row"><span className="muted">Subtotal ({items.reduce((s, i) => s + i.qty, 0)} items)</span><b>{naira(sub)}</b></div>
       {disc > 0 && <div className="sum-row"><span className="muted">Discount <span className="badge badge-soft" style={{ marginLeft: 4 }}>{promo.code}</span></span><b style={{ color: 'var(--success)' }}>−{naira(disc)}</b></div>}
-      <div className="sum-row"><span className="muted">Delivery</span>{shipping === 0 ? <b style={{ color: 'var(--success)' }}>Free</b> : <b>{naira(shipping)}</b>}</div>
+      <div className="sum-row"><span className="muted">Delivery</span>{ship == null ? <span className="muted">Calculated at checkout</span> : shipping === 0 ? <b style={{ color: 'var(--success)' }}>Free</b> : <b>{naira(shipping)}</b>}</div>
       {children}
       {walletBalance > 0 && onToggleCredit && (
         <label className="credit-row">
@@ -78,9 +78,12 @@ export function OrderSummary({ items, promo, ship, children, cta, onCta, ctaIcon
         </label>
       )}
       <div className="sum-total"><span>Total</span><span>{naira(total)}</span></div>
-      {shipping > 0
-        ? <p className="ship-hint"><Icon name="truck" size={14} /> Add {naira(FREE_SHIP - (sub - disc))} more for free delivery</p>
-        : <p className="ship-hint ship-hint-free"><Icon name="truck" size={14} /> Standard delivery is currently free</p>}
+      {ship != null && shipping > 0 && (FREE_SHIP - (sub - disc)) > 0 && (
+        <p className="ship-hint"><Icon name="truck" size={14} /> Add {naira(FREE_SHIP - (sub - disc))} more to qualify for free-shipping promos</p>
+      )}
+      {ship != null && shipping === 0 && (
+        <p className="ship-hint ship-hint-free"><Icon name="truck" size={14} /> Free delivery applied to this order</p>
+      )}
       {cta && <button className="btn btn-primary btn-block btn-lg" onClick={() => onCta(total, credit)} style={{ marginTop: 16 }}>{ctaIcon && <Icon name={ctaIcon} size={18} />}{cta}</button>}
       <div className="sum-trust"><span><Icon name="lock" size={14} /> Secure checkout</span><span><Icon name="shield" size={14} /> Buyer protection</span></div>
     </aside>
@@ -282,7 +285,14 @@ function Stepper({ step }) {
 }
 
 export function CheckoutPage() {
-  const { cart, cartTotal, cartId, refreshCart, go, toast, addresses, saveAddress, walletBalance, promo, user, isAuthenticated, cards } = useStore();
+  const { cart, cartTotal, cartId, refreshCart, go, toast, addresses, saveAddress, walletBalance, promo, user, isAuthenticated, cards, trackEvent } = useStore();
+  const checkoutTrackedRef = useRef(false);
+  useEffect(() => {
+    if (!checkoutTrackedRef.current && cart.length > 0) {
+      checkoutTrackedRef.current = true;
+      trackEvent?.('begin_checkout', { value: Number(cartTotal || 0), items_count: cart.length, currency: 'NGN' });
+    }
+  }, [cart.length, cartTotal, trackEvent]);
   const searchParams = useSearchParams();
   const [step, setStep] = useState(0);
   const [orderId, setOrderId] = useState(null);
@@ -290,9 +300,11 @@ export function CheckoutPage() {
   const [orderPublicId, setOrderPublicId] = useState(null);
   const [transferInfo, setTransferInfo] = useState(null); // real bank_transfer details, once we have them
   const [placing, setPlacing] = useState(false);
+  const placingRef = useRef(false);
   const [resolvingReturn, setResolvingReturn] = useState(false);
   const [placeError, setPlaceError] = useState('');
-  const [idemKey] = useState(() => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
+  const makeIdemKey = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+  const [idemKey, setIdemKey] = useState(makeIdemKey);
   const [useCredit, setUseCredit] = useCreditToggle();
   const primaryAddr = addresses.find(a => a.is_default) || addresses[0];
   const [selAddr, setSelAddr] = useState(primaryAddr ? primaryAddr.id : null);
@@ -470,7 +482,7 @@ export function CheckoutPage() {
   if (!isAuthenticated && !orderId) {
     return (
       <div className="page page-fade"><div className="wrap">
-        <EmptyState icon="user" title="Sign in to check out" body="Orders are tied to your account — sign in to continue." action="Sign in" onAction={() => go('auth', 'signin')} />
+        <EmptyState icon="user" title="Sign in to check out" body="Orders are tied to your account — sign in to continue." action="Sign in" onAction={() => { try { sessionStorage.setItem('limitra.auth.returnTo', 'checkout'); } catch {} go('auth', 'signin'); }} />
       </div></div>
     );
   }
@@ -525,28 +537,27 @@ export function CheckoutPage() {
   }
 
   async function retryOrderPayment() {
-    if (placing || deliveryLoading || !selectedOption) return;
+    if (placingRef.current || placing || !orderId) return;
+    placingRef.current = true;
     setPlacing(true);
+    setPlaceError('');
     try {
       await payOrder(await ordersApi.get(orderId));
     } catch (error) {
       setPlaceError(messageFrom(error));
     } finally {
+      placingRef.current = false;
       setPlacing(false);
     }
   }
 
   const placeOrder = async () => {
-    if (placing || deliveryLoading || !selectedOption) return;
+    if (placingRef.current || placing || deliveryLoading || !selectedOption) return;
+    placingRef.current = true;
     setPlacing(true);
     setPlaceError('');
     const apiMethod = PAYMENT_METHOD_API[payMethod];
     try {
-      // Quote prices the cart against the chosen address/method/promo/credit
-      // and returns a quote_id; ordersApi.create() then needs that quote_id
-      // plus payment_method/contact_email in its own body — contrary to the
-      // spec, which claims no request body at all (confirmed live: order
-      // creation 422s without them). See lib/api/endpoints.js.
       const quote = await checkoutApi.quote({
         cart_id: cartId,
         address_id: selAddr,
@@ -569,12 +580,16 @@ export function CheckoutPage() {
       setOrderId(order.id);
       setOrderPublicId(order.public_id);
       setPaymentPending(order.payment_status !== 'paid');
-      // Laravel checks out the quoted cart atomically with the order.
+      if (order.payment_status === 'paid') {
+        trackEvent?.('purchase', { transaction_id: order.public_id || order.id, value: Number(order.total_amount ?? order.total ?? cartTotal ?? 0), currency: 'NGN' });
+      }
       refreshCart().catch(() => {});
       await payOrder(order, selectedSavedCard?.id);
     } catch (err) {
       setPlaceError(messageFrom(err));
+      setIdemKey(makeIdemKey());
     } finally {
+      placingRef.current = false;
       setPlacing(false);
     }
   };
@@ -796,7 +811,9 @@ export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pendin
         <div className="success-check"><Icon name={pending ? 'info' : 'check'} size={48} stroke={3} /></div>
         <h1>{pending ? (paymentError ? 'Order placed — payment incomplete' : 'Order placed — awaiting payment') : 'Order confirmed!'}</h1>
         <p className="muted">{pending
-          ? 'We’ll process your order as soon as your bank transfer is confirmed.'
+          ? (transferInfo
+            ? 'We’ll process your order as soon as your bank transfer is confirmed.'
+            : 'Your order is reserved — click Continue payment below to complete payment with Paystack.')
           : <>Thank you for your order. A confirmation has been sent to <b>{email || 'your email'}</b>.</>}</p>
         {paymentError && <p role="alert">{paymentError}</p>}
         {pending && transferInfo && (

@@ -195,7 +195,7 @@ function SearchBody({ v, setV, close, go, setQuery, searchHistory, addSearch, cl
     return picked;
   })();
   void catalogVersion;
-  const trending = ['Apex 14 Pro', 'wireless earbuds', 'gaming laptop', 'smart bulb', 'power bank'];
+  const trending = ['smartphones', 'wireless earbuds', 'laptop', 'skincare', 'power bank'];
   const submit = (term) => {const t = (term ?? v).trim();if (!t) return;addSearch(t);setQuery(t);close();go('search', encodeURIComponent(t));};
   const openProduct = (id) => {close();go('product', id);};
   return (
@@ -239,7 +239,7 @@ function SearchBody({ v, setV, close, go, setQuery, searchHistory, addSearch, cl
             <button key={p.id} className="sm-result" onClick={() => openProduct(p.id)}>
                       <div className="sm-result-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></div>
                       <div className="sm-result-info"><b>{p.name}</b><small className="muted">{p.brand} · {(CATEGORIES.find((c) => c.slug === p.category) || {}).name}</small></div>
-                      <span className="sm-result-price">{naira(p.price)}</span>
+                      <span className="sm-result-price">{naira(Number(p.price || 0))}</span>
                     </button>
             )}
                 </div>
@@ -798,7 +798,7 @@ Fast nationwide delivery.</p>
       </div>
       <div className="foot-bottom wrap">
         <span>© 2026 Limitra Ltd. All rights reserved.</span>
-        <span className="row" style={{ gap: 20 }}><Link href={POLICY_PATHS.privacy}>Privacy</Link><Link href={POLICY_PATHS.terms}>Terms</Link><Link href={POLICY_PATHS.cookies}>Cookies</Link></span>
+        <span className="row" style={{ gap: 20 }}><Link href={POLICY_PATHS.privacy}>Privacy</Link><Link href={POLICY_PATHS.terms}>Terms</Link><Link href={POLICY_PATHS.cookies}>Cookies</Link><Link href="/pages/returns-and-refunds">Returns</Link></span>
       </div>
     </footer>);
 

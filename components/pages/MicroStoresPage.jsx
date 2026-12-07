@@ -1,26 +1,39 @@
 'use client';
 /* LIMITRA, MicroStores (public marketing/landing page) */
+import { useEffect, useState } from 'react';
 import { usePageCopy } from '@/lib/usePageCopy';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Placeholder } from '@/components/ui/Shared';
-import { MICROSTORES } from '@/lib/microstoresData';
+import { microstoresApi } from '@/lib/api/endpoints';
 import { MICROSTORE_TIERS, MICROSTORE_RATES, COMMISSION_CATEGORIES, STORE_ADVANTAGE, ORDERS_COUNT_YES, ORDERS_COUNT_NO } from '@/lib/creatorPrograms';
 import { CreatorProgramSwitcher, PerformanceTierBlock, CommissionTable, WhichOrdersCount, ApplySection } from '@/components/pages/CreatorPrograms';
 
+const TINTS = ['#0438B6', '#F67208', '#107A45', '#8E55E6'];
 
-
-
-
-
-
-
-const FEATURED_STORES = MICROSTORES.slice(0, 4);
-
-
+function unwrapFeaturedStores(res) {
+  const raw = Array.isArray(res) ? res : (res?.data || res?.items || res?.microstores || []);
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 4).map((s, i) => ({
+    slug: s.slug,
+    name: s.name || 'MicroStore',
+    color: s.theme_color || TINTS[i % TINTS.length],
+    logoUrl: s.logo_url || null,
+    products: Array.isArray(s.products) ? s.products : [],
+  }));
+}
 
 export function MicroStoresPage() {
   const copy = usePageCopy('microstores');
+  const [featuredStores, setFeaturedStores] = useState([]);
+  useEffect(() => {
+    let active = true;
+    microstoresApi.list({ per_page: 4 })
+      .then((res) => { if (active) setFeaturedStores(unwrapFeaturedStores(res)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const MS_TRUST = [
     ['package', copy("ms_trust.no-inventory-required")],
     ['truck', copy("ms_trust.products-delivery-returns-handled-by-limitra")],
@@ -156,32 +169,46 @@ export function MicroStoresPage() {
         </div>
       </section>
 
-      {/* featured microstores */}
-      <section className="sec" id="featured-stores">
-        <div className="wrap">
-          <div className="sec-head">
-            <div>
-              <div className="eyebrow">{copy("explore")}</div>
-              <h2>{copy("featured-microstores")}</h2>
-            </div>
-            <a className="see-all" onClick={() => go('microstoresExplore')} style={{ cursor: 'pointer' }}>{copy("see-all") + " "}<Icon name="arrowr" size={15} /></a>
-          </div>
-          <div className="ms-stores">
-            {FEATURED_STORES.map(s => (
-              <div key={s.slug} className="ms-store-card card">
-                <div className="ms-store-head">
-                  <span className="ms-store-avatar" style={{ background: s.color }}><Icon name="store" size={18} /></span>
-                  <div><b>{s.name}</b><small>{copy("limitra-com-ng")}{s.slug}</small></div>
-                </div>
-                <div className="ms-store-thumbs">
-                  {s.products.slice(0, 4).map(p => <div key={p.id} className="ms-store-thumb"><Placeholder label={p.name.split(' ')[0]} product={{ tint: p.tint }} /></div>)}
-                </div>
-                <button className="btn btn-outline btn-sm btn-block" onClick={() => go('microstore', s.slug)}>{copy("view-store") + " "}<Icon name="arrowr" size={14} /></button>
+      {/* featured microstores (live API) */}
+      {featuredStores.length > 0 && (
+        <section className="sec" id="featured-stores">
+          <div className="wrap">
+            <div className="sec-head">
+              <div>
+                <div className="eyebrow">{copy("explore")}</div>
+                <h2>{copy("featured-microstores")}</h2>
               </div>
-            ))}
+              <a className="see-all" onClick={() => go('microstoresExplore')} style={{ cursor: 'pointer' }}>{copy("see-all") + " "}<Icon name="arrowr" size={15} /></a>
+            </div>
+            <div className="ms-stores">
+              {featuredStores.map(s => (
+                <div key={s.slug} className="ms-store-card card">
+                  <div className="ms-store-head">
+                    <span className="ms-store-avatar" style={{ background: s.color }}>
+                      {s.logoUrl ? <img src={s.logoUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} /> : <Icon name="store" size={18} />}
+                    </span>
+                    <div><b>{s.name}</b><small>{copy("limitra-com-ng")}{s.slug}</small></div>
+                  </div>
+                  {s.products.length > 0 && (
+                    <div className="ms-store-thumbs">
+                      {s.products.slice(0, 4).map((p, idx) => (
+                        <div key={p.id || idx} className="ms-store-thumb">
+                          {p.image || p.thumbnail ? (
+                            <img src={p.image || p.thumbnail} alt={p.name || ''} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+                          ) : (
+                            <Placeholder label={(p.name || 'Item').split(' ')[0]} product={{ tint: s.color }} />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <button className="btn btn-outline btn-sm btn-block" onClick={() => go('microstore', s.slug)}>{copy("view-store") + " "}<Icon name="arrowr" size={14} /></button>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       <CommissionTable
         categories={COMMISSION_CATEGORIES}

@@ -14,7 +14,7 @@ const FAILED_STATUSES = new Set(['failed', 'cancelled', 'canceled', 'abandoned',
 
 function PaymentCallbackContent() {
   const searchParams = useSearchParams();
-  const { loadWallet } = useStore();
+  const { loadWallet, refreshCart, trackEvent } = useStore();
   const ref = searchParams.get('reference') || searchParams.get('trxref') || searchParams.get('transaction_id') || searchParams.get('tx_ref') || '';
   const kindParam = searchParams.get('kind');
   const orderId = searchParams.get('order_id');
@@ -23,6 +23,7 @@ function PaymentCallbackContent() {
   const [state, setState] = useState('loading'); // loading | success | failed | pending
   const [details, setDetails] = useState(null);
   const [error, setError] = useState('');
+  const [checkCount, setCheckCount] = useState(0);
 
   useEffect(() => {
     if (!ref) {
@@ -64,6 +65,8 @@ function PaymentCallbackContent() {
             orderId: data?.order_id || orderId,
           });
           if (SUCCESS_STATUSES.has(status)) {
+            await Promise.allSettled([loadWallet?.(), refreshCart?.()]);
+            trackEvent?.('purchase', { transaction_id: data?.order_id || orderId || ref, value: Number(data?.amount || 0), currency: 'NGN' });
             setState('success');
           } else if (FAILED_STATUSES.has(status)) {
             setState('failed');
@@ -79,7 +82,13 @@ function PaymentCallbackContent() {
     })();
 
     return () => { cancelled = true; };
-  }, [ref, isDeposit, orderId, loadWallet]);
+  }, [ref, isDeposit, orderId, loadWallet, refreshCart, trackEvent, checkCount]);
+
+  useEffect(() => {
+    if (state !== 'pending' || checkCount >= 5) return undefined;
+    const timer = setTimeout(() => setCheckCount((c) => c + 1), 4000);
+    return () => clearTimeout(timer);
+  }, [state, checkCount]);
 
   const iconName = state === 'success' ? 'check' : state === 'loading' || state === 'pending' ? 'clock' : 'info';
   const title =
@@ -136,13 +145,17 @@ function PaymentCallbackContent() {
           )}
 
           <div className="row" style={{ gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {state === 'pending' && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setCheckCount((c) => c + 1)}>
+                Check status again
+              </button>
+            )}
             {isDeposit ? (
               <Link href="/account/wallet" className="btn btn-primary btn-sm">Go to Wallet</Link>
             ) : (
-              <Link href="/account/orders" className="btn btn-primary btn-sm">View Orders</Link>
-            )}
-            {state !== 'success' && !isDeposit && (
-              <Link href="/checkout" className="btn btn-ghost btn-sm">Return to Checkout</Link>
+              <Link href="/account/orders" className="btn btn-primary btn-sm">
+                {state === 'failed' ? 'View Orders & Retry Payment' : 'View Orders'}
+              </Link>
             )}
             <Link href="/" className="btn btn-ghost btn-sm">Back to Store</Link>
           </div>

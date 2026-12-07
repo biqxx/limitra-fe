@@ -7,7 +7,12 @@ import { cardBrand as dataCardBrand } from '@/lib/data';
 import { gigApi } from '@/lib/api/endpoints';
 import { fieldErrorsFrom, messageFrom } from '@/lib/api/errors';
 
-export const NG_STATES = ['Lagos', 'Abuja (FCT)', 'Rivers', 'Oyo', 'Kano', 'Enugu', 'Kaduna', 'Delta'];
+export const NG_STATES = [
+  'Abia', 'Abuja (FCT)', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno',
+  'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'Gombe', 'Imo', 'Jigawa', 'Kaduna',
+  'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo',
+  'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara',
+];
 
 export function Modal({ title, sub, onClose, children, width = 520 }) {
   useEffect(() => {
@@ -111,6 +116,7 @@ export function AddressForm({ initial, onSave, onCancel }) {
   const [stations, setStations] = useState([]);
   const [centres, setCentres] = useState([]);
   const [locLoading, setLocLoading] = useState(false);
+  const [centresLoading, setCentresLoading] = useState(false);
   const [locError, setLocError] = useState('');
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
 
@@ -137,9 +143,11 @@ export function AddressForm({ initial, onSave, onCancel }) {
   useEffect(() => {
     if (f.type !== 'delivery' || !f.gig_station_id) {
       setCentres([]);
+      setCentresLoading(false);
       return;
     }
     let cancelled = false;
+    setCentresLoading(true);
     gigApi.serviceCentres(f.gig_station_id)
       .then((res) => {
         if (cancelled) return;
@@ -148,6 +156,9 @@ export function AddressForm({ initial, onSave, onCancel }) {
       })
       .catch((err) => {
         if (!cancelled) setLocError(messageFrom(err, 'Unable to load GIG Logistics service centres.'));
+      })
+      .finally(() => {
+        if (!cancelled) setCentresLoading(false);
       });
     return () => { cancelled = true; };
   }, [f.type, f.gig_station_id]);
@@ -161,6 +172,7 @@ export function AddressForm({ initial, onSave, onCancel }) {
       latitude: null,
       longitude: null,
       state: selectedStation?.state_name || selectedStation?.name || s.state,
+      city: selectedStation?.name || s.city,
     }));
   };
 
@@ -182,7 +194,11 @@ export function AddressForm({ initial, onSave, onCancel }) {
     if (!f.phone.trim()) er.phone = 'Phone number is required';
     if (!f.line1.trim()) er.line1 = 'Street address is required';
     if (f.type === 'delivery') {
-      if (!f.gig_station_id) er.gig_station_id = 'GIG Logistics station is required';
+      if (!f.gig_station_id && stations.length > 0) er.gig_station_id = 'GIG Logistics station is required';
+      if (stations.length === 0) {
+        if (!f.city.trim()) er.city = 'City is required';
+        if (!f.state.trim()) er.state = 'State is required';
+      }
     } else {
       if (!f.city.trim()) er.city = 'City is required';
       if (!f.state.trim()) er.state = 'State is required';
@@ -191,8 +207,12 @@ export function AddressForm({ initial, onSave, onCancel }) {
     if (Object.keys(er).length) return;
     setSaving(true);
     try {
+      const selectedStation = stations.find(c => String(c.id) === String(f.gig_station_id));
+      const selectedCentre = centres.find(t => String(t.id) === String(f.gig_service_centre_id));
+      const resolvedCity = f.city?.trim() || selectedCentre?.name || selectedStation?.name || f.state || 'Lagos';
       const payload = {
         ...f,
+        city: resolvedCity,
         country: 'NG',
         postal_code: f.postal_code?.trim() || null,
         gig_station_id: f.type === 'delivery' && f.gig_station_id ? Number(f.gig_station_id) : null,
@@ -213,11 +233,11 @@ export function AddressForm({ initial, onSave, onCancel }) {
       <div className="form-grid">
         <FSelect label="Address type" value={f.type === 'billing' ? 'Billing' : 'Delivery'} onChange={v => set('type', v === 'Billing' ? 'billing' : 'delivery')} options={['Delivery', 'Billing']} />
         <FField label="Postal code" value={f.postal_code} onChange={v => set('postal_code', v)} err={errs.postal_code} placeholder="100001" />
-        <FField label="Recipient name" value={f.recipient_name} onChange={v => set('recipient_name', v)} err={errs.recipient_name} placeholder="Lucy Limitra" />
+        <FField label="Recipient name" value={f.recipient_name} onChange={v => set('recipient_name', v)} err={errs.recipient_name} placeholder="Amina Okafor" />
         <FField label="Phone number" type="tel" value={f.phone} onChange={v => set('phone', v)} err={errs.phone} placeholder="0800 000 0000" />
         <FField label="Address line 1" span="full" value={f.line1} onChange={v => set('line1', v)} err={errs.line1} placeholder="14 Admiralty Way, Lekki Phase 1" />
         <FField label="Address line 2 (optional)" span="full" value={f.line2 || ''} onChange={v => set('line2', v)} placeholder="Apartment, suite, etc." />
-        {f.type === 'delivery' ? (
+        {f.type === 'delivery' && (stations.length > 0 || locLoading) ? (
           <>
             <FSelect
               label="GIG Logistics station"
@@ -232,8 +252,16 @@ export function AddressForm({ initial, onSave, onCancel }) {
               label="Nearest GIG service centre"
               value={f.gig_service_centre_id}
               onChange={onCentreChange}
-              disabled={!f.gig_station_id || centres.length === 0}
-              placeholder={!f.gig_station_id ? 'Select a station first' : centres.length === 0 ? 'Loading service centres…' : 'Select nearest service centre'}
+              disabled={!f.gig_station_id || centresLoading || centres.length === 0}
+              placeholder={
+                !f.gig_station_id
+                  ? 'Select a station first'
+                  : centresLoading
+                    ? 'Loading service centres…'
+                    : centres.length === 0
+                      ? 'No service centres (doorstep delivery available)'
+                      : 'Select nearest service centre'
+              }
               options={centres.map(t => ({ value: String(t.id), label: t.name }))}
               err={errs.gig_service_centre_id}
             />
