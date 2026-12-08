@@ -158,10 +158,10 @@ export function AuthPage({ mode = 'signin' }) {
   useEffect(() => {if (m === 'signup' || m === 'forgot') setIdm('email');}, [m]);
   useEffect(() => {
     if (m !== 'otp') return;
-    setResend(28);
+    setResend(otpFrom === 'login' ? 60 : 28);
     const id = setInterval(() => setResend((r) => r > 0 ? r - 1 : 0), 1000);
     return () => clearInterval(id);
-  }, [m]);
+  }, [m, otpFrom]);
 
   const isSocial = idm !== 'email';
   const meta = ID_METHODS[idm];
@@ -177,7 +177,7 @@ export function AuthPage({ mode = 'signin' }) {
     else setFormError(messageFrom(err));
   };
 
-  const otpDest = idm === 'email' ? f.id || 'your email' :
+  const otpDest = idm === 'email' ? pendingEmail || f.id || 'your email' :
   idm === 'WhatsApp' ? f.id || 'your WhatsApp' :
   '@' + (f.id.replace(/^@/, '') || 'your handle') + ' on ' + idm;
 
@@ -304,12 +304,12 @@ export function AuthPage({ mode = 'signin' }) {
 
     if (m === 'otp' && otpFrom === 'login') {
       try {
-        await authApi.otpVerify({ email: pendingEmail, otp });
+        await authApi.otpVerify({ email: pendingEmail, code: otp });
         const loggedIn = await refreshUser();
         toast('Welcome back!');
         await routeAfterAuth(loggedIn);
       } catch (err) {
-        applyErrors(err, { otp: 'otp' });
+        applyErrors(err, { otp: 'code' });
       } finally {
         setLoading(false);
       }
@@ -371,6 +371,8 @@ export function AuthPage({ mode = 'signin' }) {
       setErrs({ id: 'Enter your email address first' });
       return;
     }
+    setErrs({});
+    setFormError('');
     setLoading(true);
     try {
       await authApi.otpRequest({ email });
@@ -378,17 +380,19 @@ export function AuthPage({ mode = 'signin' }) {
       setOtpFrom('login');
       setOtp('');
       setM('otp');
-      setResend(28);
+      setResend(60);
       toast('One-time login code sent');
     } catch (err) {
-      toast(messageFrom(err), 'error');
+      const msg = messageFrom(err);
+      setFormError(msg);
+      toast(msg, 'error');
     } finally {
       setLoading(false);
     }
   };
 
   const resendCode = async () => {
-    setResend(28);
+    setResend(otpFrom === 'login' ? 60 : 28);
     if (otpFrom === 'forgot') {
       try { await authApi.forgotPassword({ email: pendingEmail }); toast('Code resent'); }
       catch (err) { toast(messageFrom(err), 'error'); }
@@ -490,7 +494,7 @@ export function AuthPage({ mode = 'signin' }) {
 
           <form onSubmit={submit} className="auth-form">
               <FormAlert>{formError}</FormAlert>
-              {m === 'signup' && <AuthField label="Full name" icon="user" value={f.name} onChange={(v) => setF((s) => ({ ...s, name: v }))} err={errs.name} placeholder="Lucy Limitra" />}
+              {m === 'signup' && <AuthField label="Full name" icon="user" value={f.name} onChange={(v) => setF((s) => ({ ...s, name: v }))} err={errs.name} placeholder="Full name" />}
 
               <AuthField
               label={meta.label}
