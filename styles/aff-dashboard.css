@@ -47,7 +47,7 @@
 .aff-promo-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .aff-promo-body { padding: 14px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .aff-promo-name { font-family: var(--font-display); font-weight: 700; font-size: 14px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.aff-promo-meta { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 10px; }
+.aff-promo-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .aff-promo-price { font-family: var(--font-display); font-weight: 700; font-size: 15px; }
 .aff-promo-comm { font-family: var(--font-display); font-weight: 700; font-size: 11.5px; color: var(--accent); background: var(--accent-soft); padding: 3px 8px; border-radius: var(--r-pill); }
 .aff-promo-body .adm-btn { margin-top: auto; }
@@ -162,4 +162,10 @@
   .aff-res-grid { grid-template-columns: 1fr; }
   .aff-qr-block { flex-direction: column; align-items: flex-start; }
 }
-@media (max-width: 520px) { .aff-promo-grid { grid-template-columns: 1fr 1fr; } .aff-podium { grid-template-columns: 1fr; } }
+@media (max-width: 420px) {
+  /* 2 columns (set at 860px) was carried all the way down to the smallest
+     phones — each promo card's price + commission-badge row has no wrap
+     protection and risked overflowing in a ~150px-wide column. */
+  .aff-promo-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) { .aff-podium { grid-template-columns: 1fr; } }

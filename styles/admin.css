@@ -528,6 +528,15 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 }
 @media (max-width: 860px) {
   .adm { grid-template-columns: 1fr; }
+  /* .adm.collapsed (desktop sidebar-collapse toggle, set outside any @media
+     block at line 7) has higher specificity than the plain .adm reset just
+     above, so it silently won here whenever `collapsed` was still true from
+     a desktop session (collapsed state persists across a resize) — leaving a
+     stray reserved 68px column at the left instead of the single full-width
+     column every other .collapsed override in this block already resets to
+     (adm-side width, adm-nav-grp, adm-brand, adm-link span, adm-badge below
+     all correctly re-target .adm.collapsed; this was the one left at .adm). */
+  .adm.collapsed { grid-template-columns: 1fr; }
   .adm-burger { display: grid; }
   .adm-side { position: fixed; z-index: 100; width: 252px; left: 0; top: 0; transform: translateX(-100%); }
   .adm.mobopen .adm-side { transform: none; box-shadow: var(--shadow-pop); }
@@ -572,7 +581,15 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 .adm-variant-opt-row > button:hover { color: var(--red); }
 
 /* sourcing */
-.src-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+/* .src-grid used to be redefined here too (repeat(auto-fill, minmax(220px,1fr)),
+   own 560px override below) — same class name as the real, live one at line 466
+   (used by AdminSourcing.jsx's results grid, with correct 1180/900/620px
+   breakpoints), and since this one came later in the cascade it silently won
+   at every width, disabling that grid's real responsive breakpoints entirely.
+   Removed; the classes below (.src-card-thumb/-supplier/-unavail/-import) are
+   unused by any current component so left alone rather than risk changing
+   .src-card/.src-card-body/.src-card-price's live cosmetic properties, which
+   this dead block also happens to redeclare. */
 .src-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .src-card-thumb { position: relative; aspect-ratio: 1; background: var(--surface-2); }
 .src-card-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -582,9 +599,6 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 .src-card-body b { font-size: 13.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .src-card-price { font-family: var(--font-display); font-weight: 700; font-size: 15px; }
 .src-card-import { margin-top: auto; }
-@media (max-width: 560px) {
-  .src-grid { grid-template-columns: repeat(2, 1fr); }
-}
 
 /* pricing rules */
 .prc-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }

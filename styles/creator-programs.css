@@ -50,3 +50,13 @@
 @media (max-width: 860px) {
   .cp-switch { grid-template-columns: 1fr; }
 }
+@media (max-width: 480px) {
+  /* .cp-card-head/.cp-card-desc's 58% max-width exists to dodge
+     .cp-card-photo sitting top-right — fine on desktop (card ~1/3 of a wide
+     row) but on a full-width single-column phone card it crams a ~130-char
+     description into a ~190px-wide column (6-7 wrapped lines) while ~40% of
+     the now much wider card sits empty behind the photo. Shrinks the photo
+     and gives the text more of the card's real width. */
+  .cp-card-photo { width: 34%; height: 44%; }
+  .cp-card-head, .cp-card-desc { max-width: 68%; }
+}
