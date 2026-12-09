@@ -11,7 +11,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { naira, CATEGORIES } from '@/lib/data';
 import { getVariants, setVariants, applyStoredVariants } from '@/lib/variantsStore';
 import { cartesianCombos, defaultSku, groupsFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
-import { productsApi, categoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
+import { productsApi, categoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminProcurementApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
 import { downloadCsv } from '@/lib/download';
 import { hasPermission } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
@@ -48,6 +48,7 @@ function normalizeAdminOrder(o) {
     date: o.created_at ?? o.date,
     itemCount,
     total: Number(o.order_total ?? (Number(o.total ?? o.total_amount ?? o.grand_total ?? o.amount ?? 0) + Number(o.credit_total ?? 0))),
+    procurementSummary: o.procurement_summary || null,
     raw: o,
   };
 }
@@ -1072,12 +1073,15 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
   const [dispatching, setDispatching] = useState(false);
   const labelHtml = buildShippingLabelHtml(labelOrder);
   const hasTracking = !!labelOrder?.tracking?.tracking_number;
+  const isRedStar = (labelOrder?.delivery_method ?? order.raw?.delivery_method) === 'redstar';
+  const carrierName = isRedStar ? 'Red Star Logistics' : 'GIG Logistics';
 
-  const registerGig = async () => {
+  const registerShipment = async () => {
     setDispatching(true);
     try {
-      await adminOrdersApi.shipGig(order.id, {});
-      addToast(`Order #${order.id} registered with GIG Logistics`);
+      const dispatch = isRedStar ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
+      await dispatch(order.id, {});
+      addToast(`Order #${order.id} registered with ${carrierName}`);
       await reload();
       onDispatched?.();
     } catch (error) {
@@ -1098,16 +1102,16 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
         <div className="adm-drawer-body">
           <div className="row between" style={{ marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
             <span className="muted" style={{ fontSize: 12.5 }}>
-              4×6″ (100×150mm) thermal shipping label · {hasTracking ? `GIG Waybill: ${labelOrder.tracking.tracking_number}` : 'Not yet registered with GIG Logistics'}
+              4×6″ (100×150mm) thermal shipping label · {hasTracking ? `Waybill: ${labelOrder.tracking.tracking_number}` : `Not yet registered with ${carrierName}`}
             </span>
             {!loading && !hasTracking && (
               <button
                 type="button"
                 className="adm-btn primary"
                 disabled={dispatching}
-                onClick={registerGig}
+                onClick={registerShipment}
               >
-                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : 'Register with GIG Logistics'}
+                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : `Register with ${carrierName}`}
               </button>
             )}
           </div>
@@ -1179,16 +1183,219 @@ function OrderDrawer({ title, sub, saving, canSave, onClose, onSave, saveLabel, 
 // The generic status-update endpoint's own enum only covers
 // processing/in_transit/delivered — "shipped" is set via the dedicated
 // /ship action below instead (it needs courier/tracking_number, not just
+function renderProcurementPill(order, onClick) {
+  const summary = order.procurementSummary;
+  if (!summary || order.status === 'cancelled' || order.paymentStatus !== 'paid') {
+    return <span className="muted" style={{ fontSize: 12 }}>—</span>;
+  }
+  const { status, bought_items: bought = 0, total_items: total = 0 } = summary;
+  const cls = status === 'bought' ? 'ok' : status === 'partially_bought' ? 'warn' : 'muted';
+  const label =
+    status === 'bought'
+      ? `Bought (${bought}/${total})`
+      : status === 'partially_bought'
+        ? `Partial (${bought}/${total})`
+        : 'Not bought';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`adm-pill ${cls}`}
+      style={{ border: 'none', cursor: 'pointer' }}
+      title="View item supplier purchase status"
+    >
+      {label}
+    </button>
+  );
+}
+
+function OrderProcurementDrawer({ order, canPurchase, onClose, onUpdated }) {
+  const toast = useAdminToast();
+  const { detail, loading, reload } = useOrderDetail(order);
+  const [extRef, setExtRef] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busyId, setBusyId] = useState(null);
+
+  const items = Array.isArray(detail?.items) ? detail.items : [];
+  const unboughtIds = items.filter((it) => !it?.procurement?.purchased).map((it) => it.id);
+  const isPaidActive = detail?.payment_status === 'paid' && ['confirmed', 'processing'].includes(String(detail?.status || '').toLowerCase());
+
+  const markItems = async (itemIds) => {
+    if (!itemIds.length) return;
+    setBusyId(itemIds.length > 1 ? 'all' : itemIds[0]);
+    try {
+      await adminProcurementApi.markPurchased({
+        order_item_ids: itemIds,
+        external_supplier_order_id: extRef.trim() || null,
+        notes: notes.trim() || null,
+        source_channel: 'admin_web',
+      });
+      toast(`Marked ${itemIds.length} item${itemIds.length === 1 ? '' : 's'} as bought`);
+      setExtRef('');
+      setNotes('');
+      await reload();
+      await onUpdated?.();
+    } catch (err) {
+      toast(messageFrom(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const unmarkItem = async (itemId) => {
+    setBusyId(itemId);
+    try {
+      await adminProcurementApi.unmarkPurchased({
+        order_item_ids: [itemId],
+        reason: 'Reverted from Admin Orders drawer',
+      });
+      toast('Item reverted to Not Bought');
+      await reload();
+      await onUpdated?.();
+    } catch (err) {
+      toast(messageFrom(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-drawer-scrim" onClick={onClose} />
+      <div className="adm-drawer" role="dialog" aria-label="Supplier purchase status">
+        <div className="adm-drawer-h">
+          <h3>Supplier Purchase Status · #{order.id}</h3>
+          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </div>
+        <div className="adm-drawer-body">
+          {loading ? (
+            <SkeletonRows rows={4} />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="row between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className="muted" style={{ fontSize: 12.5 }}>
+                  Order <b>{detail?.number || `#${order.id}`}</b> · {items.length} line item{items.length === 1 ? '' : 's'}
+                </span>
+                {canPurchase && isPaidActive && unboughtIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="adm-btn primary"
+                    disabled={busyId !== null}
+                    onClick={() => markItems(unboughtIds)}
+                  >
+                    <Icon name="check" size={14} /> {busyId === 'all' ? 'Saving…' : `Mark All Bought (${unboughtIds.length})`}
+                  </button>
+                )}
+              </div>
+
+              {canPurchase && isPaidActive && unboughtIds.length > 0 && (
+                <div className="panel" style={{ padding: 12, background: 'var(--surface-2)', display: 'grid', gap: 8 }}>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Supplier Order # (optional)</span>
+                    <input value={extRef} onChange={(e) => setExtRef(e.target.value)} placeholder="e.g. Amazon 112-8941234-5521009" />
+                  </label>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Note (optional)</span>
+                    <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Purchased via Limitra account" />
+                  </label>
+                </div>
+              )}
+
+              {items.map((it) => {
+                const proc = it.procurement || {};
+                const opts = Object.entries(it.selected_options || {});
+                return (
+                  <div key={it.id} className="panel" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="row between" style={{ gap: 8, alignItems: 'flex-start' }}>
+                      <div>
+                        <b>{it.name}</b>
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          Qty ×{it.quantity} {it.sku ? `· SKU ${it.sku}` : ''}
+                        </div>
+                      </div>
+                      <span className={`adm-pill ${proc.purchased ? 'ok' : 'warn'}`}>
+                        {proc.purchased ? 'Bought' : 'Not bought'}
+                      </span>
+                    </div>
+
+                    {opts.length > 0 && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {opts.map(([k, v]) => (
+                          <span key={k} className="adm-pill muted" style={{ fontSize: 11 }}>{k}: {String(v)}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {proc.purchased ? (
+                      <div className="row between" style={{ gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                        <span className="muted">
+                          Supplier: <b style={{ textTransform: 'capitalize' }}>{proc.supplier || '—'}</b>
+                          {proc.external_supplier_order_id ? ` · Ref #${proc.external_supplier_order_id}` : ''}
+                          {proc.purchased_by?.email ? ` · by ${proc.purchased_by.email}` : ''}
+                          {proc.purchased_at ? ` · ${fmtOrderDate(proc.purchased_at)}` : ''}
+                        </span>
+                        <div className="row" style={{ gap: 6 }}>
+                          {proc.supplier_product_url && (
+                            <a href={proc.supplier_product_url} target="_blank" rel="noopener noreferrer" className="adm-btn ghost" style={{ padding: '4px 8px', fontSize: 12 }}>
+                              Supplier ↗
+                            </a>
+                          )}
+                          {canPurchase && (
+                            <button
+                              type="button"
+                              className="adm-btn ghost"
+                              style={{ padding: '4px 8px', fontSize: 12 }}
+                              disabled={busyId !== null}
+                              onClick={() => unmarkItem(it.id)}
+                            >
+                              {busyId === it.id ? '…' : 'Undo'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      canPurchase && isPaidActive && (
+                        <div className="row" style={{ justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="adm-btn ghost"
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            disabled={busyId !== null}
+                            onClick={() => markItems([it.id])}
+                          >
+                            <Icon name="check" size={13} /> {busyId === it.id ? 'Saving…' : 'Mark Bought'}
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="adm-drawer-foot">
+          <button className="adm-btn ghost" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
 // a status string).
 const STATUS_UPDATE_OPTIONS = ['processing', 'in_transit', 'delivered'];
 
 export function AdminOrders() {
+  const { user } = useStore();
+  const canPurchase = hasPermission(user, 'procurement.purchase');
   const highlight = useSearchParams().get('highlight');
   useHighlight(highlight);
   const toast = useAdminToast();
   const [orders, setOrders] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState('All');
+  const [procFilter, setProcFilter] = useState('all');
+  const [procOrder, setProcOrder] = useState(null);
   const [shippingLabel, setShippingLabel] = useState(null);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('recent');
@@ -1219,7 +1426,18 @@ export function AdminOrders() {
 
   const tabs = ['All', ...ORDER_STATUSES];
   const O = orders;
-  const matchesOrder = (o) => (status === 'All' || o.status === status) && (!q || String(o.id).toLowerCase().includes(q.toLowerCase()) || (o.customer || '').toLowerCase().includes(q.toLowerCase()));
+  const matchesOrder = (o) => {
+    if (status !== 'All' && o.status !== status) return false;
+    if (procFilter !== 'all') {
+      const pStatus = o.procurementSummary?.status || 'unbought';
+      if (o.paymentStatus !== 'paid' || o.status === 'cancelled') return false;
+      if (pStatus !== procFilter) return false;
+    }
+    if (q && !String(o.id).toLowerCase().includes(q.toLowerCase()) && !(o.customer || '').toLowerCase().includes(q.toLowerCase()) && !String(o.raw?.number || '').toLowerCase().includes(q.toLowerCase())) {
+      return false;
+    }
+    return true;
+  };
   const sortOrder = (a, b) => {
     if (sort === 'total-high') return b.total - a.total;
     if (sort === 'total-low') return a.total - b.total;
@@ -1252,7 +1470,7 @@ export function AdminOrders() {
       setExporting(false);
     }
   };
-  const { shown: oShown, pagerProps: oPager } = usePager(list, q + status + sort);
+  const { shown: oShown, pagerProps: oPager } = usePager(list, q + status + procFilter + sort);
   const toggleSelected = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const pageAllSelected = oShown.length > 0 && oShown.every(o => selected.has(o.id));
   const toggleSelectPage = () => setSelected(s => {
@@ -1318,7 +1536,8 @@ export function AdminOrders() {
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search order # or customer…" value={q} onChange={e => setQ(e.target.value)} /></div>
         {tabs.map(t => <button key={t} className={'adm-chip' + (status === t ? ' on' : '')} onClick={() => setStatus(t)}>{t === 'All' ? 'All' : (ORDER_STATUS_LABEL[t] || t)}</button>)}
-        <div className="adm-filters-r">
+        <div className="adm-filters-r" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <AdmSelect compact icon="bag" title="Supplier status" value={procFilter} options={[{ value: 'all', label: 'Supplier: All' }, { value: 'unbought', label: 'Supplier: Not bought' }, { value: 'partially_bought', label: 'Supplier: Partial' }, { value: 'bought', label: 'Supplier: Bought' }]} onChange={setProcFilter} />
           <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'recent', label: 'Most recent' }, { value: 'oldest', label: 'Oldest first' }, { value: 'total-high', label: 'Total: High → Low' }, { value: 'total-low', label: 'Total: Low → High' }, { value: 'items', label: 'Most items' }]} onChange={setSort} />
         </div>
       </div>
@@ -1336,14 +1555,16 @@ export function AdminOrders() {
           )}
           <div className="adm-table-wrap">
             <table className="adm-table">
-              <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} aria-label="Select all on this page" /></th><th>Order</th><th>Customer</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th><th></th></tr></thead>
+              <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} aria-label="Select all on this page" /></th><th>Order</th><th>Customer</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th><th>Supplier</th><th></th></tr></thead>
               <tbody>{oShown.map(o => (
                 <tr key={o.id} data-hlkey={o.id + ' ' + (o.customer || '')}>
                   <td><input type="checkbox" checked={selected.has(o.id)} onChange={() => toggleSelected(o.id)} aria-label={`Select order #${o.id}`} /></td>
                   <td><b style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13.5 }}>#{o.id}</b></td>
                   <td>{o.customer}</td><td className="muted">{fmtOrderDate(o.date)}</td><td>{o.itemCount}</td><td><b>{naira(o.total)}</b></td>
                   <td><span className={'adm-pill ' + (ORDER_STATUS_CLS[o.status] || 'muted')}>{ORDER_STATUS_LABEL[o.status] || o.status}</span></td>
+                  <td>{renderProcurementPill(o, () => setProcOrder(o))}</td>
                   <td><div className="adm-rowact">
+                    <button title="Supplier purchase details" onClick={() => setProcOrder(o)}><Icon name="bag" size={15} /></button>
                     <button title="Thermal receipt / invoice" onClick={() => setInvoice(o)}><Icon name="eye" size={15} /></button>
                     <button title="Shipping label" onClick={() => setShippingLabel(o)}><Icon name="tag" size={15} /></button>
                     <button title="Update status" onClick={() => setStatusDraft({ order: o, status: STATUS_UPDATE_OPTIONS[0], note: '' })}><Icon name="edit" size={15} /></button>
@@ -1359,6 +1580,7 @@ export function AdminOrders() {
           </>
         )}
       </div>
+      {procOrder && <OrderProcurementDrawer order={procOrder} canPurchase={canPurchase} onClose={() => setProcOrder(null)} onUpdated={loadOrders} />}
       {invoice && <InvoiceModal order={invoice} onClose={() => setInvoice(null)} />}
       {shippingLabel && <ShippingLabelModal order={shippingLabel} onClose={() => setShippingLabel(null)} onDispatched={loadOrders} />}
 
@@ -1390,8 +1612,8 @@ export function AdminOrders() {
           <div className="panel" style={{ padding: 12, marginBottom: 14, background: 'var(--surface-2)' }}>
             <div className="row between" style={{ gap: 10, flexWrap: 'wrap' }}>
               <div>
-                <b>GIG Logistics</b>
-                <div className="muted" style={{ fontSize: 12 }}>Register shipment with GIG Logistics &amp; generate waybill automatically.</div>
+                <b>{shipDraft.order.raw?.delivery_method === 'redstar' ? 'Red Star Logistics' : 'GIG Logistics'}</b>
+                <div className="muted" style={{ fontSize: 12 }}>Register the shipment and generate a waybill.</div>
               </div>
               <button
                 type="button"
@@ -1400,14 +1622,15 @@ export function AdminOrders() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    await adminOrdersApi.shipGig(shipDraft.order.id, {});
-                    toast('Order dispatched to GIG Logistics');
+                    const dispatch = shipDraft.order.raw?.delivery_method === 'redstar' ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
+                    await dispatch(shipDraft.order.id, {});
+                    toast('Shipment registered');
                     setShipDraft(null);
                     await loadOrders();
                   } catch (error) { toast(messageFrom(error)); } finally { setSaving(false); }
                 }}
               >
-                <Icon name="truck" size={14} /> Dispatch via GIG Logistics
+                <Icon name="truck" size={14} /> Register shipment
               </button>
             </div>
           </div>
