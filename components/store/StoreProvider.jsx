@@ -660,6 +660,7 @@ export function StoreProvider({ children }) {
       ? opts.selectedOptions
       : (fallbackVariant?.attributes || {});
     const unitPrice = opts.unitPrice ?? fallbackVariant?.price ?? product.price;
+    const compareAtPrice = opts.compareAtPrice ?? Number(fallbackVariant?.compare_at_price ?? product.was ?? 0);
 
     if (!isAuthenticated) {
       const variantKey = Object.keys(variants).sort().map(k => `${k}:${variants[k].label}`).join('|');
@@ -668,7 +669,7 @@ export function StoreProvider({ children }) {
         const ex = c.find(i => i.key === key);
         if (ex) return c.map(i => i.key === key ? { ...i, qty: i.qty + qty } : i);
         return [...c, {
-          key, id: product.id, qty, variants, unitPrice, variantId, selectedOptions,
+          key, id: product.id, qty, variants, unitPrice, compareAtPrice, variantId, selectedOptions,
           product: {
             id: product.id,
             name: product.name,
@@ -698,6 +699,7 @@ export function StoreProvider({ children }) {
             selected_options: selectedOptions,
             quantity: qty,
             unit_price: unitPrice,
+            compare_at_price: compareAtPrice > unitPrice ? compareAtPrice : null,
             price: unitPrice,
             product,
           },
@@ -860,6 +862,7 @@ export function StoreProvider({ children }) {
           qty: it.quantity,
           variants,
           unitPrice: Number(it.unit_price ?? it.price ?? p?.price ?? 0),
+          compareAtPrice: Number(it.compare_at_price ?? p?.compare_at_price ?? 0),
           product: p ? {
             id: p.id,
             slug: p.slug || `product-${p.id}`,

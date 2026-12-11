@@ -241,12 +241,13 @@ export function CartPage() {
                 <div className="ci-price">
                   {(() => {
                     const unit = unitPriceOf(it, p);
-                    const onSale = p.was > unit;
+                    const wasUnit = Number(it.compareAtPrice) > unit ? Number(it.compareAtPrice) : p.was;
+                    const onSale = wasUnit > unit;
                     return (
                       <>
-                        {onSale ? <small className="ci-was">{naira(p.was * it.qty)}</small> : null}
+                        {onSale ? <small className="ci-was">{naira(wasUnit * it.qty)}</small> : null}
                         <b className={onSale ? 'sale' : ''}>{naira(unit * it.qty)}</b>
-                        {onSale ? <small className="ci-save">Save {naira((p.was - unit) * it.qty)}</small> : (it.qty > 1 ? <small className="muted">{naira(unit)} each</small> : null)}
+                        {onSale ? <small className="ci-save">Save {naira((wasUnit - unit) * it.qty)}</small> : (it.qty > 1 ? <small className="muted">{naira(unit)} each</small> : null)}
                       </>
                     );
                   })()}

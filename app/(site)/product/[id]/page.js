@@ -18,7 +18,7 @@ function extractImageUrls(product) {
 
 async function getProduct(id) {
   if (!id) return null;
-  return fetchApiJson(`/products/${encodeURIComponent(id)}`, { revalidate: 300, requireSuccess: true });
+  return fetchApiJson(`/products/${encodeURIComponent(id)}`, { revalidate: 30, requireSuccess: true });
 }
 
 export async function generateMetadata({ params }) {

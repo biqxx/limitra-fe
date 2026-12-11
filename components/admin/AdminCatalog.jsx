@@ -151,6 +151,8 @@ function invalidateStorefrontCatalogCache() {
   try {
     sessionStorage.removeItem('lim_catalog_cache_v1');
     sessionStorage.removeItem('lim_catalog_cache_v2');
+    sessionStorage.removeItem('lim_catalog_cache_v3');
+    sessionStorage.removeItem('lim_catalog_cache_v4');
   } catch (e) {}
   window.dispatchEvent(new Event('lim:catalog-dirty'));
 }
@@ -411,7 +413,16 @@ export function AdminProducts({ editId }) {
             if (bulkDiscount.endsAt) payload.discount_ends_at = new Date(bulkDiscount.endsAt).toISOString();
             const ids = [...selected];
             const results = await Promise.allSettled(ids.map(id => adminProductsApi.applyDiscount(id, payload)));
+            results.forEach((result, idx) => {
+              if (result.status !== 'fulfilled') return;
+              const updated = result.value?.data ?? result.value;
+              if (updated) {
+                const remapped = mapAdminProduct(updated);
+                setVariants(ids[idx], remapped.variants || []);
+              }
+            });
             const failed = results.filter(r => r.status === 'rejected').length;
+            invalidateStorefrontCatalogCache();
             t(failed === 0 ? `Discount applied to ${ids.length} product${ids.length === 1 ? '' : 's'}` : `Applied to ${ids.length - failed} of ${ids.length} — ${failed} failed`);
             setBulkDiscount(null);
             setSelected(new Set());
@@ -825,11 +836,18 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                           if (discEndsAt) payload.discount_ends_at = new Date(discEndsAt).toISOString();
                           const res = await adminProductsApi.applyDiscount(f.id, payload);
                           const updated = res?.data ?? res;
-                          setF(curr => ({
-                            ...curr,
-                            price: Number(updated?.price ?? curr.price),
-                            _raw: updated ? { ...curr._raw, ...updated, sources: updated.sources ?? curr._raw?.sources } : curr._raw,
-                          }));
+                          if (updated) {
+                            const mergedRaw = { ...f._raw, ...updated, sources: updated.sources ?? f._raw?.sources };
+                            const remapped = mapAdminProduct(mergedRaw);
+                            setVariants(f.id, remapped.variants || []);
+                            setF(curr => ({
+                              ...curr,
+                              price: remapped.price,
+                              variants: remapped.variants,
+                              variantStock: remapped.variantStock,
+                              _raw: remapped._raw,
+                            }));
+                          }
                           invalidateStorefrontCatalogCache();
                           onMutated?.();
                           addToast('Discount applied');
@@ -856,11 +874,18 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                             setDiscValue('');
                             setDiscStartsAt('');
                             setDiscEndsAt('');
-                            setF(curr => ({
-                              ...curr,
-                              price: Number(updated?.price ?? curr.price),
-                              _raw: updated ? { ...curr._raw, ...updated, sources: updated.sources ?? curr._raw?.sources } : curr._raw,
-                            }));
+                            if (updated) {
+                              const mergedRaw = { ...f._raw, ...updated, sources: updated.sources ?? f._raw?.sources };
+                              const remapped = mapAdminProduct(mergedRaw);
+                              setVariants(f.id, remapped.variants || []);
+                              setF(curr => ({
+                                ...curr,
+                                price: remapped.price,
+                                variants: remapped.variants,
+                                variantStock: remapped.variantStock,
+                                _raw: remapped._raw,
+                              }));
+                            }
                             invalidateStorefrontCatalogCache();
                             onMutated?.();
                             addToast('Discount removed');

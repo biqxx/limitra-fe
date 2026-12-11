@@ -7,7 +7,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Thumb, REAL_IMG, Placeholder, Stars, QtyStepper, Breadcrumbs, SectionHead, ProductCard, EmptyState, DiscountTimer, Skel, SkeletonLines } from '@/components/ui/Shared';
 import { ShareButton } from '@/components/share/Share';
 import { VideoStage, normalizeVideo } from '@/components/video/Video';
-import { CATEGORIES, naira, byId, bySlug, byCat, effectivePrice } from '@/lib/data';
+import { CATEGORIES, naira, byId, bySlug, byCat, effectivePrice, effectiveCompareAtPrice } from '@/lib/data';
 import { productsApi, reviewsApi, videosApi } from '@/lib/api/endpoints';
 import { comboKey, groupsFromFlatVariants, imageMapFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
 
@@ -144,7 +144,7 @@ function mapProductDetails(product, registerImage = true) {
   };
 }
 
-function Gallery({ product, variantKey, activeImages }) {
+function Gallery({ product, variantKey, activeImages, discountPct = 0 }) {
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(false);
   const [pos, setPos] = useState({ x: 50, y: 50 });
@@ -200,7 +200,7 @@ function Gallery({ product, variantKey, activeImages }) {
       ) : (
         <div className={'g-main g-clickable' + (gImgs ? ' g-main-contain' : '')} onClick={() => setLightbox(true)}>
           <div className="thumb-badges">
-            {product.off > 0 && <span className="badge badge-sale">-{product.off}%</span>}
+            {(discountPct > 0 || product.off > 0) && <span className="badge badge-sale">-{discountPct || product.off}%</span>}
             {product.badges?.includes('new') && <span className="badge badge-new">New</span>}
           </div>
           {gImgs
@@ -451,6 +451,13 @@ export function ProductPage({ id, initialProduct }) {
       ) || null
     : null;
   const comboStockRec = exactComboRec || fallbackComboRec;
+  const compareAt = comboStockRec?.compare_at_price != null && Number(comboStockRec.compare_at_price) > 0
+    ? Number(comboStockRec.compare_at_price)
+    : effectiveCompareAtPrice(product, effectiveSelected);
+  const hasDiscount = compareAt > price;
+  const discountPct = hasDiscount
+    ? (comboStockRec?.discount_percentage || product.off || Math.round(((compareAt - price) / compareAt) * 100))
+    : 0;
   const comboStock = comboStockRec && comboStockRec.stock !== '' && comboStockRec.stock != null ? Number(comboStockRec.stock) : null;
   const maxQty = variants.length ? Math.max(0, comboStock ?? 0) : Math.max(0, Number(product.stock) || 0);
   const outOfStock = maxQty === 0 || (variants.length > 0 && (!comboStockRec || !availableVariant(comboStockRec)));
@@ -525,6 +532,7 @@ export function ProductPage({ id, initialProduct }) {
     const added = await addToCart(product, {
       variants: selectedVariants,
       unitPrice: price,
+      compareAtPrice: hasDiscount ? compareAt : 0,
       variantId: comboStockRec?.id ?? null,
       selectedOptions: selectedAttributes,
     }, selectedQty);
@@ -536,7 +544,7 @@ export function ProductPage({ id, initialProduct }) {
       <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: CATEGORIES.find(c => c.slug === product.category)?.name, to: ['shop', product.category] }, { label: product.brand }]} />
 
       <div className="pdp">
-        <Gallery product={product} variantKey={variantKey} activeImages={activeVariantImages} />
+        <Gallery product={product} variantKey={variantKey} activeImages={activeVariantImages} discountPct={discountPct} />
         <div className="pdp-info">
           <div className="row between">
             <span className="pc-brand" style={{ fontSize: 13 }}>{product.brand || 'Limitra'}</span>
@@ -554,14 +562,14 @@ export function ProductPage({ id, initialProduct }) {
 
           <div className="pdp-price" style={{ flexWrap: 'wrap', gap: 10 }}>
             <span className="now">{naira(price)}</span>
-            {product.was > price && (
+            {hasDiscount && (
               <>
-                <span className="was">{naira(product.was)}</span>
-                <span className="badge badge-sale">-{product.off || Math.round(((product.was - price) / product.was) * 100)}%</span>
-                <span className="badge badge-sale">Save {naira(product.was - price)}</span>
+                <span className="was">{naira(compareAt)}</span>
+                <span className="badge badge-sale">-{discountPct}%</span>
+                <span className="badge badge-sale">Save {naira(compareAt - price)}</span>
               </>
             )}
-            {(product.discountEndsAt || product.discount_ends_at) && (
+            {(product.discountActive || hasDiscount) && (product.discountEndsAt || product.discount_ends_at) && (
               <DiscountTimer
                 endsAt={product.discountEndsAt || product.discount_ends_at}
                 remainingSeconds={product.discountRemainingSeconds ?? product.discount_remaining_seconds}

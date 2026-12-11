@@ -187,7 +187,7 @@ export function ProductCard({ product, compact, onOpen, onAdd }) {
           <span className="pc-rate"><Stars value={product.rating} /> {product.rating} · {product.reviews.toLocaleString()}</span>
         )}
         <Price now={product.price} was={product.was} />
-        {(product.discountEndsAt || product.discount_ends_at) && (
+        {(product.discountActive || product.was > product.price) && (product.discountEndsAt || product.discount_ends_at) && (
           <div style={{ marginTop: 4 }}>
             <DiscountTimer endsAt={product.discountEndsAt || product.discount_ends_at} remainingSeconds={product.discountRemainingSeconds ?? product.discount_remaining_seconds} compact />
           </div>
@@ -256,7 +256,7 @@ function QuickView({ product, onClose, onAdd }) {
           <h3 id={titleId} className="qv-name">{product.name}</h3>
           <div className="qv-rate"><Stars value={product.rating} /> <span className="muted">{product.rating} · {product.reviews.toLocaleString()} reviews</span></div>
           <Price now={product.price} was={product.was} />
-          {(product.discountEndsAt || product.discount_ends_at) && (
+          {(product.discountActive || product.was > product.price) && (product.discountEndsAt || product.discount_ends_at) && (
             <div style={{ marginTop: 6 }}>
               <DiscountTimer endsAt={product.discountEndsAt || product.discount_ends_at} remainingSeconds={product.discountRemainingSeconds ?? product.discount_remaining_seconds} />
             </div>
