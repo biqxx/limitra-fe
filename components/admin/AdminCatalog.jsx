@@ -98,6 +98,7 @@ export const mapAdminProduct = (p) => {
     desc: p.description || '',
     variants: backendGroups.length ? backendGroups : localGroups,
     variantsCount: Number(p.variants_count ?? flatVariants.length) || 0,
+    sourcesCount: Number(p.sources_count ?? (Array.isArray(p.sources) ? p.sources.length : 0)) || 0,
     variantStock: stockMapFromFlatVariants(flatVariants),
     _raw: p,
   };
@@ -253,6 +254,8 @@ export function AdminProducts({ editId }) {
   const [bulk, setBulk] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [bulkDiscount, setBulkDiscount] = useState(null);
+  const [bulkStatus, setBulkStatus] = useState(null);
+  const [bulkRecalc, setBulkRecalc] = useState(null);
   const t = (m) => addToast(m);
 
   // The admin's OWN catalog, not the storefront's — productsApi.list() (what
@@ -328,6 +331,13 @@ export function AdminProducts({ editId }) {
     pShown.forEach(p => pageAllSelected ? n.delete(p.id) : n.add(p.id));
     return n;
   });
+  const selectedProducts = items.filter(p => selected.has(p.id));
+  const allFilteredSelected = list.length > 0 && list.every(p => selected.has(p.id));
+  const selectAllFiltered = () => setSelected(s => {
+    const n = new Set(s);
+    list.forEach(p => n.add(p.id));
+    return n;
+  });
   return (
     <>
       <AdmHead title="Products" sub={`${items.length} products across ${cats.length - 1} categories`}>
@@ -345,9 +355,18 @@ export function AdminProducts({ editId }) {
       </div>
       <div className="panel" style={{ padding: 0 }}>
         {selected.size > 0 && (
-          <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-            <small><b>{selected.size}</b> product{selected.size === 1 ? '' : 's'} selected</small>
+          <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
+            <div className="row" style={{ gap: 10 }}>
+              <small><b>{selected.size}</b> product{selected.size === 1 ? '' : 's'} selected</small>
+              {list.length > pShown.length && !allFilteredSelected && (
+                <button type="button" className="adm-btn ghost" style={{ padding: '3px 10px', fontSize: 12 }} onClick={selectAllFiltered}>
+                  Select all {list.length} matching
+                </button>
+              )}
+            </div>
             <div className="row" style={{ gap: 8 }}>
+              <button className="adm-btn ghost" onClick={() => setBulkStatus({ status: 'active' })}><Icon name="edit" size={14} /> Change status</button>
+              <button className="adm-btn ghost" onClick={() => setBulkRecalc({ autoApprove: true })}><Icon name="refresh" size={14} /> Recalculate price</button>
               <button className="adm-btn primary" onClick={() => setBulkDiscount({ mode: 'pct', value: '', startsAt: '', endsAt: '' })}><Icon name="tag" size={14} /> Apply discount</button>
               <button className="adm-btn ghost" onClick={() => setSelected(new Set())}>Clear</button>
             </div>
@@ -427,6 +446,69 @@ export function AdminProducts({ editId }) {
             setBulkDiscount(null);
             setSelected(new Set());
             await loadProducts();
+          }}
+        />
+      )}
+      {bulkStatus && (
+        <BulkStatusModal
+          products={selectedProducts}
+          selectedCount={selected.size}
+          draft={bulkStatus}
+          onChange={(patch) => setBulkStatus(s => ({ ...s, ...patch }))}
+          onClose={() => setBulkStatus(null)}
+          onApply={async () => {
+            try {
+              const res = await adminProductsApi.bulkStatus([...selected], bulkStatus.status);
+              const data = res?.data ?? res;
+              const updatedCount = Number(data?.updated_count ?? 0);
+              const unchangedCount = Number(data?.unchanged_count ?? 0);
+              const failed = Array.isArray(data?.failed) ? data.failed : [];
+              if (updatedCount > 0) invalidateStorefrontCatalogCache();
+              await loadProducts();
+              if (failed.length === 0) {
+                const parts = [`${updatedCount} product${updatedCount === 1 ? '' : 's'} set to ${bulkStatus.status}`];
+                if (unchangedCount > 0) parts.push(`${unchangedCount} already ${bulkStatus.status}`);
+                t(parts.join(' · '));
+                setSelected(new Set());
+                setBulkStatus(null);
+                return null;
+              }
+              setSelected(new Set(failed.map(f => f.id).filter(Boolean)));
+              t(`${updatedCount} updated, ${failed.length} skipped`);
+              return data;
+            } catch (e) {
+              t(messageFrom(e));
+              return null;
+            }
+          }}
+        />
+      )}
+      {bulkRecalc && (
+        <BulkRecalculatePriceModal
+          products={selectedProducts}
+          selectedCount={selected.size}
+          draft={bulkRecalc}
+          onChange={(patch) => setBulkRecalc(s => ({ ...s, ...patch }))}
+          onClose={() => setBulkRecalc(null)}
+          onApply={async () => {
+            try {
+              const res = await adminProductsApi.bulkRecalculatePrice([...selected], { autoApprove: bulkRecalc.autoApprove });
+              const data = res?.data ?? res;
+              const recalcCount = Number(data?.recalculated_count ?? 0);
+              const skippedCount = Number(data?.skipped_count ?? 0);
+              const failed = Array.isArray(data?.failed) ? data.failed : [];
+              if (recalcCount > 0) invalidateStorefrontCatalogCache();
+              await loadProducts();
+              setSelected(failed.length > 0 ? new Set(failed.map(f => f.id).filter(Boolean)) : new Set());
+              const parts = [`${recalcCount} recalculated`];
+              if (skippedCount > 0) parts.push(`${skippedCount} skipped`);
+              if (failed.length > 0) parts.push(`${failed.length} failed`);
+              t(parts.join(' · '));
+              return data;
+            } catch (e) {
+              t(messageFrom(e));
+              return null;
+            }
           }}
         />
       )}
@@ -553,6 +635,202 @@ function BulkDiscountModal({ count, draft, onChange, onClose, onDone }) {
         <div className="adm-drawer-f">
           <button className="adm-btn ghost" onClick={onClose}>Cancel</button>
           <button className="adm-btn primary" disabled={!draft.value || busy} onClick={submit}>{busy ? 'Applying…' : `Apply to ${count} product${count === 1 ? '' : 's'}`}</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+const STATUS_META = {
+  active: { label: 'Active', pill: 'ok', hint: 'Visible and purchasable on the storefront.' },
+  draft: { label: 'Draft', pill: 'warn', hint: 'Hidden from shoppers while you review or edit.' },
+  archived: { label: 'Archived', pill: 'muted', hint: 'Retired from the storefront while preserving order history.' },
+};
+
+function BulkStatusModal({ products, selectedCount, draft, onChange, onClose, onApply }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const count = selectedCount || products.length;
+  const counts = products.reduce((acc, p) => {
+    const key = p.status === 'active' || p.status === 'archived' ? p.status : 'draft';
+    acc[key] += 1;
+    return acc;
+  }, { draft: 0, active: 0, archived: 0 });
+  const targetMeta = STATUS_META[draft.status] || STATUS_META.active;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const res = await onApply();
+      if (res) setResult(res);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-drawer-scrim" onClick={onClose} />
+      <div className="adm-modal" role="dialog" aria-label="Change status of selected products">
+        <div className="adm-drawer-h">
+          <h3>Change status · {count} product{count === 1 ? '' : 's'}</h3>
+          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </div>
+        <div className="adm-drawer-body">
+          {!result ? (
+            <>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                <small className="muted">Selected:</small>
+                {counts.active > 0 && <span className="adm-pill ok">{counts.active} Active</span>}
+                {counts.draft > 0 && <span className="adm-pill warn">{counts.draft} Draft</span>}
+                {counts.archived > 0 && <span className="adm-pill muted">{counts.archived} Archived</span>}
+              </div>
+              <label className="adm-field">
+                <span>New catalog status</span>
+                <select value={draft.status} onChange={e => onChange({ status: e.target.value })}>
+                  <option value="active">Active</option>
+                  <option value="draft">Draft</option>
+                  <option value="archived">Archived</option>
+                </select>
+                <small className="muted" style={{ marginTop: 4 }}>{targetMeta.hint}</small>
+              </label>
+              {draft.status === 'active' && (
+                <div className="adm-note" style={{ marginTop: 12 }}>
+                  <Icon name="info" size={15} /> Sourced products without an approved supplier price cannot be activated and will be skipped safely.
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className="adm-pill ok">{result.updated_count || 0} updated</span>
+                {(result.unchanged_count || 0) > 0 && <span className="adm-pill muted">{result.unchanged_count} already {result.status}</span>}
+                <span className="adm-pill bad">{result.failed?.length || 0} skipped</span>
+              </div>
+              <div className="panel" style={{ padding: 12, maxHeight: 220, overflowY: 'auto' }}>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(result.failed || []).map((f, idx) => (
+                    <li key={f.id || idx}>
+                      <b>{f.name || `Product #${f.id}`}</b>: <span style={{ color: 'var(--red)' }}>{f.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="adm-drawer-f">
+          {result ? (
+            <button className="adm-btn primary" onClick={onClose}>Done</button>
+          ) : (
+            <>
+              <button className="adm-btn ghost" onClick={onClose}>Cancel</button>
+              <button className="adm-btn primary" disabled={busy || count === 0} onClick={submit}>
+                {busy ? 'Updating…' : `Set ${count} product${count === 1 ? '' : 's'} to ${targetMeta.label}`}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function BulkRecalculatePriceModal({ products, selectedCount, draft, onChange, onClose, onApply }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const count = selectedCount || products.length;
+  const sourcedCount = products.filter(p => p.sourcesCount > 0).length;
+  const manualCount = Math.max(0, products.length - sourcedCount);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const res = await onApply();
+      if (res) setResult(res);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-drawer-scrim" onClick={onClose} />
+      <div className="adm-modal" role="dialog" aria-label="Recalculate price of selected products">
+        <div className="adm-drawer-h">
+          <h3>Recalculate price · {count} product{count === 1 ? '' : 's'}</h3>
+          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </div>
+        <div className="adm-drawer-body">
+          {!result ? (
+            <>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                <small className="muted">Selected:</small>
+                {sourcedCount > 0 && <span className="adm-pill ok">{sourcedCount} Sourced</span>}
+                {manualCount > 0 && <span className="adm-pill muted">{manualCount} Manual (will be skipped)</span>}
+              </div>
+              <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.autoApprove)}
+                  onChange={e => onChange({ autoApprove: e.target.checked })}
+                  style={{ marginTop: 3 }}
+                />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <b style={{ fontSize: 13.5 }}>Auto-approve &amp; apply recalculated prices immediately</b>
+                  <small className="muted">
+                    {draft.autoApprove
+                      ? 'Updates live product and variant prices right away.'
+                      : 'Creates pending quotes for review without changing active storefront prices yet.'}
+                  </small>
+                </span>
+              </label>
+              <div className="adm-note" style={{ marginTop: 12 }}>
+                <Icon name="info" size={15} /> Recalculates from each product&apos;s supplier price using current FX rates, category/global markups, cargo, customs, and variant prices.
+              </div>
+            </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className="adm-pill ok">{result.recalculated_count || 0} recalculated</span>
+                {(result.approved_count || 0) > 0 && <span className="adm-pill ok">{result.approved_count} approved</span>}
+                {(result.skipped_count || 0) > 0 && <span className="adm-pill muted">{result.skipped_count} skipped</span>}
+                {(result.failed_count || 0) > 0 && <span className="adm-pill bad">{result.failed_count} failed</span>}
+              </div>
+              <div className="panel" style={{ padding: 12, maxHeight: 240, overflowY: 'auto' }}>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(result.recalculated || []).map((item, idx) => (
+                    <li key={`rec-${item.id || idx}`}>
+                      <b>{item.name || `Product #${item.id}`}</b>:{' '}
+                      {item.approved
+                        ? <>{naira(item.previous_price)} → <b>{naira(item.new_price)}</b></>
+                        : <>Proposed <b>{naira(item.proposed_price)}</b> · <span className="muted">Pending approval</span></>}
+                    </li>
+                  ))}
+                  {(result.skipped || []).map((s, idx) => (
+                    <li key={`skip-${s.id || idx}`}>
+                      <b>{s.name || `Product #${s.id}`}</b>: <span className="muted">{s.reason}</span>
+                    </li>
+                  ))}
+                  {(result.failed || []).map((f, idx) => (
+                    <li key={`fail-${f.id || idx}`}>
+                      <b>{f.name || `Product #${f.id}`}</b>: <span style={{ color: 'var(--red)' }}>{f.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="adm-drawer-f">
+          {result ? (
+            <button className="adm-btn primary" onClick={onClose}>Done</button>
+          ) : (
+            <>
+              <button className="adm-btn ghost" onClick={onClose}>Cancel</button>
+              <button className="adm-btn primary" disabled={busy || count === 0} onClick={submit}>
+                {busy ? 'Recalculating…' : `Recalculate ${count} product${count === 1 ? '' : 's'}`}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </>
