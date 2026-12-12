@@ -89,7 +89,7 @@ export function Pager({ page, pages, onPage, perPage, onPerPage, total }) {
           </select>
           {typeof total === 'number' && (
             <small className="muted">
-              {total === 0 ? '0 items' : `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} of ${total}`}
+              {total === 0 ? '0 items' : `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} of ${total} · Page ${page} of ${pages}`}
             </small>
           )}
         </div>

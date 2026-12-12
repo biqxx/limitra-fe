@@ -11,7 +11,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { naira, CATEGORIES } from '@/lib/data';
 import { getVariants, setVariants, applyStoredVariants } from '@/lib/variantsStore';
 import { cartesianCombos, defaultSku, groupsFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
-import { productsApi, categoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminProcurementApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
+import { productsApi, categoriesApi, adminCategoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminProcurementApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
 import { downloadCsv } from '@/lib/download';
 import { hasPermission } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
@@ -93,7 +93,11 @@ export const mapAdminProduct = (p) => {
     discountStartsAt: p.discount_starts_at || null,
     discountEndsAt: p.discount_ends_at || null,
     stock: p.stock ?? 0,
-    category: p.category?.slug || 'all',
+    category: p.category?.slug || '',
+    categoryId: p.category?.id ?? p.category_id ?? null,
+    categoryName: p.category?.name || '',
+    subcategoryId: p.subcategory?.id ?? p.subcategory_id ?? null,
+    subcategoryName: p.subcategory?.name || '',
     status: p.status || 'draft',
     desc: p.description || '',
     variants: backendGroups.length ? backendGroups : localGroups,
@@ -245,18 +249,92 @@ export function AdminProducts({ editId }) {
   const router = useRouter();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [categories, setCategories] = useState([]);
   const [q, setQ] = useState('');
-  const [cat, setCat] = useState('all');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [categoryId, setCategoryId] = useState('all');
+  const [subcategoryId, setSubcategoryId] = useState('all');
   const [sort, setSort] = useState('featured');
   const [stat, setStat] = useState('All status');
   const [stockStat, setStockStat] = useState('All stock');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [pagination, setPagination] = useState({
+    current_page: 1,
+    last_page: 1,
+    total_pages: 1,
+    per_page: 10,
+    total: 0,
+    from: 0,
+    to: 0,
+  });
   const [editing, setEditing] = useState(null); // product being edited
   const [bulk, setBulk] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
+  const [selectedMap, setSelectedMap] = useState(() => new Map());
+  const [selectingAll, setSelectingAll] = useState(false);
   const [bulkDiscount, setBulkDiscount] = useState(null);
   const [bulkStatus, setBulkStatus] = useState(null);
   const [bulkRecalc, setBulkRecalc] = useState(null);
+  const requestIdRef = useRef(0);
   const t = (m) => addToast(m);
+
+  useEffect(() => {
+    let cancelled = false;
+    adminCategoriesApi.list()
+      .then(res => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.items || res?.data || [];
+        setCategories(list);
+      })
+      .catch(() => {
+        if (!cancelled) setCategories([]);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  const firstDebounce = useRef(true);
+  useEffect(() => {
+    if (firstDebounce.current) {
+      firstDebounce.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedQ(q);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  const buildQueryParams = useCallback((overridePage, overridePerPage) => {
+    const sortMap = {
+      featured: { sort_by: 'created_at', sort_dir: 'desc' },
+      'price-low': { sort_by: 'price', sort_dir: 'asc' },
+      'price-high': { sort_by: 'price', sort_dir: 'desc' },
+      'name-az': { sort_by: 'name', sort_dir: 'asc' },
+      'stock-low': { sort_by: 'stock', sort_dir: 'asc' },
+      'stock-high': { sort_by: 'stock', sort_dir: 'desc' },
+    };
+    const stockMap = {
+      'In stock': 'in_stock',
+      'Low stock': 'low_stock',
+      'Out of stock': 'out_of_stock',
+    };
+    const chosenSort = sortMap[sort] || sortMap.featured;
+    const params = {
+      page: overridePage ?? page,
+      per_page: overridePerPage ?? perPage,
+      sort_by: chosenSort.sort_by,
+      sort_dir: chosenSort.sort_dir,
+    };
+    if (debouncedQ.trim()) params.q = debouncedQ.trim();
+    if (categoryId !== 'all') params.category_id = Number(categoryId);
+    if (subcategoryId !== 'all') params.subcategory_id = Number(subcategoryId);
+    if (stat !== 'All status') params.status = stat.toLowerCase();
+    if (stockMap[stockStat]) params.stock_status = stockMap[stockStat];
+    return params;
+  }, [page, perPage, sort, debouncedQ, categoryId, subcategoryId, stat, stockStat]);
 
   // The admin's OWN catalog, not the storefront's — productsApi.list() (what
   // StoreProvider's catalog loader feeds PRODUCTS from) always filters to
@@ -264,16 +342,38 @@ export function AdminProducts({ editId }) {
   // token. A freshly created product defaults to "draft" and would never show
   // up there — this is why a just-created product "disappeared" on refresh.
   const loadProducts = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setLoading(true);
     try {
-      const res = await adminProductsApi.list({ per_page: 100 });
-      const raw = Array.isArray(res) ? res : res?.items || res?.data || [];
-      setItems(raw.map(mapAdminProduct));
+      const res = await adminProductsApi.list(buildQueryParams());
+      if (reqId !== requestIdRef.current) return;
+      const raw = Array.isArray(res) ? res : res?.items || res?.data?.items || res?.data || [];
+      const mapped = raw.map(mapAdminProduct);
+      setItems(mapped);
+      const pg = res?.pagination || res?.data?.pagination || {};
+      const total = Number(pg.total ?? mapped.length) || 0;
+      const currentPer = Number(pg.per_page ?? perPage) || perPage;
+      const totalPages = Math.max(1, Number(pg.total_pages ?? pg.last_page ?? Math.ceil(total / currentPer)) || 1);
+      const currentPage = Math.max(1, Number(pg.current_page ?? page) || 1);
+      setPagination({
+        current_page: currentPage,
+        last_page: totalPages,
+        total_pages: totalPages,
+        per_page: currentPer,
+        total,
+        from: Number(pg.from ?? 0) || 0,
+        to: Number(pg.to ?? 0) || 0,
+      });
+      if (page > totalPages) setPage(totalPages);
     } catch (e) {
-      t(messageFrom(e));
+      if (reqId === requestIdRef.current) t(messageFrom(e));
     } finally {
-      setLoaded(true);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [buildQueryParams, page, perPage]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadProducts(); }, [loadProducts]);
 
   // Always fetch the detail record for an editor deep link. List records do not
@@ -307,50 +407,114 @@ export function AdminProducts({ editId }) {
     }
   };
 
-  const cats = ['all', ...new Set(items.map(p => p.category))];
   const stockStatusOf = (s) => s === 0 ? 'Out of stock' : s < 10 ? 'Low stock' : 'In stock';
-  let list = items.filter(p =>
-    (cat === 'all' || p.category === cat) &&
-    (!q || p.name.toLowerCase().includes(q.toLowerCase())) &&
-    (stat === 'All status' || p.status === stat.toLowerCase()) &&
-    (stockStat === 'All stock' || stockStatusOf(p.stock) === stockStat)
-  );
-  list = [...list].sort((a, b) => {
-    if (sort === 'price-low') return a.price - b.price;
-    if (sort === 'price-high') return b.price - a.price;
-    if (sort === 'name-az') return a.name.localeCompare(b.name);
-    if (sort === 'stock-low') return a.stock - b.stock;
-    if (sort === 'stock-high') return b.stock - a.stock;
-    return 0;
-  });
-  const { shown: pShown, pagerProps: pPager } = usePager(list, q + cat + sort + stat + stockStat);
-  const toggleSelected = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const pageAllSelected = pShown.length > 0 && pShown.every(p => selected.has(p.id));
-  const toggleSelectPage = () => setSelected(s => {
-    const n = new Set(s);
-    pShown.forEach(p => pageAllSelected ? n.delete(p.id) : n.add(p.id));
-    return n;
-  });
-  const selectedProducts = items.filter(p => selected.has(p.id));
-  const allFilteredSelected = list.length > 0 && list.every(p => selected.has(p.id));
-  const selectAllFiltered = () => setSelected(s => {
-    const n = new Set(s);
-    list.forEach(p => n.add(p.id));
-    return n;
-  });
+  const selectedCatObj = categories.find(c => String(c.id) === String(categoryId)) || null;
+  const activeSubcategories = Array.isArray(selectedCatObj?.subcategories) ? selectedCatObj.subcategories : [];
+  const hasActiveFilters = Boolean(debouncedQ.trim() || categoryId !== 'all' || subcategoryId !== 'all' || stat !== 'All status' || stockStat !== 'All stock');
+  const subTitle = hasActiveFilters
+    ? `${pagination.total.toLocaleString()} matching product${pagination.total === 1 ? '' : 's'}`
+    : `${pagination.total.toLocaleString()} product${pagination.total === 1 ? '' : 's'} across ${categories.length} categor${categories.length === 1 ? 'y' : 'ies'}`;
+
+  const toggleSelected = (product) => {
+    setSelected(s => {
+      const n = new Set(s);
+      n.has(product.id) ? n.delete(product.id) : n.add(product.id);
+      return n;
+    });
+    setSelectedMap(m => {
+      const n = new Map(m);
+      n.has(product.id) ? n.delete(product.id) : n.set(product.id, product);
+      return n;
+    });
+  };
+  const pageAllSelected = items.length > 0 && items.every(p => selected.has(p.id));
+  const toggleSelectPage = () => {
+    setSelected(s => {
+      const n = new Set(s);
+      items.forEach(p => pageAllSelected ? n.delete(p.id) : n.add(p.id));
+      return n;
+    });
+    setSelectedMap(m => {
+      const n = new Map(m);
+      items.forEach(p => pageAllSelected ? n.delete(p.id) : n.set(p.id, p));
+      return n;
+    });
+  };
+  const selectedProducts = [...selected].map(id => selectedMap.get(id)).filter(Boolean);
+  const allFilteredSelected = pagination.total > 0 && selected.size >= pagination.total && items.every(p => selected.has(p.id));
+  const selectAllFiltered = async () => {
+    if (pagination.total <= items.length) {
+      setSelected(s => {
+        const n = new Set(s);
+        items.forEach(p => n.add(p.id));
+        return n;
+      });
+      setSelectedMap(m => {
+        const n = new Map(m);
+        items.forEach(p => n.set(p.id, p));
+        return n;
+      });
+      return;
+    }
+    setSelectingAll(true);
+    try {
+      const baseParams = buildQueryParams(1, 100);
+      const firstRes = await adminProductsApi.list(baseParams);
+      const firstRaw = Array.isArray(firstRes) ? firstRes : firstRes?.items || firstRes?.data?.items || firstRes?.data || [];
+      const pg = firstRes?.pagination || firstRes?.data?.pagination || {};
+      const lastPage = Math.max(1, Number(pg.total_pages ?? pg.last_page ?? 1) || 1);
+      const allMapped = firstRaw.map(mapAdminProduct);
+      for (let pgNum = 2; pgNum <= lastPage; pgNum++) {
+        const pageRes = await adminProductsApi.list({ ...baseParams, page: pgNum });
+        const pageRaw = Array.isArray(pageRes) ? pageRes : pageRes?.items || pageRes?.data?.items || pageRes?.data || [];
+        allMapped.push(...pageRaw.map(mapAdminProduct));
+      }
+      setSelected(s => {
+        const n = new Set(s);
+        allMapped.forEach(p => n.add(p.id));
+        return n;
+      });
+      setSelectedMap(m => {
+        const n = new Map(m);
+        allMapped.forEach(p => n.set(p.id, p));
+        return n;
+      });
+    } catch (e) {
+      t(messageFrom(e));
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSelectedMap(new Map());
+  };
   return (
     <>
-      <AdmHead title="Products" sub={`${items.length} products across ${cats.length - 1} categories`}>
+      <AdmHead title="Products" sub={subTitle}>
         <button className="adm-btn ghost" onClick={() => setBulk(true)}><Icon name="download" size={15} /> Bulk upload</button>
-        <button className="adm-btn primary" onClick={() => setEditing({ id: 'new', name: '', brand: '', price: 0, category: cats[1] || 'phones', status: 'draft', desc: '', _stock: 20, _new: true })}><Icon name="plus" size={15} /> Add product</button>
+        <button className="adm-btn primary" onClick={() => setEditing({ id: 'new', name: '', brand: '', price: 0, category: categories[0]?.slug || 'phones', status: 'draft', desc: '', _stock: 20, _new: true })}><Icon name="plus" size={15} /> Add product</button>
       </AdmHead>
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search products…" value={q} onChange={e => setQ(e.target.value)} /></div>
-        {cats.slice(0, 6).map(c => <button key={c} className={'adm-chip' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>{c === 'all' ? 'All' : (CATEGORIES.find(x => x.slug === c)?.name || c)}</button>)}
+        <AdmSelect
+          title="Filter by category"
+          value={categoryId}
+          options={[{ value: 'all', label: 'All categories' }, ...categories.map(c => ({ value: String(c.id), label: c.name }))]}
+          onChange={v => { setCategoryId(v); setSubcategoryId('all'); setPage(1); }}
+        />
+        {activeSubcategories.length > 0 && (
+          <AdmSelect
+            title="Filter by subcategory"
+            value={subcategoryId}
+            options={[{ value: 'all', label: 'All subcategories' }, ...activeSubcategories.map(s => ({ value: String(s.id), label: s.name }))]}
+            onChange={v => { setSubcategoryId(v); setPage(1); }}
+          />
+        )}
         <div className="adm-filters-r">
-          <AdmSelect compact icon="filter" title="Filter by catalog status" value={stat} options={['All status', 'Draft', 'Active', 'Archived']} onChange={setStat} />
-          <AdmSelect compact icon="filter" title="Filter by stock" value={stockStat} options={['All stock', 'In stock', 'Low stock', 'Out of stock']} onChange={setStockStat} />
-          <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'featured', label: 'Featured' }, { value: 'price-low', label: 'Price: Low → High' }, { value: 'price-high', label: 'Price: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }, { value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }]} onChange={setSort} />
+          <AdmSelect compact icon="filter" title="Filter by catalog status" value={stat} options={['All status', 'Draft', 'Active', 'Archived']} onChange={v => { setStat(v); setPage(1); }} />
+          <AdmSelect compact icon="filter" title="Filter by stock" value={stockStat} options={['All stock', 'In stock', 'Low stock', 'Out of stock']} onChange={v => { setStockStat(v); setPage(1); }} />
+          <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'featured', label: 'Featured' }, { value: 'price-low', label: 'Price: Low → High' }, { value: 'price-high', label: 'Price: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }, { value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }]} onChange={v => { setSort(v); setPage(1); }} />
         </div>
       </div>
       <div className="panel" style={{ padding: 0 }}>
@@ -358,9 +522,9 @@ export function AdminProducts({ editId }) {
           <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
             <div className="row" style={{ gap: 10 }}>
               <small><b>{selected.size}</b> product{selected.size === 1 ? '' : 's'} selected</small>
-              {list.length > pShown.length && !allFilteredSelected && (
-                <button type="button" className="adm-btn ghost" style={{ padding: '3px 10px', fontSize: 12 }} onClick={selectAllFiltered}>
-                  Select all {list.length} matching
+              {pagination.total > items.length && !allFilteredSelected && (
+                <button type="button" className="adm-btn ghost" style={{ padding: '3px 10px', fontSize: 12 }} disabled={selectingAll} onClick={selectAllFiltered}>
+                  {selectingAll ? 'Selecting…' : `Select all ${pagination.total.toLocaleString()} matching`}
                 </button>
               )}
             </div>
@@ -368,17 +532,18 @@ export function AdminProducts({ editId }) {
               <button className="adm-btn ghost" onClick={() => setBulkStatus({ status: 'active' })}><Icon name="edit" size={14} /> Change status</button>
               <button className="adm-btn ghost" onClick={() => setBulkRecalc({ autoApprove: true })}><Icon name="refresh" size={14} /> Recalculate price</button>
               <button className="adm-btn primary" onClick={() => setBulkDiscount({ mode: 'pct', value: '', startsAt: '', endsAt: '' })}><Icon name="tag" size={14} /> Apply discount</button>
-              <button className="adm-btn ghost" onClick={() => setSelected(new Set())}>Clear</button>
+              <button className="adm-btn ghost" onClick={clearSelection}>Clear</button>
             </div>
           </div>
         )}
+        {!loaded ? <SkeletonRows rows={6} /> : (
         <div className="adm-table-wrap"><table className="adm-table">
           <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} aria-label="Select all on this page" /></th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Variations</th><th>Status</th><th></th></tr></thead>
-          <tbody>{pShown.map(p => (
+          <tbody style={loading ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>{items.map(p => (
             <tr key={p.id}>
-              <td><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)} aria-label={`Select ${p.name}`} /></td>
+              <td><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p)} aria-label={`Select ${p.name}`} /></td>
               <td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b><small>{p.brand ? p.brand + ' · ' : ''}{p.slug}</small></div></div></td>
-              <td>{CATEGORIES.find(x => x.slug === p.category)?.name || p.category}</td>
+              <td>{p.categoryName || CATEGORIES.find(x => x.slug === p.category)?.name || p.category || 'Uncategorized'}{p.subcategoryName ? <small className="muted" style={{ display: 'block', fontSize: 11 }}>{p.subcategoryName}</small> : null}</td>
               <td>
                 <b>{naira(p.price)}</b>
                 {p.was > p.price && (
@@ -404,12 +569,19 @@ export function AdminProducts({ editId }) {
               </div></td>
               <td><div className="adm-rowact"><button title="Edit" onClick={() => openEditor(p)}><Icon name="edit" size={15} /></button><button className="del" title="Delete" onClick={async () => {
                 try { await adminProductsApi.remove(p.id); } catch (e) { t(messageFrom(e)); return; }
-                setItems(list => list.filter(x => x.id !== p.id));
+                setSelected(s => { const n = new Set(s); n.delete(p.id); return n; });
+                setSelectedMap(m => { const n = new Map(m); n.delete(p.id); return n; });
                 t('Product deleted');
+                if (items.length <= 1 && page > 1) {
+                  setPage(page - 1);
+                } else {
+                  await loadProducts();
+                }
               }}><Icon name="trash" size={15} /></button></div></td>
             </tr>
           ))}</tbody>
-        </table>{loaded && list.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager {...pPager} /></div>
+        </table>{loaded && !loading && items.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager page={pagination.current_page} pages={pagination.total_pages} total={pagination.total} perPage={perPage} onPage={(nextPage) => setPage(nextPage)} onPerPage={(nextPer) => { setPerPage(nextPer); setPage(1); }} /></div>
+        )}
       </div>
       {editing && <ProductEditDrawer key={`${editing.id}:${(editing._raw?.sources || []).map(source => source.id).join(',')}`} draft={editing} onClose={closeEditing} onMutated={loadProducts} onSave={async (d) => {
         try {
@@ -448,7 +620,7 @@ export function AdminProducts({ editId }) {
             invalidateStorefrontCatalogCache();
             t(failed === 0 ? `Discount applied to ${ids.length} product${ids.length === 1 ? '' : 's'}` : `Applied to ${ids.length - failed} of ${ids.length} — ${failed} failed`);
             setBulkDiscount(null);
-            setSelected(new Set());
+            clearSelection();
             await loadProducts();
           }}
         />
@@ -473,11 +645,13 @@ export function AdminProducts({ editId }) {
                 const parts = [`${updatedCount} product${updatedCount === 1 ? '' : 's'} set to ${bulkStatus.status}`];
                 if (unchangedCount > 0) parts.push(`${unchangedCount} already ${bulkStatus.status}`);
                 t(parts.join(' · '));
-                setSelected(new Set());
+                clearSelection();
                 setBulkStatus(null);
                 return null;
               }
-              setSelected(new Set(failed.map(f => f.id).filter(Boolean)));
+              const failedSet = new Set(failed.map(f => f.id).filter(Boolean));
+              setSelected(failedSet);
+              setSelectedMap(m => new Map([...m].filter(([id]) => failedSet.has(id))));
               t(`${updatedCount} updated, ${failed.length} skipped`);
               return data;
             } catch (e) {
@@ -503,7 +677,13 @@ export function AdminProducts({ editId }) {
               const failed = Array.isArray(data?.failed) ? data.failed : [];
               if (recalcCount > 0) invalidateStorefrontCatalogCache();
               await loadProducts();
-              setSelected(failed.length > 0 ? new Set(failed.map(f => f.id).filter(Boolean)) : new Set());
+              if (failed.length > 0) {
+                const failedSet = new Set(failed.map(f => f.id).filter(Boolean));
+                setSelected(failedSet);
+                setSelectedMap(m => new Map([...m].filter(([id]) => failedSet.has(id))));
+              } else {
+                clearSelection();
+              }
               const parts = [`${recalcCount} recalculated`];
               if (skippedCount > 0) parts.push(`${skippedCount} skipped`);
               if (failed.length > 0) parts.push(`${failed.length} failed`);
