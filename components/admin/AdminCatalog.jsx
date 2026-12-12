@@ -389,15 +389,19 @@ export function AdminProducts({ editId }) {
                 )}
               </td>
               <td>{p.stock}</td>
-              <td>{p.variants?.length
-                ? <span className="adm-pill ok">{p.variants.map(g => g.name).filter(Boolean).join(', ') || `${p.variants.length} set`}{p.variantsCount > 0 ? ` (${p.variantsCount})` : ''}</span>
-                : p.variantsCount > 0
+              <td>{(() => {
+                if (p.variants?.length) {
+                  const label = `${p.variants.map(g => g.name).filter(Boolean).join(', ') || `${p.variants.length} set`}${p.variantsCount > 0 ? ` (${p.variantsCount})` : ''}`;
+                  return <span className="adm-pill ok adm-pill-trunc" title={label}><span className="adm-pill-txt">{label}</span></span>;
+                }
+                return p.variantsCount > 0
                   ? <span className="adm-pill ok">{p.variantsCount} variation{p.variantsCount === 1 ? '' : 's'}</span>
-                  : <span className="adm-pill muted">None</span>}</td>
-              <td className="row" style={{ gap: 6 }}>
+                  : <span className="adm-pill muted">None</span>;
+              })()}</td>
+              <td><div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                 <span className={'adm-pill ' + (p.stock === 0 ? 'bad' : p.stock < 10 ? 'warn' : 'ok')}>{stockStatusOf(p.stock)}</span>
                 <span className={'adm-pill ' + (p.status === 'active' ? 'ok' : p.status === 'draft' ? 'warn' : 'muted')}>{p.status === 'active' ? 'Active' : p.status === 'archived' ? 'Archived' : 'Draft'}</span>
-              </td>
+              </div></td>
               <td><div className="adm-rowact"><button title="Edit" onClick={() => openEditor(p)}><Icon name="edit" size={15} /></button><button className="del" title="Delete" onClick={async () => {
                 try { await adminProductsApi.remove(p.id); } catch (e) { t(messageFrom(e)); return; }
                 setItems(list => list.filter(x => x.id !== p.id));
