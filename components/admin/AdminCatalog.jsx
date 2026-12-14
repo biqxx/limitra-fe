@@ -18,6 +18,7 @@ import { messageFrom } from '@/lib/api/errors';
 import { Kpi } from '@/components/charts/Charts';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, Pager, usePager, AdmSelect, AdmDate, useHighlight, SkeletonRows } from './AdminShared';
+import { PriceBreakdown } from './PriceBreakdown';
 import { buildThermalReceiptHtml, printThermalReceipt, downloadThermalReceipt, buildShippingLabelHtml, printShippingLabel, downloadShippingLabel } from './ThermalReceipt';
 
 // Confirmed by the spec's own enum (GET /admin/orders' `status` param) — unlike
@@ -74,6 +75,23 @@ let ADMIN_EXTRA_CATS = [];
 // by comboKey() so it survives regardless of group ordering. saveAdminProduct
 // cross-multiplies the groups with variantStock to build the flat payload the
 // backend actually validates.
+const normalizeCreator = (p) => {
+  if (!p) return null;
+  if (p.creator && typeof p.creator === 'object') {
+    return {
+      id: p.creator.id ?? p.created_by ?? null,
+      username: p.creator.username || '',
+      name: p.creator.name || p.creator.username || '',
+      email: p.creator.email || '',
+      role: p.creator.role || '',
+    };
+  }
+  if (p.created_by != null) {
+    return { id: p.created_by, username: '', name: `User #${p.created_by}`, email: '', role: '' };
+  }
+  return null;
+};
+
 export const mapAdminProduct = (p) => {
   const flatVariants = Array.isArray(p.variants) ? p.variants.filter(v => v && typeof v === 'object') : [];
   const backendGroups = groupsFromFlatVariants(flatVariants, Number(p.price) || 0);
@@ -104,6 +122,8 @@ export const mapAdminProduct = (p) => {
     variantsCount: Number(p.variants_count ?? flatVariants.length) || 0,
     sourcesCount: Number(p.sources_count ?? (Array.isArray(p.sources) ? p.sources.length : 0)) || 0,
     variantStock: stockMapFromFlatVariants(flatVariants),
+    creator: normalizeCreator(p),
+    createdAt: p.created_at || null,
     _raw: p,
   };
 };
@@ -120,6 +140,8 @@ export const productToDraft = (p) => ({
   variants: p.variants,
   variantsCount: p.variantsCount,
   variantStock: p.variantStock,
+  creator: p.creator || null,
+  createdAt: p.createdAt || null,
   _raw: p._raw,
 });
 
@@ -542,7 +564,7 @@ export function AdminProducts({ editId }) {
           <tbody style={loading ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>{items.map(p => (
             <tr key={p.id}>
               <td><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p)} aria-label={`Select ${p.name}`} /></td>
-              <td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b><small>{p.brand ? p.brand + ' · ' : ''}{p.slug}</small></div></div></td>
+              <td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b><small>{p.brand ? p.brand + ' · ' : ''}{p.slug}</small>{p.creator && <small style={{ display: 'block', marginTop: 2 }} title={p.creator.email || p.creator.name}>Added by <b>{p.creator.username || p.creator.name}</b>{p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString()}` : ''}</small>}</div></div></td>
               <td>{p.categoryName || CATEGORIES.find(x => x.slug === p.category)?.name || p.category || 'Uncategorized'}{p.subcategoryName ? <small className="muted" style={{ display: 'block', fontSize: 11 }}>{p.subcategoryName}</small> : null}</td>
               <td>
                 <b>{naira(p.price)}</b>
@@ -1131,6 +1153,8 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
   const quote = source?.current_price_quote;
   const sourced = Boolean(source);
   const pricingApproved = source?.pricing_status === 'approved';
+  const creator = f.creator || normalizeCreator(f._raw);
+  const createdAt = f.createdAt || f._raw?.created_at || null;
   const cats = [...CATEGORIES, ...ADMIN_EXTRA_CATS];
   const addCat = async (name) => {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -1193,7 +1217,7 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
         <div className="adm-drawer-h">
           <div>
             <h3>{f._new ? 'Add product' : 'Edit product'}</h3>
-            {!f._new && f.id && <small className="muted">Product #{f.id}{source ? ` · ${source.supplier}` : ''}</small>}
+            {!f._new && f.id && <small className="muted">Product #{f.id}{source ? ` · ${source.supplier}` : ''}{creator ? ` · Added by ${creator.username || creator.name}` : ''}</small>}
           </div>
           <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
         </div>
@@ -1234,6 +1258,27 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                 {sourced && source.pricing_status === 'pending_approval' && <small className="muted">Saving as Active will approve the displayed price and publish the product.</small>}
                 {sourced && !pricingApproved && source.pricing_status !== 'pending_approval' && <small className="muted">{pricingIssueMessage(source)} Update the pricing inputs or pricing settings, then recalculate.</small>}
               </label>
+
+              {!f._new && (
+                <div className="panel" style={{ padding: 12 }}>
+                  <div className="row between" style={{ marginBottom: 4, gap: 8 }}>
+                    <small className="muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', fontSize: 11 }}>Uploaded by</small>
+                    {creator?.role && <span className="adm-pill muted" style={{ fontSize: 10.5, padding: '2px 8px' }}>{creator.role}</span>}
+                  </div>
+                  {creator ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <b style={{ fontSize: 13.5 }}>
+                        {creator.name || creator.username}
+                        {creator.username && creator.name && creator.name !== creator.username ? <span className="muted" style={{ fontWeight: 500 }}> (@{creator.username})</span> : null}
+                      </b>
+                      {creator.email && <small className="muted">{creator.email}</small>}
+                      {createdAt && <small className="muted">{new Date(createdAt).toLocaleString()}</small>}
+                    </div>
+                  ) : (
+                    <small className="muted">Unknown</small>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="adm-prod-modal-main">
@@ -1389,20 +1434,12 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                   {quote?.missing_inputs?.length > 0 && <div className="adm-note"><Icon name="info" size={14} /> Missing: {quote.missing_inputs.join(', ').replaceAll('_', ' ')}</div>}
                   {quote?.blocked_reasons?.length > 0 && <div className="adm-note" style={{ color: 'var(--red)' }}><Icon name="info" size={14} /> Blocked: {quote.blocked_reasons.join(', ').replaceAll('_', ' ')}</div>}
 
-                  {quote?.proposed_price_ngn && (
-                    <div className="adm-supplier-quote">
-                      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="muted" style={{ fontSize: 13 }}>Proposed selling price</span>
-                        <b style={{ fontSize: 17, fontFamily: 'var(--font-display)' }}>{naira(Number(quote.proposed_price_ngn))}</b>
-                      </div>
-                      {quote.cost_breakdown && (
-                        <div className="adm-supplier-metrics">
-                          <div><span>Landed cost</span><b>{naira(Number(quote.cost_breakdown.total_cost_ngn || 0))}</b></div>
-                          <div><span>Profit</span><b>{naira(Number(quote.cost_breakdown.profit_ngn || 0))}</b></div>
-                          <div><span>FX rate</span><b>{Number(quote.cost_breakdown.supplier_effective_rate_ngn || 0).toLocaleString('en-NG')} ₦/{source.supplier_currency}</b></div>
-                        </div>
-                      )}
-                    </div>
+                  {(quote?.proposed_price_ngn || quote?.cost_breakdown || source?.cost_breakdown || source?.final_price_ngn) && (
+                    <PriceBreakdown
+                      quote={quote || source?.approved_price_quote || null}
+                      source={source}
+                      product={f._raw}
+                    />
                   )}
 
                   <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
