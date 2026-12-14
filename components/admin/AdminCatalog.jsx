@@ -11,7 +11,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { naira, CATEGORIES } from '@/lib/data';
 import { getVariants, setVariants, applyStoredVariants } from '@/lib/variantsStore';
 import { cartesianCombos, defaultSku, groupsFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
-import { productsApi, categoriesApi, adminCategoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminProcurementApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
+import { productsApi, adminCategoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminProcurementApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
 import { downloadCsv } from '@/lib/download';
 import { hasPermission } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
@@ -134,6 +134,9 @@ export const productToDraft = (p) => ({
   brand: p.brand,
   price: p.price,
   category: p.category,
+  categoryId: p.categoryId ?? p._raw?.category?.id ?? p._raw?.category_id ?? null,
+  subcategoryId: p.subcategoryId ?? p._raw?.subcategory?.id ?? p._raw?.subcategory_id ?? null,
+  subcategoryName: p.subcategoryName || p._raw?.subcategory?.name || '',
   status: p.status,
   desc: p.desc,
   _stock: p.stock,
@@ -235,7 +238,13 @@ export async function saveAdminProduct(d, toast) {
     }
     return item;
   });
-  const body = { category_id: catObj?.id ?? d._raw?.category?.id, name: d.name.trim(), brand: d.brand.trim(), description: d.desc || '', stock: Number(d._stock) || 0, status: d.status || 'draft', variants: variantsPayload };
+  const categoryId = d.categoryId != null && d.categoryId !== ''
+    ? Number(d.categoryId)
+    : (catObj?.id ?? d._raw?.category?.id);
+  const subcategoryId = d.subcategoryId != null && d.subcategoryId !== ''
+    ? Number(d.subcategoryId)
+    : null;
+  const body = { category_id: categoryId, subcategory_id: subcategoryId, name: d.name.trim(), brand: d.brand.trim(), description: d.desc || '', stock: Number(d._stock) || 0, status: d.status || 'draft', variants: variantsPayload };
   if (!sourced) body.price = Number(d.price) || 0;
 
   let productId = d.id;
@@ -302,19 +311,19 @@ export function AdminProducts({ editId }) {
   const requestIdRef = useRef(0);
   const t = (m) => addToast(m);
 
-  useEffect(() => {
-    let cancelled = false;
-    adminCategoriesApi.list()
-      .then(res => {
-        if (cancelled) return;
-        const list = Array.isArray(res) ? res : res?.items || res?.data || [];
-        setCategories(list);
-      })
-      .catch(() => {
-        if (!cancelled) setCategories([]);
-      });
-    return () => { cancelled = true; };
+  const loadCategories = useCallback(async () => {
+    try {
+      const res = await adminCategoriesApi.list();
+      const list = Array.isArray(res) ? res : res?.items || res?.data || [];
+      setCategories(list);
+    } catch {
+      setCategories([]);
+    }
   }, []);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
 
   const firstDebounce = useRef(true);
   useEffect(() => {
@@ -515,7 +524,7 @@ export function AdminProducts({ editId }) {
     <>
       <AdmHead title="Products" sub={subTitle}>
         <button className="adm-btn ghost" onClick={() => setBulk(true)}><Icon name="download" size={15} /> Bulk upload</button>
-        <button className="adm-btn primary" onClick={() => setEditing({ id: 'new', name: '', brand: '', price: 0, category: categories[0]?.slug || 'phones', status: 'draft', desc: '', _stock: 20, _new: true })}><Icon name="plus" size={15} /> Add product</button>
+        <button className="adm-btn primary" onClick={() => setEditing({ id: 'new', name: '', brand: '', price: 0, category: categories[0]?.slug || 'phones', categoryId: categories[0]?.id ?? null, subcategoryId: null, subcategoryName: '', status: 'draft', desc: '', _stock: 20, _new: true })}><Icon name="plus" size={15} /> Add product</button>
       </AdmHead>
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search products…" value={q} onChange={e => setQ(e.target.value)} /></div>
@@ -605,7 +614,7 @@ export function AdminProducts({ editId }) {
         </table>{loaded && !loading && items.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager page={pagination.current_page} pages={pagination.total_pages} total={pagination.total} perPage={perPage} onPage={(nextPage) => setPage(nextPage)} onPerPage={(nextPer) => { setPerPage(nextPer); setPage(1); }} /></div>
         )}
       </div>
-      {editing && <ProductEditDrawer key={`${editing.id}:${(editing._raw?.sources || []).map(source => source.id).join(',')}`} draft={editing} onClose={closeEditing} onMutated={loadProducts} onSave={async (d) => {
+      {editing && <ProductEditDrawer key={`${editing.id}:${(editing._raw?.sources || []).map(source => source.id).join(',')}`} draft={editing} categories={categories} onCategoriesChanged={loadCategories} onClose={closeEditing} onMutated={loadProducts} onSave={async (d) => {
         try {
           const productId = await saveAdminProduct(d, t);
           if (productId == null) return; // blocked (pricing issue) — leave the drawer open
@@ -1121,9 +1130,27 @@ function VariantsEditor({ variants, onChange }) {
   );
 }
 
-export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
+export function ProductEditDrawer({ draft, categories: propCategories, onCategoriesChanged, onClose, onSave, onMutated }) {
   const addToast = useAdminToast();
   const [f, setF] = useState({ ...draft, variants: draft.variants || [], variantStock: draft.variantStock || {} });
+  const [catList, setCatList] = useState(() => (Array.isArray(propCategories) ? propCategories : []));
+  useEffect(() => {
+    if (Array.isArray(propCategories) && propCategories.length > 0) {
+      setCatList(propCategories);
+    }
+  }, [propCategories]);
+  useEffect(() => {
+    if (Array.isArray(propCategories) && propCategories.length > 0) return undefined;
+    let cancelled = false;
+    adminCategoriesApi.list()
+      .then(res => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.items || res?.data || [];
+        setCatList(list);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [propCategories]);
   const [pricingBusy, setPricingBusy] = useState(false);
   const toLocalDt = (iso) => {
     if (!iso) return '';
@@ -1155,15 +1182,135 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
   const pricingApproved = source?.pricing_status === 'approved';
   const creator = f.creator || normalizeCreator(f._raw);
   const createdAt = f.createdAt || f._raw?.created_at || null;
-  const cats = [...CATEGORIES, ...ADMIN_EXTRA_CATS];
+  const allCategories = catList.length > 0 ? catList : [...CATEGORIES, ...ADMIN_EXTRA_CATS];
+  const selectedCategory =
+    (f.categoryId != null && f.categoryId !== ''
+      ? allCategories.find(c => String(c.id) === String(f.categoryId))
+      : null) ||
+    allCategories.find(c => c.slug === f.category) ||
+    null;
+
+  const categoryOptions = allCategories
+    .filter(c => c?.id != null || c?.slug)
+    .map(c => ({
+      value: c.id != null ? String(c.id) : String(c.slug),
+      label: c.name,
+    }));
+  const categorySelectValue = selectedCategory?.id != null
+    ? String(selectedCategory.id)
+    : (f.categoryId != null && f.categoryId !== ''
+      ? String(f.categoryId)
+      : (selectedCategory?.slug || f.category || ''));
+  if (categorySelectValue && !categoryOptions.some(o => o.value === categorySelectValue)) {
+    categoryOptions.unshift({
+      value: categorySelectValue,
+      label: f._raw?.category?.name || f.category || `Category #${categorySelectValue}`,
+    });
+  }
+
+  const handleCategoryChange = (v) => {
+    const nextCat = allCategories.find(c => (c.id != null ? String(c.id) : String(c.slug)) === String(v)) || null;
+    const nextSubs = Array.isArray(nextCat?.subcategories) ? nextCat.subcategories : [];
+    const keepsSub = f.subcategoryId != null && nextSubs.some(sub => String(sub.id) === String(f.subcategoryId));
+    setF(s => ({
+      ...s,
+      category: nextCat?.slug || '',
+      categoryId: nextCat?.id ?? (/^\d+$/.test(String(v)) ? Number(v) : null),
+      ...(keepsSub ? {} : { subcategoryId: null, subcategoryName: '' }),
+    }));
+  };
+
+  const subcategoriesForSelected = Array.isArray(selectedCategory?.subcategories) ? selectedCategory.subcategories : [];
+  const subcategoryOptions = [
+    { value: '', label: 'None' },
+    ...subcategoriesForSelected.map(sub => ({ value: String(sub.id), label: sub.name })),
+  ];
+  const subcategorySelectValue = f.subcategoryId != null && f.subcategoryId !== '' ? String(f.subcategoryId) : '';
+  if (subcategorySelectValue && !subcategoryOptions.some(o => o.value === subcategorySelectValue)) {
+    subcategoryOptions.push({
+      value: subcategorySelectValue,
+      label: f.subcategoryName || f._raw?.subcategory?.name || `Subcategory #${subcategorySelectValue}`,
+    });
+  }
+
+  const handleSubcategoryChange = (v) => {
+    if (!v) {
+      setF(s => ({ ...s, subcategoryId: null, subcategoryName: '' }));
+      return;
+    }
+    const matched = subcategoriesForSelected.find(sub => String(sub.id) === String(v));
+    setF(s => ({
+      ...s,
+      subcategoryId: Number(v),
+      subcategoryName: matched?.name || '',
+    }));
+  };
+
   const addCat = async (name) => {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    if (cats.some(c => c.slug === slug)) { set('category', slug); return; }
+    const existing = allCategories.find(c => c.slug === slug);
+    if (existing) {
+      handleCategoryChange(existing.id != null ? String(existing.id) : existing.slug);
+      return;
+    }
     try {
-      const created = await categoriesApi.create({ name });
-      ADMIN_EXTRA_CATS.push({ slug, name, id: created?.id });
-      set('category', slug); force(n => n + 1);
+      const res = await adminCategoriesApi.create({ name });
+      const created = res?.data ?? res;
+      const newEntry = {
+        id: created?.id ?? null,
+        slug: created?.slug || slug,
+        name: created?.name || name,
+        subcategories: Array.isArray(created?.subcategories) ? created.subcategories : [],
+      };
+      if (newEntry.id != null) {
+        setCatList(prev => [...prev, newEntry]);
+      } else {
+        ADMIN_EXTRA_CATS.push(newEntry);
+        force(n => n + 1);
+      }
+      setF(s => ({
+        ...s,
+        category: newEntry.slug,
+        categoryId: newEntry.id,
+        subcategoryId: null,
+        subcategoryName: '',
+      }));
+      onCategoriesChanged?.();
       addToast('Category “' + name + '” added');
+    } catch (e) {
+      addToast(messageFrom(e));
+    }
+  };
+
+  const addSubcat = async (name) => {
+    if (!selectedCategory?.id) {
+      addToast('Select a category first');
+      return;
+    }
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const existing = subcategoriesForSelected.find(sub => sub.slug === slug || sub.name?.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      setF(s => ({ ...s, subcategoryId: existing.id, subcategoryName: existing.name }));
+      return;
+    }
+    try {
+      const res = await adminCategoriesApi.create({ name, parent_id: selectedCategory.id });
+      const created = res?.data ?? res;
+      const newSub = {
+        id: created?.id,
+        slug: created?.slug || slug,
+        name: created?.name || name,
+      };
+      if (newSub.id != null) {
+        setCatList(prev => prev.map(c => (
+          String(c.id) === String(selectedCategory.id)
+            ? { ...c, subcategories: [...(Array.isArray(c.subcategories) ? c.subcategories : []), newSub] }
+            : c
+        )));
+        setF(s => ({ ...s, subcategoryId: newSub.id, subcategoryName: newSub.name }));
+      }
+      onCategoriesChanged?.();
+      addToast('Subcategory “' + name + '” added');
     } catch (e) {
       addToast(messageFrom(e));
     }
@@ -1250,7 +1397,18 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
               )}
 
               <label className="adm-field"><span>Category</span>
-                <AdmSelect value={f.category} options={cats.map(c => ({ value: c.slug, label: c.name }))} onChange={v => set('category', v)} creatable onCreate={addCat} />
+                <AdmSelect value={categorySelectValue} options={categoryOptions} onChange={handleCategoryChange} creatable onCreate={addCat} />
+              </label>
+
+              <label className="adm-field"><span>Subcategory</span>
+                <AdmSelect
+                  value={subcategorySelectValue}
+                  options={subcategoryOptions}
+                  onChange={handleSubcategoryChange}
+                  creatable={Boolean(selectedCategory?.id)}
+                  createLabel="subcategory"
+                  onCreate={addSubcat}
+                />
               </label>
 
               <label className="adm-field"><span>Catalog status</span>

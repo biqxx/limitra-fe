@@ -188,7 +188,7 @@ export function AdmDate({ value, onChange, placeholder }) {
   );
 }
 
-export function AdmSelect({ value, options, onChange, creatable, onCreate, compact, icon, title }) {
+export function AdmSelect({ value, options, onChange, creatable, onCreate, createLabel = 'category', compact, icon, title }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [nv, setNv] = useState('');
@@ -255,11 +255,11 @@ export function AdmSelect({ value, options, onChange, creatable, onCreate, compa
             ))}
             {creatable && (adding ? (
               <div className="adm-sel-create">
-                <input autoFocus value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') setAdding(false); }} placeholder="New category name" />
+                <input autoFocus value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') setAdding(false); }} placeholder={`New ${createLabel} name`} />
                 <button type="button" className="adm-sel-add" onClick={commit} aria-label="Add"><Icon name="check" size={15} stroke={3} /></button>
               </div>
             ) : (
-              <button type="button" className="adm-sel-opt create" onClick={() => setAdding(true)}><Icon name="plus" size={15} /> New category</button>
+              <button type="button" className="adm-sel-opt create" onClick={() => setAdding(true)}><Icon name="plus" size={15} /> New {createLabel}</button>
             ))}
           </div>,
           document.body
