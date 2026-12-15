@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
-import { adminCategoriesApi, businessSettingsApi } from '@/lib/api/endpoints';
+import { adminCategoriesApi, businessSettingsApi, pricingRulesApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, SkeletonRows } from './AdminShared';
@@ -75,6 +75,15 @@ function categoryMarkupBasisPoints(value) {
   return Math.min(100000, Math.round(num * 100));
 }
 
+const RECALC_STATUS_META = {
+  queued: { label: 'Queued', pillClass: 'info', barClass: '' },
+  processing: { label: 'Recalculating', pillClass: 'info', barClass: '' },
+  completed: { label: 'Completed', pillClass: 'ok', barClass: 'ok' },
+  completed_with_errors: { label: 'Completed with errors', pillClass: 'warn', barClass: 'warn' },
+  failed: { label: 'Failed', pillClass: 'bad', barClass: 'bad' },
+  cancelled: { label: 'Cancelled', pillClass: 'muted', barClass: '' },
+};
+
 export function AdminPricing() {
   const toast = useAdminToast();
   const [settings, setSettings] = useState([]);
@@ -86,6 +95,10 @@ export function AdminPricing() {
   const [expanded, setExpanded] = useState({});
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [recalcRun, setRecalcRun] = useState(null);
+  const [dismissedRunId, setDismissedRunId] = useState(null);
+  const [mountMs] = useState(() => Date.now());
+  const prevRunStatusRef = useRef(null);
 
   const hydrateDrafts = useCallback((items, catList) => {
     setDraft(Object.fromEntries(items.map(setting => [setting.key, displayValue(setting)])));
@@ -101,15 +114,17 @@ export function AdminPricing() {
 
   const load = useCallback(async () => {
     try {
-      const [response, rawCats] = await Promise.all([
+      const [response, rawCats, latestRun] = await Promise.all([
         businessSettingsApi.list({ group: 'pricing' }),
         adminCategoriesApi.list().catch(() => []),
+        pricingRulesApi.latestRecalculation().catch(() => undefined),
       ]);
       const items = Array.isArray(response) ? response : response?.items || response?.data || [];
       const catList = Array.isArray(rawCats) ? rawCats : rawCats?.items || rawCats?.data || [];
       setSettings(items);
       setCategories(catList);
       hydrateDrafts(items, catList);
+      if (latestRun !== undefined) setRecalcRun(latestRun);
     } catch (error) {
       toast(messageFrom(error));
     } finally {
@@ -120,6 +135,62 @@ export function AdminPricing() {
   // Initial network hydration is intentionally triggered when the page mounts.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
+
+  const isRecalcActive = recalcRun?.status === 'queued' || recalcRun?.status === 'processing';
+  const recalcRunId = recalcRun?.id ?? null;
+
+  useEffect(() => {
+    const prevStatus = prevRunStatusRef.current;
+    const nextStatus = recalcRun?.status ?? null;
+    if (
+      recalcRun
+      && (prevStatus === 'queued' || prevStatus === 'processing')
+      && nextStatus
+      && nextStatus !== 'queued'
+      && nextStatus !== 'processing'
+    ) {
+      if (nextStatus === 'completed') {
+        const parts = [`${recalcRun.updated_sources ?? 0} updated`];
+        if ((recalcRun.skipped_sources ?? 0) > 0) parts.push(`${recalcRun.skipped_sources} skipped`);
+        if ((recalcRun.discounts_preserved ?? 0) > 0) parts.push(`${recalcRun.discounts_preserved} discounts preserved`);
+        if ((recalcRun.discounts_cleared ?? 0) > 0) parts.push(`${recalcRun.discounts_cleared} discounts cleared`);
+        toast(`Catalog repricing complete: ${parts.join(', ')}.`);
+      } else if (nextStatus === 'completed_with_errors') {
+        toast(`Catalog repricing finished with errors: ${recalcRun.updated_sources ?? 0} updated, ${recalcRun.failed_sources ?? 0} failed.`);
+      } else if (nextStatus === 'failed') {
+        toast('Catalog repricing failed. Review the error details below.');
+      }
+    }
+    prevRunStatusRef.current = nextStatus;
+  }, [recalcRun, toast]);
+
+  useEffect(() => {
+    if (!isRecalcActive || !recalcRunId) return undefined;
+    let active = true;
+    const poll = async () => {
+      try {
+        const next = await pricingRulesApi.getRecalculation(recalcRunId);
+        if (active && next) setRecalcRun(next);
+      } catch {
+        // Ignore transient polling failures; interval retries automatically.
+      }
+    };
+    const timer = setInterval(poll, 2500);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isRecalcActive, recalcRunId]);
+
+  const showRecalcCard = useMemo(() => {
+    if (!recalcRun || recalcRun.id === dismissedRunId) return false;
+    if (isRecalcActive || recalcRun.status === 'failed' || recalcRun.status === 'completed_with_errors') {
+      return true;
+    }
+    if (!recalcRun.completed_at) return true;
+    const completedMs = Date.parse(recalcRun.completed_at);
+    return Number.isFinite(completedMs) && completedMs >= mountMs - 24 * 60 * 60 * 1000;
+  }, [dismissedRunId, isRecalcActive, mountMs, recalcRun]);
 
   const isSettingDirty = useCallback((setting) => {
     const next = storedValue(setting, draft[setting.key]);
@@ -192,18 +263,23 @@ export function AdminPricing() {
     if (totalChanges === 0) return;
     setSaving(true);
     try {
-      if (changed.length > 0) {
-        await businessSettingsApi.update(changed.map(setting => ({
+      const res = await pricingRulesApi.save({
+        settings: changed.map(setting => ({
           key: setting.key,
           value: storedValue(setting, draft[setting.key]),
-        })));
-      }
-      for (const cat of changedCategories) {
-        await adminCategoriesApi.update(cat.id, {
+        })),
+        categoryMarkups: changedCategories.map(cat => ({
+          id: cat.id,
           profit_markup_basis_points: categoryMarkupBasisPoints(catDraft[cat.id]),
-        });
+        })),
+      });
+      if (res?.recalculation) {
+        setDismissedRunId(null);
+        setRecalcRun(res.recalculation);
+        toast('Pricing rules saved. Background repricing has been queued.');
+      } else {
+        toast('Pricing rules saved. No product prices needed recalculation.');
       }
-      toast('Pricing rules saved. Catalog repricing has been queued.');
       await load();
     } catch (error) {
       toast(messageFrom(error));
@@ -249,8 +325,73 @@ export function AdminPricing() {
       </div>
 
       <div className="adm-note" style={{ marginBottom: 18 }}>
-        <Icon name="info" size={15} /> Saving any rule or category markup override queues a background review of affected sourced products. New prices still require administrator approval before publishing.
+        <Icon name="info" size={15} /> Saving a price-affecting rule or markup override queues a background recalculation for only the affected sourced products. Already-approved live prices update automatically, and active discounts are preserved unless they fall below the new landed cost (in which case the discount is cleared).
       </div>
+
+      {showRecalcCard && (() => {
+        const meta = RECALC_STATUS_META[recalcRun.status] || RECALC_STATUS_META.queued;
+        const indeterminate = recalcRun.status === 'queued' && (recalcRun.total_sources ?? 0) === 0;
+        const pct = Math.max(0, Math.min(100, Number(recalcRun.progress_percent ?? 0)));
+        const errors = Array.isArray(recalcRun.error_sample) ? recalcRun.error_sample : [];
+        return (
+          <div className="prc-progress" role="status" aria-live="polite">
+            <div className="prc-progress-head">
+              <div className="prc-progress-title">
+                <span className={`adm-pill ${meta.pillClass}`}>{meta.label}</span>
+                <b>{recalcRun.scope_label || 'Catalog pricing recalculation'}</b>
+              </div>
+              <div className="prc-progress-right">
+                <span>{indeterminate ? 'Preparing…' : `${pct}%`}</span>
+                {!isRecalcActive && (
+                  <button
+                    type="button"
+                    className="adm-btn ghost"
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setDismissedRunId(recalcRun.id)}
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="prc-progress-track">
+              <div
+                className={`prc-progress-bar${indeterminate ? ' indeterminate' : ''}${meta.barClass ? ` ${meta.barClass}` : ''}`}
+                style={indeterminate ? undefined : { width: `${pct}%` }}
+              />
+            </div>
+
+            <div className="prc-progress-meta">
+              <span>{recalcRun.processed_sources ?? 0} / {recalcRun.total_sources ?? 0} products</span>
+              <span>{recalcRun.updated_sources ?? 0} updated</span>
+              <span>{recalcRun.skipped_sources ?? 0} skipped</span>
+              {(recalcRun.discounts_preserved ?? 0) > 0 && (
+                <span>{recalcRun.discounts_preserved} discount{recalcRun.discounts_preserved === 1 ? '' : 's'} preserved</span>
+              )}
+              {(recalcRun.discounts_cleared ?? 0) > 0 && (
+                <span>{recalcRun.discounts_cleared} discount{recalcRun.discounts_cleared === 1 ? '' : 's'} cleared</span>
+              )}
+              {(recalcRun.failed_sources ?? 0) > 0 && (
+                <span style={{ color: 'var(--red)', fontWeight: 700 }}>{recalcRun.failed_sources} failed</span>
+              )}
+            </div>
+
+            {!isRecalcActive && errors.length > 0 && (
+              <details className="prc-progress-errors">
+                <summary>View error sample ({errors.length})</summary>
+                <ul>
+                  {errors.map((err, index) => (
+                    <li key={`${err.source_id ?? 'run'}-${index}`}>
+                      {err.product_id ? `Product #${err.product_id}: ` : ''}{err.message}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        );
+      })()}
 
       {!loaded ? (
         <div className="panel" style={{ padding: 0 }}><SkeletonRows rows={5} /></div>

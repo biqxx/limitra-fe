@@ -661,6 +661,26 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 .prc-savebar { position: sticky; bottom: 14px; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 18px; border-radius: var(--r-lg); background: var(--surface); border: 1.5px solid var(--primary); box-shadow: var(--shadow-pop); margin-top: 10px; flex-wrap: wrap; }
 .prc-savebar-info { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 13.5px; }
 
+.prc-progress { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 16px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 10px; }
+.prc-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.prc-progress-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
+.prc-progress-title b { font-family: var(--font-display); font-weight: 700; color: var(--text); }
+.prc-progress-right { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 13px; color: var(--text-muted); }
+.prc-progress-track { height: 7px; border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; }
+.prc-progress-bar { height: 100%; border-radius: var(--r-pill); background: var(--primary); transition: width .35s ease; }
+.prc-progress-bar.ok { background: var(--success); }
+.prc-progress-bar.warn { background: var(--gold); }
+.prc-progress-bar.bad { background: var(--red); }
+.prc-progress-bar.indeterminate { width: 38%; animation: prc-indeterminate 1.4s ease-in-out infinite; }
+.prc-progress-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+.prc-progress-errors { font-size: 12px; color: var(--text-muted); }
+.prc-progress-errors summary { cursor: pointer; font-weight: 600; color: var(--red); }
+.prc-progress-errors ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+@keyframes prc-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
 @media (max-width: 960px) {
   .prc-kpis { grid-template-columns: repeat(2, 1fr); }
   .prc-grid { grid-template-columns: 1fr; }
