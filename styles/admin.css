@@ -449,6 +449,12 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 .adm-price-row.total .adm-price-row-val { font-size: 15px; color: var(--primary); }
 .adm-price-row.discount { border-top: 1px dashed var(--border); }
 .adm-price-row.discount .adm-price-row-val { color: var(--red); }
+.adm-price-row.profit { border-top: 1.5px solid var(--border); border-bottom: none; padding-top: 10px; }
+.adm-price-row.profit .adm-price-row-label { font-size: 13.5px; font-weight: 700; }
+.adm-price-row.profit .adm-price-row-val { font-size: 15px; color: var(--success); }
+.adm-price-row.profit.loss .adm-price-row-val { color: var(--red); }
+.adm-prod-profit { margin-top: 3px; font-size: 11.5px; font-weight: 700; color: var(--success); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.adm-prod-profit.loss { color: var(--red); }
 @media (max-width: 760px) {
   .adm-prod-modal-grid { grid-template-columns: 1fr; }
   .adm-field-row-3 { grid-template-columns: 1fr; }

@@ -125,6 +125,18 @@ export function PriceBreakdown({ quote, source, product }) {
   const discountPct = num(product?.discount_percentage)
     || (compareAtPrice > 0 ? Math.round(((compareAtPrice - activePrice) / compareAtPrice) * 100) : 0);
 
+  const hasCostComponents = b != null && (
+    b.supplier_cost_ngn != null || b.air_cargo_ngn != null || b.sales_tax_ngn != null
+  );
+  const costPriceNgn = hasCostComponents
+    ? (supplierCostNgn + airCargoNgn + salesTaxNgn)
+    : num(b?.landed_cost_ngn);
+  const sellingPriceNgn = activePrice > 0 ? activePrice : finalPriceNgn;
+  const showProfit = costPriceNgn > 0 && sellingPriceNgn > 0;
+  const profitNgn = sellingPriceNgn - costPriceNgn;
+  const profitMarginPct = sellingPriceNgn > 0 ? (profitNgn / sellingPriceNgn) * 100 : 0;
+  const showStandaloneStorefrontRow = !hasActiveDiscount && activePrice > 0 && Math.abs(activePrice - finalPriceNgn) >= 0.01;
+
   const items = b ? [
     {
       key: 'supplier',
@@ -274,6 +286,33 @@ export function PriceBreakdown({ quote, source, product }) {
                   <div className="adm-price-row-val" role="cell">{fmtNgn(activePrice)}</div>
                 </div>
               </>
+            )}
+
+            {showStandaloneStorefrontRow && (
+              <div className="adm-price-row total" role="row">
+                <div className="adm-price-row-main" role="cell">
+                  <div className="adm-price-row-label"><span>Current storefront price</span></div>
+                  <div className="adm-price-row-formula">Live selling price on storefront</div>
+                </div>
+                <div className="adm-price-row-val" role="cell">{fmtNgn(activePrice)}</div>
+              </div>
+            )}
+
+            {showProfit && (
+              <div className={`adm-price-row profit${profitNgn <= 0 ? ' loss' : ''}`} role="row">
+                <div className="adm-price-row-main" role="cell">
+                  <div className="adm-price-row-label">
+                    <span>Profit</span>
+                    <span className="adm-price-pill">
+                      {fmtPct(profitMarginPct)}% margin
+                    </span>
+                  </div>
+                  <div className="adm-price-row-formula">
+                    {fmtNgn(sellingPriceNgn)} ({activePrice > 0 ? (hasActiveDiscount ? 'discounted storefront price' : 'storefront price') : 'proposed price'}) − {fmtNgn(costPriceNgn)} (supplier + air cargo + tax)
+                  </div>
+                </div>
+                <div className="adm-price-row-val" role="cell">{fmtNgn(profitNgn)}</div>
+              </div>
             )}
           </div>
         </>
