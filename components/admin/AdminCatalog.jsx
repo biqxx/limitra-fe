@@ -106,8 +106,6 @@ export const mapAdminProduct = (p) => {
     brand: p.brand || '',
     price: Number(p.price) || 0,
     was: Number(p.compare_at_price) || 0,
-    costPriceNgn: p.cost_price_ngn != null && Number.isFinite(Number(p.cost_price_ngn)) ? Number(p.cost_price_ngn) : null,
-    profitNgn: p.profit_ngn != null && Number.isFinite(Number(p.profit_ngn)) ? Number(p.profit_ngn) : null,
     discountActive: Boolean(p.discount_active),
     discountPercentage: Number(p.discount_percentage) || 0,
     discountStartsAt: p.discount_starts_at || null,
@@ -584,14 +582,6 @@ export function AdminProducts({ editId }) {
                   <div className="row" style={{ gap: 6, marginTop: 2 }}>
                     <small className="muted" style={{ textDecoration: 'line-through' }}>{naira(p.was)}</small>
                     <span className="adm-pill warn" style={{ fontSize: 10.5, padding: '1px 6px' }}>-{p.discountPercentage || Math.round(((p.was - p.price) / p.was) * 100)}%</span>
-                  </div>
-                )}
-                {p.profitNgn != null && (
-                  <div
-                    className={`adm-prod-profit${p.profitNgn <= 0 ? ' loss' : ''}`}
-                    title={`Selling ${naira(p.price)} − Cost ${p.costPriceNgn != null ? naira(p.costPriceNgn) : '—'} (supplier + air cargo + tax)`}
-                  >
-                    Profit: {p.profitNgn < 0 ? `−${naira(Math.abs(p.profitNgn))}` : naira(p.profitNgn)}
                   </div>
                 )}
               </td>
