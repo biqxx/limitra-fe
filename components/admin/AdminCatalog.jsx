@@ -353,11 +353,12 @@ export function AdminProducts({ editId }) {
       'Out of stock': 'out_of_stock',
     };
     const chosenSort = sortMap[sort] || sortMap.featured;
+    const useRelevance = Boolean(debouncedQ.trim()) && sort === 'featured';
     const params = {
       page: overridePage ?? page,
       per_page: overridePerPage ?? perPage,
-      sort_by: chosenSort.sort_by,
-      sort_dir: chosenSort.sort_dir,
+      sort_by: useRelevance ? 'relevance' : chosenSort.sort_by,
+      ...(useRelevance ? {} : { sort_dir: chosenSort.sort_dir }),
     };
     if (debouncedQ.trim()) params.q = debouncedQ.trim();
     if (categoryId !== 'all') params.category_id = Number(categoryId);

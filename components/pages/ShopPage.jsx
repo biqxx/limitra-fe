@@ -7,7 +7,9 @@ import { ProductCard, Thumb, REAL_IMG, Stars, Price, Breadcrumbs, EmptyState } f
 import { Dropdown } from '@/components/forms/Shared';
 import { CAT_ICON, subSlugify, getSubcatIndex } from '@/components/chrome/Chrome';
 import { PRODUCTS, CATEGORIES, SUBCATS, naira, byCat, byId } from '@/lib/data';
-import { contentApi } from '@/lib/api/endpoints';
+import { contentApi, productsApi } from '@/lib/api/endpoints';
+import { applyStoredVariants } from '@/lib/variantsStore';
+import { mapStorefrontProduct } from '@/lib/productMapper';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 
 const SORTS = [['relevance', 'Most relevant'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['rating', 'Top rated'], ['new', 'Newest']];
@@ -89,7 +91,7 @@ export function FilterPanel({ f, setF, brands, priceCap, idPrefix = 'a' }) {
   );
 }
 
-function ShopShell({ baseList, title, eyebrow, crumbLabel, hideChrome = false }) {
+function ShopShell({ baseList, title, eyebrow, crumbLabel, hideChrome = false, preserveBaseOrder = false }) {
   const { go } = useStore();
   const brands = useMemo(() => [...new Set(baseList.map(p => (p.brand || '').trim()).filter(Boolean))].sort(), [baseList]);
   const priceCap = useMemo(() => Math.max(100000, Math.ceil(Math.max(...baseList.map(p => p.price), 0) / 100000) * 100000), [baseList]);
@@ -108,9 +110,11 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel, hideChrome = false })
       (!f.onSale || p.off > 0) &&
       (!f.inStock || p.stock > 0)
     );
-    r = [...r].sort((a, b) => priceSort(a, b, sort));
+    if (!(preserveBaseOrder && sort === 'relevance')) {
+      r = [...r].sort((a, b) => priceSort(a, b, sort));
+    }
     return r;
-  }, [baseList, f, sort]);
+  }, [baseList, f, sort, preserveBaseOrder]);
 
   useEffect(() => setPage(1), [f, sort]);
   const pages = Math.max(1, Math.ceil(filtered.length / perPage));
@@ -307,22 +311,41 @@ export function SearchPage({ q }) {
   const term = q ?? query ?? '';
   const clean = term.toLowerCase().trim();
   const isBlank = !clean;
-  // catalogVersion isn't read inside — it's here so this recomputes once the
-  // async catalog load populates PRODUCTS, instead of staying memoized on the
-  // empty result from whichever render happened to run first (same bug as
-  // ShopPage's `base`, just via a stale useMemo instead of a non-subscribing
-  // parent — see ShopPage's own useStore() call above for the other half).
-  const results = useMemo(() => {
+  const [remoteState, setRemoteState] = useState({ query: '', items: [], failed: false });
+
+  useEffect(() => {
+    if (!clean) return;
+    let cancelled = false;
+    productsApi.list({ q: term.trim(), sort: 'relevance', per_page: 100, summary: 1 })
+      .then(res => {
+        if (cancelled) return;
+        const raw = Array.isArray(res) ? res : res?.items || res?.data?.items || res?.data || [];
+        const mapped = applyStoredVariants(raw.map(p => mapStorefrontProduct(p)));
+        setRemoteState({ query: clean, items: mapped, failed: false });
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteState({ query: clean, items: [], failed: true });
+      });
+    return () => { cancelled = true; };
+  }, [clean, term]);
+
+  // catalogVersion isn't read inside — it's here so the fallback / blank list
+  // recomputes once the async catalog load populates PRODUCTS.
+  const localResults = useMemo(() => {
     if (isBlank) return PRODUCTS;
     const words = clean.split(/\s+/).filter(Boolean);
     return PRODUCTS.filter(p => {
       const hay = [p.name, p.brand, p.category, p.subcategoryName, p.desc].filter(Boolean).join(' ').toLowerCase();
       return words.every(w => hay.includes(w));
     });
-  }, [clean, catalogVersion]);
+  }, [clean, isBlank, catalogVersion]);
+
+  const searching = !isBlank && remoteState.query !== clean;
+  const results = isBlank || remoteState.failed ? localResults : remoteState.items;
   const popular = ['Smartphones', 'Power bank', 'Headphones', 'Sneakers', 'Watches'];
 
-  if (catalogLoading) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Loading products…</div>;
+  if (isBlank && catalogLoading) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Loading products…</div>;
+  if (searching) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Searching products…</div>;
 
   if (results.length === 0) {
     return (
@@ -354,7 +377,7 @@ export function SearchPage({ q }) {
         </div>
       )}
     </div>
-      <ShopShell baseList={results} title={(isBlank ? 'All products' : 'Search results')} crumbLabel="Search" hideChrome />
+      <ShopShell key={clean} baseList={results} preserveBaseOrder={!isBlank && !remoteState.failed} title={(isBlank ? 'All products' : 'Search results')} crumbLabel="Search" hideChrome />
     </div>
   );
 }
