@@ -1322,7 +1322,15 @@ export function ProductEditDrawer({ draft, categories: propCategories, onCategor
       price: Number(updated.final_price_ngn || updated.current_price_quote?.proposed_price_ngn || current.price) || 0,
       _raw: {
         ...current._raw,
-        price: updated.product?.price || current._raw?.price,
+        ...(updated.product ? {
+          price: updated.product.price ?? current._raw?.price,
+          compare_at_price: updated.product.compare_at_price ?? null,
+          discount_active: Boolean(updated.product.discount_active),
+          discount_percentage: updated.product.discount_percentage ?? 0,
+          discount_starts_at: updated.product.discount_starts_at ?? null,
+          discount_ends_at: updated.product.discount_ends_at ?? null,
+          status: updated.product.status ?? current._raw?.status,
+        } : {}),
         sources: [updated, ...(current._raw?.sources || []).filter(item => item.id !== updated.id)],
       },
     }));

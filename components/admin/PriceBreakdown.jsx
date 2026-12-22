@@ -63,6 +63,7 @@ export function PriceBreakdown({ quote, source, product }) {
   if (!b && finalPriceNgn <= 0) return null;
 
   const isApproved = source?.pricing_status === 'approved';
+  const isPendingQuote = !isApproved && finalPriceNgn > 0;
   const currency = String(b?.supplier_currency || quote?.supplier_currency || source?.supplier_currency || 'USD').toUpperCase();
   const supplierPrice = num(b?.supplier_price ?? quote?.supplier_price ?? source?.supplier_price);
 
@@ -131,11 +132,11 @@ export function PriceBreakdown({ quote, source, product }) {
   const costPriceNgn = hasCostComponents
     ? (supplierCostNgn + airCargoNgn + salesTaxNgn)
     : num(b?.landed_cost_ngn);
-  const sellingPriceNgn = activePrice > 0 ? activePrice : finalPriceNgn;
+  const sellingPriceNgn = isPendingQuote ? finalPriceNgn : (activePrice > 0 ? activePrice : finalPriceNgn);
   const showProfit = costPriceNgn > 0 && sellingPriceNgn > 0;
   const profitNgn = sellingPriceNgn - costPriceNgn;
   const profitMarginPct = sellingPriceNgn > 0 ? (profitNgn / sellingPriceNgn) * 100 : 0;
-  const showStandaloneStorefrontRow = !hasActiveDiscount && activePrice > 0 && Math.abs(activePrice - finalPriceNgn) >= 0.01;
+  const showStandaloneStorefrontRow = activePrice > 0 && Math.abs(activePrice - finalPriceNgn) >= 0.01 && (isPendingQuote || !hasActiveDiscount);
 
   const items = b ? [
     {
@@ -292,7 +293,9 @@ export function PriceBreakdown({ quote, source, product }) {
               <div className="adm-price-row total" role="row">
                 <div className="adm-price-row-main" role="cell">
                   <div className="adm-price-row-label"><span>Current storefront price</span></div>
-                  <div className="adm-price-row-formula">Live selling price on storefront</div>
+                  <div className="adm-price-row-formula">
+                    {isPendingQuote ? 'Live on storefront until you approve the new price' : 'Live selling price on storefront'}
+                  </div>
                 </div>
                 <div className="adm-price-row-val" role="cell">{fmtNgn(activePrice)}</div>
               </div>
@@ -308,7 +311,7 @@ export function PriceBreakdown({ quote, source, product }) {
                     </span>
                   </div>
                   <div className="adm-price-row-formula">
-                    {fmtNgn(sellingPriceNgn)} ({activePrice > 0 ? (hasActiveDiscount ? 'discounted storefront price' : 'storefront price') : 'proposed price'}) − {fmtNgn(costPriceNgn)} (supplier + air cargo + tax)
+                    {fmtNgn(sellingPriceNgn)} ({isPendingQuote ? 'proposed price' : (activePrice > 0 ? (hasActiveDiscount ? 'discounted storefront price' : 'storefront price') : 'proposed price')}) − {fmtNgn(costPriceNgn)} (supplier + air cargo + tax)
                   </div>
                 </div>
                 <div className="adm-price-row-val" role="cell">{fmtNgn(profitNgn)}</div>
