@@ -57,3 +57,271 @@
   .ms-inbox-hide-mobile { display: none; }
   .ms-inbox-back { display: flex; align-items: center; gap: 4px; align-self: flex-start; margin-bottom: 10px; font-size: 13px; font-weight: 700; color: var(--text-muted); }
 }
+
+/* MicroStore & Celebrity Store modals — portaled to document.body and raised
+   above site chrome (.site-head 500, .mob-bottom 700, .lucy-fab 700/1000)
+   while staying below .toast-wrap (9000). On mobile viewports these become a
+   single-scroll bottom sheet with a Pick/Details tab switcher. */
+.ms-products-head { flex-wrap: wrap; gap: 10px; }
+
+.ms-modal-scrim { z-index: 1250; }
+.ms-modal {
+  z-index: 1251;
+  max-height: min(90dvh, 840px);
+  overflow: hidden;
+}
+.ms-modal .adm-drawer-h,
+.ms-modal .adm-drawer-f { flex: none; }
+.ms-modal .adm-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ms-modal-tabs {
+  display: none;
+  flex: none;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.ms-modal-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.ms-modal-tab.on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.ms-modal-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ms-preview-desktop { display: flex; flex-direction: column; gap: 10px; }
+.ms-preview-mobile { display: none; }
+
+.ms-picked-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+.ms-picked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding-right: 6px;
+}
+.ms-picked-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-picked-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ms-picker-list {
+  max-height: 260px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+.ms-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  background: var(--surface-2);
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.ms-picker-item.on {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+.ms-picker-thumb {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: var(--r-sm);
+}
+.ms-picker-meta { flex: 1; min-width: 0; }
+.ms-picker-meta b {
+  display: block;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-picker-meta span { font-size: 12px; }
+
+.ms-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ms-modal-footer-note {
+  margin-right: auto;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.ms-modal-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@keyframes msSheetUp {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 760px) {
+  .ms-modal,
+  .ms-modal.adm-modal-lg {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    max-width: 100%;
+    height: min(92dvh, 100%);
+    max-height: 92dvh;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    animation: msSheetUp .24s var(--ease);
+  }
+  .ms-modal.ms-modal-sm {
+    height: auto;
+    max-height: 92dvh;
+  }
+  .ms-modal .adm-drawer-h {
+    padding: 14px 16px;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .ms-modal .adm-drawer-h h3 { font-size: 17px; line-height: 1.25; }
+  .ms-modal .adm-drawer-h small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; }
+  .ms-modal .adm-drawer-body { padding: 14px 16px 20px; gap: 14px; }
+  .ms-modal .adm-field input,
+  .ms-modal .adm-field select,
+  .ms-modal .adm-field textarea { font-size: 16px; }
+
+  .ms-modal-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .ms-tab-hidden-mob { display: none; }
+
+  .ms-preview-desktop { display: none; }
+  .ms-preview-mobile {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .ms-preview-mobile-meta { flex: 1; min-width: 0; }
+  .ms-preview-mobile-meta b {
+    display: block;
+    font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ms-preview-mobile-meta small { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+  .ms-picker-list {
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border: none;
+    gap: 8px;
+  }
+  .ms-picker-item {
+    min-height: 58px;
+    padding: 10px;
+  }
+
+  .ms-modal-footer {
+    padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 560px) {
+  .ms-modal-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .ms-modal-footer-note {
+    margin-right: 0;
+    text-align: center;
+  }
+  .ms-modal-footer-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: 100%;
+  }
+  .ms-modal-footer-actions .adm-btn {
+    min-height: 44px;
+    width: 100%;
+    justify-content: center;
+  }
+}

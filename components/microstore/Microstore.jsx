@@ -13,6 +13,7 @@
    defensively and degrades to an empty state rather than fabricating data.
    The overview uses the analytics endpoint for sales and the earnings endpoint for balance. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter, usePathname } from 'next/navigation';
 import styles from './StoreAppearance.module.css';
 import { Icon } from '@/components/icons/Icon';
@@ -451,6 +452,24 @@ export function StoreOverview({ api, dashboard }) {
    only make sense for a single pick, so those fields are hidden once more
    than one product is selected (the "pin to top" toggle still applies to all
    of them, since pinning several at once is a reasonable bulk action). */
+function useModalLock(open, onClose) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => {
+      if (e.key === 'Escape') onCloseRef.current?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+}
+
 function AddProductModal({ api, excludeIds, onClose, onAdded }) {
   // Subscribes this component to StoreProvider so it re-renders once the
   // async catalog load (StoreProvider.loadCatalog) populates PRODUCTS — see
@@ -466,6 +485,9 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
   const [pinned, setPinned] = useState(false);
   const [saving, setSaving] = useState(false);
   const [addedCount, setAddedCount] = useState(0);
+  const [mobileTab, setMobileTab] = useState('pick');
+
+  useModalLock(true, () => { if (!saving) onClose(); });
 
   const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
   const single = picked.length === 1 ? picked[0] : null;
@@ -488,6 +510,7 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
     setDesc('');
     setPinned(false);
     setSearch('');
+    setMobileTab('pick');
   };
 
   // Syncs the name/description editor fields to whichever single product is
@@ -545,25 +568,55 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
     setSaving(false);
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <>
-      <div className="adm-drawer-scrim" onClick={onClose} />
-      <div className="adm-modal adm-modal-lg" role="dialog" aria-modal="true" aria-label="Add product">
+      <div className="adm-drawer-scrim ms-modal-scrim" onClick={() => { if (!saving) onClose(); }} />
+      <div className="adm-modal adm-modal-lg ms-modal" role="dialog" aria-modal="true" aria-label="Add product">
         <div className="adm-drawer-h">
-          <div><h3>Add products to your store</h3><small className="muted">Base product, photo & variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small></div>
-          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+          <div style={{ minWidth: 0 }}>
+            <h3>Add products to your store</h3>
+            <small className="muted">Base product, photo &amp; variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small>
+          </div>
+          <button type="button" className="adm-icon-btn" onClick={() => { if (!saving) onClose(); }} aria-label="Close"><Icon name="close" size={20} /></button>
         </div>
+
+        <div className="ms-modal-tabs" role="tablist" aria-label="Add product steps">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'pick'}
+            className={'ms-modal-tab' + (mobileTab === 'pick' ? ' on' : '')}
+            onClick={() => setMobileTab('pick')}
+          >
+            1. Pick products
+            {picked.length > 0 && <span className="ms-modal-tab-badge">{picked.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'details'}
+            className={'ms-modal-tab' + (mobileTab === 'details' ? ' on' : '')}
+            onClick={() => setMobileTab('details')}
+          >
+            2. Details
+          </button>
+        </div>
+
         <div className="adm-drawer-body">
           <div className="adm-prod-modal-grid">
-            <div className="adm-prod-modal-side">
-              <div className="adm-img-drop" style={{ cursor: 'default', height: 160 }}>
-                {single
-                  ? <div className="ms-thumb-fit" style={{ height: '100%' }}><Thumb product={single} src={REAL_IMG[single.id]} /></div>
-                  : picked.length > 1
-                    ? <span className="adm-img-empty"><Icon name="check" size={24} /><b>{picked.length} products selected</b><small>They&rsquo;ll all be added together</small></span>
-                    : <span className="adm-img-empty"><Icon name="package" size={24} /><b>No product selected</b><small>Pick one or more below</small></span>}
+            <div className={'adm-prod-modal-side' + (mobileTab !== 'pick' ? ' ms-tab-hidden-mob' : '')}>
+              <div className="ms-preview-desktop">
+                <div className="adm-img-drop" style={{ cursor: 'default', height: 160 }}>
+                  {single
+                    ? <div className="ms-thumb-fit" style={{ height: '100%' }}><Thumb product={single} src={REAL_IMG[single.id]} /></div>
+                    : picked.length > 1
+                      ? <span className="adm-img-empty"><Icon name="check" size={24} /><b>{picked.length} products selected</b><small>They&rsquo;ll all be added together</small></span>
+                      : <span className="adm-img-empty"><Icon name="package" size={24} /><b>No product selected</b><small>Pick one or more below</small></span>}
+                </div>
+                <p className="muted" style={{ fontSize: 12, lineHeight: 1.4, display: 'flex', gap: 5, alignItems: 'flex-start', margin: 0 }}><Icon name="lock" size={12} style={{ marginTop: 2, flex: 'none' }} /> <span>Photo is managed by Limitra&rsquo;s catalog &mdash; there&rsquo;s no per-store photo upload.</span></p>
               </div>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.4, display: 'flex', gap: 5, alignItems: 'flex-start' }}><Icon name="lock" size={12} style={{ marginTop: 2, flex: 'none' }} /> <span>Photo is managed by Limitra&rsquo;s catalog &mdash; there&rsquo;s no per-store photo upload.</span></p>
 
               <label className="adm-field">
                 <span>Base product{picked.length > 1 ? `s (${picked.length} selected)` : ''}</span>
@@ -571,34 +624,30 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
               </label>
 
               {picked.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 2 }}>
+                <div className="ms-picked-chips">
                   {picked.map((p) => (
-                    <span key={p.id} className="adm-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {p.name}
-                      <button type="button" onClick={() => removePick(p.id)} aria-label={`Remove ${p.name}`} style={{ display: 'flex' }}><Icon name="close" size={11} /></button>
+                    <span key={p.id} className="adm-pill ms-picked-chip">
+                      <span className="ms-picked-chip-name">{p.name}</span>
+                      <button type="button" onClick={() => removePick(p.id)} aria-label={`Remove ${p.name}`}><Icon name="close" size={11} /></button>
                     </span>
                   ))}
                 </div>
               )}
 
-              <div style={{ maxHeight: 260, overflowY: 'auto', display: 'grid', gap: 6, border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: 6 }}>
+              <div className="ms-picker-list">
                 {results.length === 0 ? (
                   <p className="muted" style={{ textAlign: 'center', padding: 16, fontSize: 13 }}>No matching products.</p>
                 ) : results.map((p) => (
                   <button
                     key={p.id}
                     type="button"
+                    className={'ms-picker-item' + (pickedIds.has(p.id) ? ' on' : '')}
                     onClick={() => togglePick(p)}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: 8, borderRadius: 'var(--r-sm)', textAlign: 'left',
-                      background: pickedIds.has(p.id) ? 'var(--primary-soft)' : 'var(--surface-2)',
-                      border: pickedIds.has(p.id) ? '1.5px solid var(--primary)' : '1.5px solid transparent',
-                    }}
                   >
-                    <div className="ms-thumb-fit" style={{ width: 36, height: 36, flex: 'none', borderRadius: 'var(--r-sm)' }}><Thumb product={p} src={REAL_IMG[p.id]} /></div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <b style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</b>
-                      <span className="muted" style={{ fontSize: 12 }}>{p.brand} · {fn(Number(p.price || 0))}</span>
+                    <div className="ms-thumb-fit ms-picker-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></div>
+                    <div className="ms-picker-meta">
+                      <b>{p.name}</b>
+                      <span className="muted">{p.brand} · {fn(Number(p.price || 0))}</span>
                     </div>
                     {pickedIds.has(p.id) && <Icon name="check" size={16} stroke={3} style={{ color: 'var(--primary)', flex: 'none' }} />}
                   </button>
@@ -606,7 +655,38 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
               </div>
             </div>
 
-            <div className="adm-prod-modal-main">
+            <div className={'adm-prod-modal-main' + (mobileTab !== 'details' ? ' ms-tab-hidden-mob' : '')}>
+              <div className="ms-preview-mobile">
+                {single ? (
+                  <>
+                    <div className="ms-thumb-fit ms-picker-thumb"><Thumb product={single} src={REAL_IMG[single.id]} /></div>
+                    <div className="ms-preview-mobile-meta">
+                      <b>{single.name}</b>
+                      <small>{single.brand} · {fn(Number(single.price || 0))}</small>
+                    </div>
+                    <button type="button" className="link-btn" style={{ flex: 'none', fontSize: 12.5 }} onClick={() => setMobileTab('pick')}>Change</button>
+                  </>
+                ) : picked.length > 1 ? (
+                  <>
+                    <Icon name="check" size={20} style={{ color: 'var(--primary)', flex: 'none' }} />
+                    <div className="ms-preview-mobile-meta">
+                      <b>{picked.length} products selected</b>
+                      <small>They&rsquo;ll all be added together.</small>
+                    </div>
+                    <button type="button" className="link-btn" style={{ flex: 'none', fontSize: 12.5 }} onClick={() => setMobileTab('pick')}>Edit</button>
+                  </>
+                ) : (
+                  <>
+                    <Icon name="package" size={20} style={{ color: 'var(--text-faint)', flex: 'none' }} />
+                    <div className="ms-preview-mobile-meta">
+                      <b>No product selected yet</b>
+                      <small>Pick one or more from the catalog first.</small>
+                    </div>
+                    <button type="button" className="link-btn" style={{ flex: 'none', fontSize: 12.5 }} onClick={() => setMobileTab('pick')}>Browse</button>
+                  </>
+                )}
+              </div>
+
               {picked.length > 1 ? (
                 <p className="muted" style={{ fontSize: 12.5 }}>Custom name &amp; description can only be set when adding one product at a time &mdash; edit them individually afterwards from your curated products list.</p>
               ) : (
@@ -622,14 +702,14 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
                   </label>
                 </>
               )}
-              <div className="row between" style={{ padding: '2px 0' }}>
+              <div className="row between" style={{ padding: '2px 0', gap: 12 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 600 }}>Pin to the top of my storefront</span>
                 <button
                   type="button"
                   className={'toggle' + (pinned ? ' on' : '')}
                   onClick={() => setPinned((p) => !p)}
                   disabled={!picked.length}
-                  style={{ opacity: picked.length ? 1 : .5 }}
+                  style={{ opacity: picked.length ? 1 : .5, flex: 'none' }}
                   role="switch"
                   aria-checked={pinned}
                   aria-label="Pin to top of storefront"
@@ -657,13 +737,16 @@ function AddProductModal({ api, excludeIds, onClose, onAdded }) {
             </div>
           </div>
         </div>
-        <div className="adm-drawer-f">
-          {addedCount > 0 && <span className="muted" style={{ fontSize: 12.5, marginRight: 'auto', alignSelf: 'center' }}>{addedCount} product{addedCount === 1 ? '' : 's'} added</span>}
-          <button className="adm-btn ghost" onClick={onClose}>{addedCount > 0 ? 'Done' : 'Cancel'}</button>
-          <button className="adm-btn primary" disabled={!picked.length || saving} onClick={confirm}>{saving ? 'Adding…' : `Add ${picked.length > 1 ? `${picked.length} products` : 'product'}`}</button>
+        <div className="adm-drawer-f ms-modal-footer">
+          {addedCount > 0 && <span className="ms-modal-footer-note">{addedCount} product{addedCount === 1 ? '' : 's'} added</span>}
+          <div className="ms-modal-footer-actions">
+            <button type="button" className="adm-btn ghost" disabled={saving} onClick={onClose}>{addedCount > 0 ? 'Done' : 'Cancel'}</button>
+            <button type="button" className="adm-btn primary" disabled={!picked.length || saving} onClick={confirm}>{saving ? 'Adding…' : `Add ${picked.length > 1 ? `${picked.length} products` : 'product'}`}</button>
+          </div>
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }
 
@@ -712,7 +795,7 @@ export function StoreProducts({ api, dashboard }) {
       )}
 
       <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="panel-h" style={{ padding: '18px 20px 0' }}>
+        <div className="panel-h ms-products-head" style={{ padding: '18px 20px 0' }}>
           <h3>Curated products ({products.length})</h3>
           <button className="adm-btn primary" onClick={() => setPicker(true)}><Icon name="plus" size={15} /> Add product</button>
         </div>
@@ -1358,6 +1441,7 @@ export function StoreWithdrawals({ api, storeLabel }) {
   const [request, setRequest] = useState(null);
   const [requestError, setRequestError] = useState('');
   const [saving, setSaving] = useState(false);
+  useModalLock(Boolean(request), () => { if (!saving) setRequest(null); });
   const load = useCallback(async () => {
     setError('');
     try { setResult(await api.withdrawals({ page, per_page: 20 })); }
@@ -1398,22 +1482,30 @@ export function StoreWithdrawals({ api, storeLabel }) {
       </tr>) : <tr><td colSpan={4}>No withdrawal requests yet.</td></tr>}</tbody>
     </table></div>}
     {result?.pagination && <Pager page={page} pages={result.pagination.last_page} total={result.pagination.total} perPage={20} onPage={setPage} />}
-    {request && <>
-      <div className="adm-drawer-scrim" onClick={() => { if (!saving) setRequest(null); }} />
-      <form className="adm-modal" role="dialog" aria-label={'Request ' + storeLabel + ' withdrawal'} onSubmit={submit}>
-        <div className="adm-drawer-h"><h3>Request withdrawal</h3></div>
-        <div className="adm-drawer-body">
-          <p>Minimum withdrawal {fn(100)}</p>
-          <label className="adm-field"><span>Amount</span><input name="amount" type="number" min="100" max={balance} step="0.01" required /></label>
-          {fields.map(([key, label, maxLength]) => <label className="adm-field" key={key}><span>{label}</span><input name={key} maxLength={maxLength} inputMode={key === 'account_number' ? 'numeric' : undefined} required /></label>)}
-          {requestError && <p role="alert">{requestError}</p>}
-        </div>
-        <div className="adm-drawer-f">
-          <button type="button" className="adm-btn ghost" disabled={saving} onClick={() => setRequest(null)}>Cancel</button>
-          <button type="submit" className="adm-btn primary" disabled={saving}>{saving ? 'Submitting...' : 'Request withdrawal'}</button>
-        </div>
-      </form>
-    </>}
+    {request && typeof document !== 'undefined' && createPortal(
+      <>
+        <div className="adm-drawer-scrim ms-modal-scrim" onClick={() => { if (!saving) setRequest(null); }} />
+        <form className="adm-modal ms-modal ms-modal-sm" role="dialog" aria-modal="true" aria-label={'Request ' + storeLabel + ' withdrawal'} onSubmit={submit}>
+          <div className="adm-drawer-h">
+            <h3>Request withdrawal</h3>
+            <button type="button" className="adm-icon-btn" disabled={saving} onClick={() => setRequest(null)} aria-label="Close"><Icon name="close" size={20} /></button>
+          </div>
+          <div className="adm-drawer-body">
+            <p>Minimum withdrawal {fn(100)}</p>
+            <label className="adm-field"><span>Amount</span><input name="amount" type="number" min="100" max={balance} step="0.01" required /></label>
+            {fields.map(([key, label, maxLength]) => <label className="adm-field" key={key}><span>{label}</span><input name={key} maxLength={maxLength} inputMode={key === 'account_number' ? 'numeric' : undefined} required /></label>)}
+            {requestError && <p role="alert">{requestError}</p>}
+          </div>
+          <div className="adm-drawer-f ms-modal-footer">
+            <div className="ms-modal-footer-actions">
+              <button type="button" className="adm-btn ghost" disabled={saving} onClick={() => setRequest(null)}>Cancel</button>
+              <button type="submit" className="adm-btn primary" disabled={saving}>{saving ? 'Submitting...' : 'Request withdrawal'}</button>
+            </div>
+          </div>
+        </form>
+      </>,
+      document.body,
+    )}
   </div>;
 }
 
