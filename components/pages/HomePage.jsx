@@ -10,7 +10,8 @@ import { SectionHead, ProductCard, Thumb, REAL_IMG, Placeholder, useReveal } fro
 import { SocialMark } from '@/components/ui/SocialMark';
 import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
-import { contentApi, microstoresApi } from '@/lib/api/endpoints';
+import { StoreCard, normalizeStore } from '@/components/pages/MicroStoresDirectory';
+import { celebrityStoresApi, contentApi, microstoresApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
@@ -267,6 +268,32 @@ export function OurMicrostores({ microstores = [] }) {
   );
 }
 
+export function FeaturedCelebrityStores({ stores = [] }) {
+  const list = (Array.isArray(stores) ? stores : [])
+    .filter((store) => store?.slug)
+    .slice(0, 8)
+    .map((store, i) => normalizeStore(store, i, true));
+  if (list.length === 0) return null;
+  return (
+    <section className="sec" style={{ paddingTop: 40 }}>
+      <div className="wrap">
+        <SectionHead
+          eyebrow="Explore"
+          title="Featured Celebrity Stores"
+          seeAllHref={routeFor('celebrityStoresExplore')}
+          seeAllLabel="Explore all"
+          seeAllShort="All"
+        />
+        <div className="cs-home-grid">
+          {list.map((store) => (
+            <StoreCard key={store.slug} store={store} celebrity source="home" />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function CategoryStrip() {
   const { go } = useStore();
   if (CATEGORIES.length === 0) return null;
@@ -510,6 +537,7 @@ export function HomePage() {
   const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
   const [videos, setVideos] = useState([]);
   const [microstores, setMicrostores] = useState([]);
+  const [celebrityStores, setCelebrityStores] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -519,7 +547,8 @@ export function HomePage() {
       contentApi.page(HOME_CARDS_CONTENT_SLUG),
       contentApi.page(DEALS_CONTENT_SLUG),
       microstoresApi.list({ per_page: 8 }),
-    ]).then(([homeRes, heroRes, cardsRes, dealsRes, storesRes]) => {
+      celebrityStoresApi.list({ per_page: 8 }),
+    ]).then(([homeRes, heroRes, cardsRes, dealsRes, storesRes, celebRes]) => {
       if (!active) return;
       if (heroRes.status === 'fulfilled' && heroRes.value) {
         setHeroSlides(parseHeroSlides(heroRes.value));
@@ -534,6 +563,10 @@ export function HomePage() {
       if (storesRes.status === 'fulfilled' && storesRes.value) {
         const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
         setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 8) : []);
+      }
+      if (celebRes.status === 'fulfilled' && celebRes.value) {
+        const rawCeleb = celebRes.value?.items ?? celebRes.value?.data?.items ?? celebRes.value?.data ?? [];
+        setCelebrityStores(Array.isArray(rawCeleb) ? rawCeleb.slice(0, 8) : []);
       }
       setHomeReady(true);
     });
@@ -558,6 +591,7 @@ export function HomePage() {
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} heroSlides={heroSlides} /></div>
       <OurMicrostores microstores={microstores} />
       <FlashDeals dealsConfig={dealsConfig} />
+      <FeaturedCelebrityStores stores={celebrityStores} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />
       <ProductRow eyebrow="Just landed" title="New arrivals" items={arrivals} cat="new" />

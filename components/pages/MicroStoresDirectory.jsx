@@ -16,10 +16,10 @@ function unwrapStores(res) {
   return [];
 }
 
-function normalizeStore(s, i) {
+export function normalizeStore(s, i = 0, celebrity = false) {
   return {
     slug: s.slug,
-    name: s.name || 'MicroStore',
+    name: s.name || (celebrity ? 'Celebrity Store' : 'MicroStore'),
     tagline: s.tagline || '',
     rating: s.rating ?? s.average_rating ?? null,
     reviews: s.reviews_count ?? s.reviews ?? null,
@@ -45,11 +45,11 @@ function StoreCardSkeleton() {
   );
 }
 
-function StoreCard({ store, celebrity }) {
+export function StoreCard({ store, celebrity, source = 'directory' }) {
   const { go } = useStore();
   const openStore = () => {
     const api = celebrity ? celebrityStoresApi : microstoresApi;
-    api.trackClick(store.slug, { source: 'directory' }).catch(() => {});
+    api.trackClick(store.slug, { source }).catch(() => {});
     go(celebrity ? 'celebrityStore' : 'microstore', store.slug);
   };
   return (
@@ -99,7 +99,7 @@ export function MicroStoresDirectory({ celebrity = false }) {
   }, [api, key, q, sort, page]);
 
   const current = result?.key === key ? result : null;
-  const list = unwrapStores(current?.response).map(normalizeStore);
+  const list = unwrapStores(current?.response).map((s, i) => normalizeStore(s, i, celebrity));
   const pages = current?.response?.pagination?.last_page ?? 1;
   return (
     <div className="page page-fade">
