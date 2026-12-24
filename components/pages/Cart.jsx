@@ -366,6 +366,8 @@ export function CheckoutPage() {
           country: activeAddr?.country || 'NG',
           state: activeAddr?.state || undefined,
           city: activeAddr?.city || undefined,
+          redstar_city_code: activeAddr?.redstar_city_code || undefined,
+          redstar_town_id: activeAddr?.redstar_town_id || undefined,
         });
         let list = Array.isArray(res) ? res
           : (res?.data ?? res?.options ?? res?.items ?? res?.delivery_options ?? res?.methods ?? res?.results ?? res?.list ?? []);
@@ -424,7 +426,10 @@ export function CheckoutPage() {
       setPickupLoading(true);
       setPickupError('');
       try {
-        const res = await pickupLocationsApi.list(activeAddr?.gig_station_id ? { station_id: activeAddr.gig_station_id } : undefined);
+        const pickupParams = selectedOption?.carrier === 'redstar' && activeAddr?.redstar_city_code
+          ? { city_code: activeAddr.redstar_city_code }
+          : (activeAddr?.gig_station_id ? { station_id: activeAddr.gig_station_id } : undefined);
+        const res = await pickupLocationsApi.list(pickupParams);
         let list = Array.isArray(res) ? res
           : (res?.data ?? res?.locations ?? res?.items ?? res?.options ?? res?.results ?? res?.list ?? []);
         if (!Array.isArray(list)) list = [];
@@ -444,7 +449,7 @@ export function CheckoutPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [needsPickupLocation, activeAddr?.gig_station_id]);
+  }, [needsPickupLocation, selectedOption?.carrier, activeAddr?.gig_station_id, activeAddr?.redstar_city_code]);
 
   // Returning from a payment gateway's hosted page (card/bank_transfer
   // redirect via `callback_url`). The exact query param a gateway appends
