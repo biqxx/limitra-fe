@@ -118,7 +118,7 @@ export function AddressForm({ initial, onSave, onCancel }) {
   const [errs, setErrs] = useState({});
   const [saving, setSaving] = useState(false);
   const [carrier, setCarrier] = useState(() => (
-    initial?.redstar_city_code ? 'redstar' : (initial?.gig_station_id ? 'gig' : 'redstar')
+    initial?.redstar_city_code ? 'redstar' : 'gig'
   ));
   const [rsCities, setRsCities] = useState([]);
   const [rsTowns, setRsTowns] = useState([]);
@@ -346,7 +346,26 @@ export function AddressForm({ initial, onSave, onCancel }) {
             ]}
           />
         )}
-        {f.type === 'delivery' && (locLoading || (carrier === 'redstar' && rsCities.length > 0)) ? (
+        {f.type === 'delivery' && locLoading ? (
+          <>
+            <FSelect
+              label="GIG Logistics station"
+              value=""
+              onChange={() => {}}
+              disabled
+              placeholder="Loading delivery locations…"
+              options={[]}
+            />
+            <FSelect
+              label="Nearest GIG service centre"
+              value=""
+              onChange={() => {}}
+              disabled
+              placeholder="Select a station first"
+              options={[]}
+            />
+          </>
+        ) : f.type === 'delivery' && carrier === 'redstar' && rsCities.length > 0 ? (
           <>
             <FSelect
               label="Delivery city"

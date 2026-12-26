@@ -1766,12 +1766,15 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
   const hasTracking = !!labelOrder?.tracking?.tracking_number;
   const isRedStar = (labelOrder?.delivery_method ?? order.raw?.delivery_method) === 'redstar';
   const carrierName = isRedStar ? 'Red Star Logistics' : 'GIG Logistics';
+  const tracking = labelOrder?.tracking ?? order.raw?.tracking;
+  const needsGigRetry = !isRedStar && (tracking?.needs_retry || (!hasTracking && ['confirmed', 'processing'].includes(labelOrder?.status ?? order.status) && (labelOrder?.payment_status ?? order.paymentStatus) === 'paid'));
 
   const registerShipment = async () => {
     setDispatching(true);
     try {
       const dispatch = isRedStar ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
-      await dispatch(order.id, {});
+      const payload = !isRedStar && tracking?.booking_status === 'booking' ? { force_retry: true } : {};
+      await dispatch(order.id, payload);
       addToast(`Order #${order.id} registered with ${carrierName}`);
       await reload();
       onDispatched?.();
@@ -1802,10 +1805,15 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
                 disabled={dispatching}
                 onClick={registerShipment}
               >
-                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : `Register with ${carrierName}`}
+                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : (needsGigRetry ? 'Retry GIG booking' : `Register with ${carrierName}`)}
               </button>
             )}
           </div>
+          {!loading && !hasTracking && tracking?.booking_error && (
+            <div className="adm-note" style={{ marginBottom: 12 }}>
+              <Icon name="info" size={15} /> {tracking.booking_error}
+            </div>
+          )}
 
           {loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--surface-2)', padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
@@ -2252,7 +2260,22 @@ export function AdminOrders() {
                   <td><input type="checkbox" checked={selected.has(o.id)} onChange={() => toggleSelected(o.id)} aria-label={`Select order #${o.id}`} /></td>
                   <td><b style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13.5 }}>#{o.id}</b></td>
                   <td>{o.customer}</td><td className="muted">{fmtOrderDate(o.date)}</td><td>{o.itemCount}</td><td><b>{naira(o.total)}</b></td>
-                  <td><span className={'adm-pill ' + (ORDER_STATUS_CLS[o.status] || 'muted')}>{ORDER_STATUS_LABEL[o.status] || o.status}</span></td>
+                  <td>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                      <span className={'adm-pill ' + (ORDER_STATUS_CLS[o.status] || 'muted')}>{ORDER_STATUS_LABEL[o.status] || o.status}</span>
+                      {o.paymentStatus === 'paid' && o.status !== 'cancelled' && o.raw?.delivery_method === 'gig' && (o.raw?.tracking?.needs_retry || (!o.raw?.tracking?.tracking_number && ['confirmed', 'processing'].includes(o.status))) && (
+                        <button
+                          type="button"
+                          className="adm-pill warn"
+                          style={{ border: 'none', cursor: 'pointer', fontSize: 11 }}
+                          title={o.raw?.tracking?.booking_error || 'Retry booking delivery on GIG Logistics'}
+                          onClick={() => setShipDraft({ order: o, courier: 'GIG Logistics', tracking_number: '' })}
+                        >
+                          Retry GIG
+                        </button>
+                      )}
+                    </div>
+                  </td>
                   <td>{renderProcurementPill(o, () => setProcOrder(o))}</td>
                   <td><div className="adm-rowact">
                     <button title="Supplier purchase details" onClick={() => setProcOrder(o)}><Icon name="bag" size={15} /></button>
@@ -2298,13 +2321,19 @@ export function AdminOrders() {
         </OrderDrawer>
       )}
 
-      {shipDraft && (
+      {shipDraft && (() => {
+        const isRedStar = shipDraft.order.raw?.delivery_method === 'redstar';
+        const tracking = shipDraft.order.raw?.tracking;
+        const needsRetry = !isRedStar && !!tracking?.needs_retry;
+        return (
         <OrderDrawer title={`Mark as shipped · #${shipDraft.order.id}`} saving={saving} canSave={!!(shipDraft.courier.trim() && shipDraft.tracking_number.trim())} onClose={() => setShipDraft(null)} onSave={submitShip} saveLabel="Mark as shipped">
           <div className="panel" style={{ padding: 12, marginBottom: 14, background: 'var(--surface-2)' }}>
             <div className="row between" style={{ gap: 10, flexWrap: 'wrap' }}>
               <div>
-                <b>{shipDraft.order.raw?.delivery_method === 'redstar' ? 'Red Star Logistics' : 'GIG Logistics'}</b>
-                <div className="muted" style={{ fontSize: 12 }}>Register the shipment and generate a waybill.</div>
+                <b>{isRedStar ? 'Red Star Logistics' : 'GIG Logistics'}</b>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {needsRetry ? 'Delivery booking is pending retry. Order remains paid and confirmed.' : 'Register the shipment and generate a waybill.'}
+                </div>
               </div>
               <button
                 type="button"
@@ -2313,22 +2342,29 @@ export function AdminOrders() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    const dispatch = shipDraft.order.raw?.delivery_method === 'redstar' ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
-                    await dispatch(shipDraft.order.id, {});
+                    const dispatch = isRedStar ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
+                    const payload = !isRedStar && tracking?.booking_status === 'booking' ? { force_retry: true } : {};
+                    await dispatch(shipDraft.order.id, payload);
                     toast('Shipment registered');
                     setShipDraft(null);
                     await loadOrders();
                   } catch (error) { toast(messageFrom(error)); } finally { setSaving(false); }
                 }}
               >
-                <Icon name="truck" size={14} /> Register shipment
+                <Icon name="truck" size={14} /> {needsRetry ? 'Retry GIG booking' : 'Register shipment'}
               </button>
             </div>
+            {tracking?.booking_error && (
+              <div className="adm-note" style={{ marginTop: 10 }}>
+                <Icon name="info" size={15} /> {tracking.booking_error}
+              </div>
+            )}
           </div>
           <label className="adm-field"><span>Courier (manual override)</span><input value={shipDraft.courier} onChange={e => setShipDraft(c => ({ ...c, courier: e.target.value }))} placeholder="e.g. GIG Logistics" autoFocus /></label>
           <label className="adm-field"><span>Tracking number</span><input value={shipDraft.tracking_number} onChange={e => setShipDraft(c => ({ ...c, tracking_number: e.target.value }))} /></label>
         </OrderDrawer>
-      )}
+        );
+      })()}
 
       {refundDraft && (
         <OrderDrawer title={`Refund · #${refundDraft.order.id}`} saving={saving} canSave={!!(Number(refundDraft.amount) > 0 && refundDraft.reason.trim())} onClose={() => setRefundDraft(null)} onSave={submitRefund} saveLabel="Submit refund">
