@@ -21,9 +21,10 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
 import { Pager, usePager, SkeletonRows } from '@/components/admin/AdminShared';
 import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
-import { naira, PRODUCTS, REAL_IMG } from '@/lib/data';
+import { naira, REAL_IMG } from '@/lib/data';
 import { myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
+import { useProductSearch } from '@/lib/hooks/useProductSearch';
 
 const fn = naira;
 
@@ -407,7 +408,10 @@ export function CSOverview() {
    .adm-drawer-h/-body/-f) for visual consistency — but a Celebrity Store owner
    curates from the existing live catalog rather than creating a new product
    (myCelebrityStoreApi.addProduct only takes a product_id + note), so this is a
-   searchable picker over the real PRODUCTS catalog, not a creation form.
+   searchable picker over the real catalog (useProductSearch, queried live
+   against the backend — not a creation form, and not the small client-side
+   PRODUCTS sample, which only ever covers a tiny fraction of the real
+   11,000+-product catalog).
 
    Supports picking several products at once: there's no bulk-create endpoint
    (confirmed in lib/api.json — POST /my-celebrity-store/products only accepts
@@ -418,12 +422,6 @@ export function CSOverview() {
    are hidden once more than one product is selected (the "pin to top" toggle
    still applies to all of them, since pinning several at once is reasonable). */
 function AddProductModal({ excludeIds, onClose, onAdded }) {
-  // Subscribes this component to StoreProvider so it re-renders once the
-  // async catalog load (StoreProvider.loadCatalog) populates PRODUCTS — see
-  // lib/data.js's note on why this is a plain computation below, not a
-  // useMemo: PRODUCTS is a reassigned module-level binding, not state, so a
-  // memo keyed on search/excludeIds alone would stay stuck on whatever
-  // PRODUCTS looked like on this component's first render.
   const { toast } = useStore();
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState([]); // array of full product objects, in pick order
@@ -436,11 +434,14 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
   const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
   const single = picked.length === 1 ? picked[0] : null;
 
+  // Debounced real-backend search (lib/hooks/useProductSearch.js) — this used
+  // to filter the small client-side PRODUCTS sample, which meant an owner
+  // could only ever add from the first ~30-100 of the real catalog's 11,000+
+  // products. per_page here is just "a reasonable picker page size", not a
+  // completeness claim.
   const term = search.trim().toLowerCase();
-  const results = PRODUCTS
-    .filter((p) => !excludeIds.has(p.id))
-    .filter((p) => !term || p.name.toLowerCase().includes(term) || (p.brand || '').toLowerCase().includes(term))
-    .slice(0, 40);
+  const { items: searchResults, loading: searching } = useProductSearch({ search: term || undefined, per_page: 40 });
+  const results = searchResults.filter((p) => !excludeIds.has(p.id));
 
   const togglePick = (p) => {
     setPicked((list) => (list.some((x) => x.id === p.id) ? list.filter((x) => x.id !== p.id) : [...list, p]));
@@ -547,7 +548,9 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
               )}
 
               <div style={{ maxHeight: 260, overflowY: 'auto', display: 'grid', gap: 6, border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: 6 }}>
-                {results.length === 0 ? (
+                {searching ? (
+                  <p className="muted" style={{ textAlign: 'center', padding: 16, fontSize: 13 }}>Searching…</p>
+                ) : results.length === 0 ? (
                   <p className="muted" style={{ textAlign: 'center', padding: 16, fontSize: 13 }}>No matching products.</p>
                 ) : results.map((p) => (
                   <button

@@ -3,24 +3,13 @@
    Routing changes from a hash router to next/navigation; everything else is unchanged. */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
-import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setProducts, unitPriceOf } from '@/lib/data';
+import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setSubcatIds, setProducts, unitPriceOf, CAT_TINTS, mapProduct } from '@/lib/data';
 import { applyStoredVariants } from '@/lib/variantsStore';
 import { routeFor, parseRoute } from '@/lib/routes';
 import { getToken, clearTokens } from '@/lib/auth';
 import { authApi, profileApi, cartApi, cartItemsApi, favoritesApi, categoriesApi, productsApi, addressesApi, walletApi, referralsApi, publicSettingsApi, analyticsApi, savedCardsApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { hasAnyAdminAccess } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
-
-// cosmetic placeholder tints, cycled per category — the backend has no color/theme
-// field for a category, this just keeps empty-image product cards visually varied.
-const CAT_TINTS = [
-  ['rgba(4,56,182,.12)', 'rgba(4,56,182,.04)'],
-  ['rgba(246,114,8,.14)', 'rgba(246,114,8,.05)'],
-  ['rgba(16,122,69,.12)', 'rgba(16,122,69,.04)'],
-  ['rgba(142,85,230,.12)', 'rgba(142,85,230,.04)'],
-  ['rgba(229,72,77,.12)', 'rgba(229,72,77,.04)'],
-  ['rgba(201,137,10,.12)', 'rgba(201,137,10,.04)'],
-];
 
 const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
@@ -338,55 +327,21 @@ export function StoreProvider({ children }) {
       return mapped;
     });
     const subcats = {};
+    const subcatIds = {};
     catList.forEach(c => {
       const slug = catsById[c.id]?.slug;
       const subs = c.subcategories || c.subCategories || [];
-      if (slug && Array.isArray(subs) && subs.length) subcats[slug] = subs.map(s => s.name).filter(Boolean);
+      if (slug && Array.isArray(subs) && subs.length) {
+        subcats[slug] = subs.map(s => s.name).filter(Boolean);
+        subs.forEach(s => { if (s?.name && s?.id != null) subcatIds[`${slug}/${s.name}`] = s.id; });
+      }
     });
 
-    const mappedProducts = rawProducts.map(p => {
-      const cat = catsById[p.category_id ?? p.category?.id];
-      const imageUrls = Array.isArray(p.images)
-        ? p.images.map(img => (typeof img === 'string' ? img : img?.url || img?.path)).filter(Boolean)
-        : [];
-      const imageUrl = imageUrls[0];
-      const stock = Number(p.stock) || 0;
-      if (imageUrl) REAL_IMG[p.id] = imageUrl;
-      const createdAt = p.created_at ? new Date(p.created_at) : null;
-      const isNew = createdAt ? (Date.now() - createdAt.getTime()) < 14 * 24 * 60 * 60 * 1000 : false;
-      return {
-        id: p.id,
-        slug: p.slug || slugify(p.name) || `product-${p.id}`,
-        name: p.name,
-        brand: p.brand || '',
-        price: Number(p.price) || 0,
-        was: Number(p.compare_at_price) || 0,
-        off: Number(p.discount_percentage) || 0,
-        discountActive: Boolean(p.discount_active),
-        discountStartsAt: p.discount_starts_at || null,
-        discountEndsAt: p.discount_ends_at || null,
-        discountRemainingSeconds: p.discount_remaining_seconds != null ? Number(p.discount_remaining_seconds) : null,
-        stock,
-        category: cat?.slug || p.category?.slug || 'all',
-        subcategoryName: p.subcategory?.name || null,
-        desc: p.description || '',
-        description: p.description || '',
-        store: p.creator?.name || p.creator?.username || 'Limitra',
-        rating: Number(p.average_rating ?? p.rating) || 0,
-        reviews: Number(p.review_count ?? p.reviews_count ?? p.reviews) || 0,
-        specs: Array.isArray(p.specifications)
-          ? p.specifications.filter(s => s?.name).map(s => [s.name, s.value ?? ''])
-          : [],
-        images: imageUrls,
-        variants: Array.isArray(p.variants) ? p.variants : [],
-        badges: [...(stock === 0 ? ['out-of-stock'] : []), ...(isNew ? ['new'] : []), ...(p.is_featured ? ['hot'] : [])],
-        bestseller: !!p.is_bestseller,
-        tint: cat?.tint || CAT_TINTS[0],
-      };
-    });
+    const mappedProducts = rawProducts.map(p => mapProduct(p, catsById));
 
     setCategories(mappedCats);
     setSubcats(subcats);
+    setSubcatIds(subcatIds);
     setProducts(applyStoredVariants(mappedProducts));
     setCatalogVersion(v => v + 1);
   }, []);
@@ -409,10 +364,16 @@ export function StoreProvider({ children }) {
         } catch (e) {}
       }
 
+      // This is a lightweight preview sample for Home/mega-menu/EloAI, not the
+      // full catalog (the real backend has 11,000+ products) — Shop/Category/
+      // Search/the storefront "Add product" pickers query the backend directly
+      // via useProductSearch (lib/hooks/useProductSearch.js) instead of relying
+      // on this. Kept small so it doesn't block page load: per_page:100 here
+      // measured 5-8s/~580KB against the live API; per_page:30 is ~2s.
       if (!_catalogPromise || force) {
         _catalogPromise = Promise.all([
           categoriesApi.list().catch(() => []),
-          productsApi.list({ per_page: 100 }).catch(() => null),
+          productsApi.list({ per_page: 30 }).catch(() => null),
         ]).finally(() => { _catalogPromise = null; });
       }
       const [rawCats, rawProductsRes] = await _catalogPromise;

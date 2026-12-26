@@ -3,12 +3,16 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { ProductCard, Thumb, REAL_IMG, Stars, Price, Breadcrumbs, EmptyState } from '@/components/ui/Shared';
+import { ProductCard, Thumb, REAL_IMG, Stars, Price, Breadcrumbs, EmptyState, ProductGridSkeleton } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { CAT_ICON, subSlugify, getSubcatIndex } from '@/components/chrome/Chrome';
-import { PRODUCTS, CATEGORIES, SUBCATS, naira, byCat } from '@/lib/data';
+import { PRODUCTS, CATEGORIES, SUBCATS, SUBCAT_IDS, naira } from '@/lib/data';
+import { useProductSearch } from '@/lib/hooks/useProductSearch';
 
-const SORTS = [['relevance', 'Most relevant'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['rating', 'Top rated'], ['new', 'Newest']];
+// 'rating'/'Top rated' dropped — the real backend has no rating/bestseller
+// sort (sort_by only accepts id/price/name, confirmed in lib/api.json; a
+// live sort_by=rating request is rejected outright).
+const SORTS = [['relevance', 'Most relevant'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['new', 'Newest']];
 
 // Windowed page list: 1 … around(current) … last, with ellipses.
 export function pagerList(cur, total) {
@@ -24,13 +28,27 @@ export function pagerList(cur, total) {
   return out;
 }
 
+// Client-side sort, used only for the small Deals/New/Trending sample (see
+// ShopPage below) — 'relevance'/'new' both fall back to newest-first since
+// there's no real relevance ranking or recency filter, mirroring
+// sortToServer's mapping for the server-driven categories so both modes
+// order the same way.
 export function priceSort(a, b, s) {
   if (s === 'low') return a.price - b.price;
   if (s === 'high') return b.price - a.price;
-  if (s === 'rating') return b.rating - a.rating;
-  if (s === 'new') return (b.badges.includes('new') ? 1 : 0) - (a.badges.includes('new') ? 1 : 0);
-  return b.reviews - a.reviews;
+  return (b.id ?? 0) - (a.id ?? 0);
 }
+
+// Maps this page's sort dropdown onto the real backend's sort_by/sort_dir
+// (id/price/name only — see lib/api.json). 'relevance'/'new' both become
+// newest-first, same reasoning as priceSort above.
+function sortToServer(sort) {
+  if (sort === 'low') return { sort_by: 'price', sort_dir: 'asc' };
+  if (sort === 'high') return { sort_by: 'price', sort_dir: 'desc' };
+  return { sort_by: 'id', sort_dir: 'desc' };
+}
+
+const DEFAULT_FILTERS = { maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false };
 
 // `idPrefix` scopes the rating radios' `name` per render site — ShopShell
 // renders this twice (desktop sidebar + mobile drawer) with the same `f`/
@@ -87,19 +105,66 @@ export function FilterPanel({ f, setF, brands, priceCap, idPrefix = 'a' }) {
   );
 }
 
-function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
+// `source` is either:
+//   { type: 'client', items }          — small, already-loaded sample
+//                                         (Deals/New/Trending — no backend
+//                                         filter exists for these, see
+//                                         ShopPage below)
+//   { type: 'server', baseParams }     — category_id/subcategory_id/search,
+//                                         queried against the real backend
+//                                         with real pagination
+// Brand/Rating/On-sale have no backend equivalent at all, so in server mode
+// they only narrow whatever page is currently loaded, not the whole
+// category/search — same limitation the site already had before this fix,
+// just now correctly scoped per-query instead of one global stale sample.
+// Price range and In-stock *are* real backend filters, so in server mode
+// those go into the query itself rather than narrowing the loaded page.
+function ShopShell({ source, title, eyebrow, crumbLabel, emptyTitle, emptyBody, emptyExtra }) {
   const { go } = useStore();
-  const brands = useMemo(() => [...new Set(baseList.map(p => p.brand))].sort(), [baseList]);
-  const priceCap = useMemo(() => Math.max(100000, Math.ceil(Math.max(...baseList.map(p => p.price), 0) / 100000) * 100000), [baseList]);
-  const [f, setF] = useState({ maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false });
+  const isServer = source.type === 'server';
+  const [f, setF] = useState(DEFAULT_FILTERS);
   const [sort, setSort] = useState('relevance');
   const [view, setView] = useState('grid');
   const [page, setPage] = useState(1);
   const [drawer, setDrawer] = useState(false);
   const perPage = 10;
 
+  const serverKey = isServer ? JSON.stringify(source.baseParams) : null;
+  useEffect(() => setPage(1), [f.maxPrice, f.inStock, f.brands, f.minRating, f.onSale, sort, serverKey]);
+
+  const serverParams = useMemo(() => (isServer ? {
+    ...source.baseParams,
+    price_max: f.maxPrice ?? undefined,
+    // The backend's in_stock validator only accepts 1/0, not the strings
+    // "true"/"false" a JS boolean serializes to (confirmed live: in_stock=true
+    // is rejected with a 422 despite the API docs describing it as boolean).
+    in_stock: f.inStock ? 1 : undefined,
+    per_page: perPage,
+    page,
+    ...sortToServer(sort),
+  } : null), [isServer, serverKey, f.maxPrice, f.inStock, page, sort]);
+
+  const { items: pageItems, pagination, loading: serverLoading } = useProductSearch(serverParams || {}, { enabled: isServer });
+
+  const facetSource = isServer ? pageItems : source.items;
+  const brands = useMemo(() => [...new Set(facetSource.map(p => p.brand))].sort(), [facetSource]);
+  const priceCap = useMemo(() => Math.max(100000, Math.ceil(Math.max(...facetSource.map(p => p.price), 0) / 100000) * 100000), [facetSource]);
+
+  // Server mode: only Brand/Rating/On-sale narrow further (Price/In-stock
+  // already applied server-side above) — scoped to this one loaded page.
+  const refined = useMemo(() => {
+    if (!isServer) return null;
+    return pageItems.filter(p =>
+      (f.brands.length === 0 || f.brands.includes(p.brand)) &&
+      p.rating >= f.minRating &&
+      (!f.onSale || p.off > 0)
+    );
+  }, [isServer, pageItems, f.brands, f.minRating, f.onSale]);
+
+  // Client mode (small sample): identical to this page's original behaviour.
   const filtered = useMemo(() => {
-    let r = baseList.filter(p =>
+    if (isServer) return null;
+    let r = source.items.filter(p =>
       p.price <= (f.maxPrice ?? Infinity) &&
       (f.brands.length === 0 || f.brands.includes(p.brand)) &&
       p.rating >= f.minRating &&
@@ -108,12 +173,29 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
     );
     r = [...r].sort((a, b) => priceSort(a, b, sort));
     return r;
-  }, [baseList, f, sort]);
+  }, [isServer, source.items, f, sort]);
 
-  useEffect(() => setPage(1), [f, sort]);
-  const pages = Math.max(1, Math.ceil(filtered.length / perPage));
-  const shown = filtered.slice((page - 1) * perPage, page * perPage);
+  const loading = isServer && serverLoading;
+  const shown = isServer ? (refined || []) : (filtered || []).slice((page - 1) * perPage, page * perPage);
+  const pages = isServer ? Math.max(1, pagination?.last_page || 1) : Math.max(1, Math.ceil((filtered?.length || 0) / perPage));
+  const displayCount = isServer ? (pagination?.total ?? shown.length) : (filtered?.length || 0);
+  const baseEmpty = isServer ? (!loading && (pagination?.total ?? 0) === 0) : source.items.length === 0;
   const activeCount = f.brands.length + (f.onSale ? 1 : 0) + (f.inStock ? 1 : 0) + (f.minRating ? 1 : 0) + (f.maxPrice != null ? 1 : 0);
+
+  if (baseEmpty && emptyTitle) {
+    // Only reached via SearchPage, which already renders its own
+    // Breadcrumbs/h1 immediately above this component — no need to repeat
+    // them here.
+    return (
+      <div className="page page-fade"><div className="wrap">
+        {emptyBody && <p className="muted" style={{ marginTop: -8 }}>{emptyBody}</p>}
+        <div className="search-empty">
+          <EmptyState icon="search" title="Try something else" body="Check your spelling or explore popular searches below." />
+          {emptyExtra}
+        </div>
+      </div></div>
+    );
+  }
 
   return (
     <div className="page page-fade">
@@ -123,7 +205,7 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
           <div>
             {eyebrow && <div className="eyebrow">{eyebrow}</div>}
             <h1 style={{ fontSize: 30 }}>{title}</h1>
-            <p className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 600, marginTop: 4 }}>{filtered.length} products</p>
+            <p className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 600, marginTop: 4 }}>{displayCount.toLocaleString()} products</p>
           </div>
           <div className="shop-tools">
             <button className="btn btn-outline mobile-filter" onClick={() => setDrawer(true)}>
@@ -147,21 +229,23 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
           <aside className="shop-side">
             <div className="row between" style={{ marginBottom: 4 }}>
               <h4 style={{ fontSize: 17 }}>Filters</h4>
-              {activeCount > 0 && <button className="link-btn" onClick={() => setF({ maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false })}>Clear all</button>}
+              {activeCount > 0 && <button className="link-btn" onClick={() => setF(DEFAULT_FILTERS)}>Clear all</button>}
             </div>
             <FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} idPrefix="desktop" />
           </aside>
 
           <div>
-            {shown.length === 0 ? (
-              <EmptyState icon="search" title="No products match your filters" body="Try widening your price range or clearing some filters." action="Clear filters" onAction={() => setF({ maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false })} />
+            {loading ? (
+              <ProductGridSkeleton count={perPage} className="shop-grid" />
+            ) : shown.length === 0 ? (
+              <EmptyState icon="search" title="No products match your filters" body="Try widening your price range or clearing some filters." action="Clear filters" onAction={() => setF(DEFAULT_FILTERS)} />
             ) : view === 'grid' ? (
               <div className="shop-grid">{shown.map(p => <ProductCard key={p.id} product={p} />)}</div>
             ) : (
               <div className="list-grid">{shown.map(p => <ListCard key={p.id} product={p} />)}</div>
             )}
 
-            {pages > 1 && (
+            {!loading && pages > 1 && (
               <div className="pager">
                 <button className="pg" disabled={page === 1} onClick={() => setPage(p => p - 1)}><Icon name="chevleft" size={16} /></button>
                 {pagerList(page, pages).map((n, i) => (
@@ -180,7 +264,7 @@ function ShopShell({ baseList, title, eyebrow, crumbLabel }) {
       <aside className={'drawer left' + (drawer ? ' on' : '')}>
         <div className="drawer-head"><h3>Filters</h3><button className="icon-btn" onClick={() => setDrawer(false)}><Icon name="close" size={18} /></button></div>
         <div className="drawer-body"><FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} idPrefix="mobile" /></div>
-        <div className="drawer-foot"><button className="btn btn-primary btn-block" onClick={() => setDrawer(false)}>Show {filtered.length} results</button></div>
+        <div className="drawer-foot"><button className="btn btn-primary btn-block" onClick={() => setDrawer(false)}>Show {displayCount.toLocaleString()} results</button></div>
       </aside>
     </div>
   );
@@ -208,34 +292,32 @@ export function ListCard({ product }) {
 }
 
 export function ShopPage({ cat, sub }) {
-  // Subscribes this component to StoreProvider's context so it re-renders once
-  // the async catalog load (StoreProvider.loadCatalog) populates PRODUCTS —
-  // without this, `base` below is computed once on first render, when the
-  // catalog is still empty, and never recomputes again even after it loads,
-  // since nothing else here triggers a re-render of THIS component (ShopShell,
-  // its child, calls useStore() too, but re-rendering it doesn't re-run the
-  // `base` computation that lives up here in its parent).
+  // Subscribes this component to StoreProvider so it re-renders once
+  // CATEGORIES/PRODUCTS populate (needed for category_id resolution and the
+  // Deals/New/Trending sample below).
   useStore();
   const isDeals = cat === 'deals';
   const isNew = cat === 'new';
   const isTrending = cat === 'trending';
   const isAll = cat === 'all' || !cat;
   const meta = CATEGORIES.find(c => c.slug === cat);
-  // 'fashion' used to be a virtual rollup with no real backend category of its
-  // own (hardcoded here as "mens + womens combined"), back when PRODUCTS was
-  // empty and that was just an assumption baked into the legacy mock data. The
-  // real catalog now has an actual top-level "fashion" category, separate from
-  // "mens"/"womens" — treating it as a normal category (byCat below) instead
-  // of special-casing it is what actually shows its real products now.
-  let base = isDeals ? PRODUCTS.filter(p => p.off > 0) : isNew ? PRODUCTS.filter(p => (p.badges || []).includes('new')) : isTrending ? PRODUCTS.filter(p => p.bestseller) : isAll ? PRODUCTS : byCat(cat);
-
-  // Matches on the real subcategory's name (StoreProvider's product mapper
-  // sets `subcategoryName` from the API's nested subcategory object) — a
-  // known subcategory with zero matching products should show zero results,
-  // not silently fall back to the parent category's full list, so this
-  // doesn't try a fuzzy/keyword match as a second-chance fallback.
   const subInfo = sub ? getSubcatIndex()[cat + '/' + sub] : null;
-  if (subInfo) base = base.filter(p => p.subcategoryName === subInfo.label);
+
+  let source;
+  if (isDeals || isNew || isTrending) {
+    // No backend filter exists for discount/bestseller/recency (confirmed
+    // live: a discount_active query param is silently ignored, and there's
+    // no is_bestseller/is_featured param at all — see lib/api.json). These
+    // stay a best-effort preview over the small catalog sample StoreProvider
+    // loads for Home/mega-menu — same limitation the site had before this
+    // fix, just against a smaller/faster sample now instead of a stale
+    // 100-item one.
+    const items = isDeals ? PRODUCTS.filter(p => p.off > 0) : isNew ? PRODUCTS.filter(p => (p.badges || []).includes('new')) : PRODUCTS.filter(p => p.bestseller);
+    source = { type: 'client', items };
+  } else {
+    const subcategoryId = subInfo ? SUBCAT_IDS[`${cat}/${subInfo.label}`] : undefined;
+    source = { type: 'server', baseParams: { category_id: isAll ? undefined : meta?.id, subcategory_id: subcategoryId } };
+  }
 
   const title = subInfo ? subInfo.label : isDeals ? 'Flash Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isAll ? 'All Products' : (meta?.name || 'Shop');
   const eyebrow = subInfo ? ((meta?.name) || 'Category') : isDeals ? 'Limited time' : isNew ? 'Just landed' : isTrending ? 'Best sellers' : meta ? 'Category' : 'Catalog';
@@ -243,7 +325,7 @@ export function ShopPage({ cat, sub }) {
   return (
     <>
       {meta && !subInfo && <CategoryBanner meta={meta} />}
-      <ShopShell baseList={base} title={title} eyebrow={eyebrow} crumbLabel={title} />
+      <ShopShell source={source} title={title} eyebrow={eyebrow} crumbLabel={title} />
     </>
   );
 }
@@ -268,53 +350,42 @@ export function CategoryBanner({ meta }) {
 }
 
 export function SearchPage({ q }) {
-  const { go, query, catalogVersion } = useStore();
+  const { go, query } = useStore();
   const term = q || query || 'all';
   const clean = term.toLowerCase().trim();
   const isBlank = !clean || clean === 'all';
-  // catalogVersion isn't read inside — it's here so this recomputes once the
-  // async catalog load populates PRODUCTS, instead of staying memoized on the
-  // empty result from whichever render happened to run first (same bug as
-  // ShopPage's `base`, just via a stale useMemo instead of a non-subscribing
-  // parent — see ShopPage's own useStore() call above for the other half).
-  const results = useMemo(() => {
-    if (isBlank) return PRODUCTS;
-    return PRODUCTS.filter(p => (p.name + ' ' + p.brand + ' ' + p.category + ' ' + p.shot).toLowerCase().includes(clean));
-  }, [clean, catalogVersion]);
   const history = ['gaming laptop', 'wireless earbuds', 'smartwatch'];
   const popular = ['Apex 14 Pro', 'Power bank', '4K Monitor', 'Drone', 'Mechanical keyboard'];
 
-  if (results.length === 0) {
-    return (
-      <div className="page page-fade"><div className="wrap">
-        <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Search' }]} />
-        <h1 style={{ fontSize: 28, margin: '10px 0 4px' }}>No results for “{term}”</h1>
-        <p className="muted">We couldn’t find any products matching your search.</p>
-        <div className="search-empty">
-          <EmptyState icon="search" title="Try something else" body="Check your spelling or explore popular searches below." />
+  const source = { type: 'server', baseParams: { search: isBlank ? undefined : clean } };
+
+  return (
+    <div className="page-fade">
+      <div className="wrap">
+        <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Search results' }]} />
+        <h1 style={{ fontSize: 26, margin: '8px 0 2px' }}>{isBlank ? 'All products' : <>Results for “<span style={{ color: 'var(--primary)' }}>{term}</span>”</>}</h1>
+        {!isBlank && (
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '14px 0 4px' }}>
+            <span className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 12 }}>RECENT:</span>
+            {history.map(h => <button key={h} className="chip" onClick={() => go('search', encodeURIComponent(h))}>{h}</button>)}
+          </div>
+        )}
+      </div>
+      <ShopShell
+        source={source}
+        title={isBlank ? 'All products' : 'Search results'}
+        crumbLabel="Search"
+        emptyTitle={`No results for “${term}”`}
+        emptyBody="We couldn’t find any products matching your search."
+        emptyExtra={(
           <div style={{ textAlign: 'center', marginTop: -30 }}>
             <div className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13, marginBottom: 10 }}>POPULAR SEARCHES</div>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
               {popular.map(p => <button key={p} className="chip" onClick={() => go('search', encodeURIComponent(p))}>{p}</button>)}
             </div>
           </div>
-        </div>
-      </div></div>
-    );
-  }
-
-  return (
-    <div className="page page-fade"><div className="wrap">
-      <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Search results' }]} />
-      <h1 style={{ fontSize: 26, margin: '8px 0 2px' }}>{isBlank ? 'All products' : <>Results for “<span style={{ color: 'var(--primary)' }}>{term}</span>”</>}</h1>
-      {!isBlank && (
-        <div className="row" style={{ gap: 10, flexWrap: 'wrap', margin: '14px 0 4px' }}>
-          <span className="muted" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 12 }}>RECENT:</span>
-          {history.map(h => <button key={h} className="chip" onClick={() => go('search', encodeURIComponent(h))}>{h}</button>)}
-        </div>
-      )}
-    </div>
-      <ShopShell baseList={results} title={(isBlank ? 'All products' : 'Search results')} crumbLabel="Search" />
+        )}
+      />
     </div>
   );
 }
