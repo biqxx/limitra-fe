@@ -14,7 +14,7 @@ import { StoreAudienceFields, emptyStoreApplication, storeAudiencePayload } from
 import Link from 'next/link';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { affiliateApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
+import { affiliateApi, myMicrostoreApi, myCelebrityStoreApi, publicCommissionsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { CREATOR_PROGRAMS } from '@/lib/creatorPrograms';
 
@@ -84,28 +84,81 @@ export function PerformanceTierBlock({ eyebrow: eyebrowProp, title: titleProp, d
   );
 }
 
-export function CommissionTable({ title: titleProp, desc: descProp, categories, columns, rates }) {
+export function CommissionTable({ title: titleProp, desc: descProp, categories, columns, rates, channel }) {
   const copy = usePageCopy('creator-program-sections');
   const title = titleProp ?? copy("commission.different-products-different-rates");
   const desc = descProp ?? copy("commission.you-earn-a-percentage-of-the-sales");
+  const [liveData, setLiveData] = useState(null);
+
+  useEffect(() => {
+    if (!channel) return undefined;
+    let active = true;
+    publicCommissionsApi.rates()
+      .then((res) => {
+        if (!active) return;
+        const entry = res?.[channel] || res?.data?.[channel] || null;
+        if (entry) setLiveData(entry);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [channel]);
+
+  const tiers = Array.isArray(liveData?.volume_tiers) ? liveData.volume_tiers : [];
+  const basePct = liveData?.global_rate_percent != null ? Number(liveData.global_rate_percent) : null;
+  const formatLiveRate = (pct, tier) => {
+    if (!tier) return `${pct}%`;
+    return liveData.tier_rate_behavior === 'override'
+      ? `${tier.rate_percent}%`
+      : `${Math.min(100, Math.round((pct + Number(tier.rate_percent)) * 100) / 100)}%`;
+  };
+  const liveColumns = liveData
+    ? ['Base Rate', ...tiers.map((t) => `${t.name} (₦${Number(t.min_monthly_sales_ngn).toLocaleString('en-NG')}+/mo)`)]
+    : null;
+  const liveRows = liveData
+    ? [
+        { label: 'All other categories (Global default)', pct: basePct ?? 0 },
+        ...(liveData.category_rates || []).map((r) => ({ label: r.category_name, pct: Number(r.rate_percent) })),
+      ]
+    : null;
+
   return (
     <section className="sec" style={{ paddingTop: 8 }}>
       <div className="wrap">
         <div className="cp-rate-card card">
           <span className="eyebrow">{copy("commission.commission-rates-by-product-category")}</span>
           <h2 style={{ marginTop: 6 }}>{title}</h2>
-          <p className="muted" style={{ marginTop: 8, marginBottom: 20, textWrap: 'pretty' }}>{desc}{" " + copy("commission.all-commissions-are-subject-to-product-level")}</p>
+          <p className="muted" style={{ marginTop: 8, marginBottom: 20, textWrap: 'pretty' }}>
+            {desc}{" " + copy("commission.all-commissions-are-subject-to-product-level")}
+            {liveData && tiers.length > 0 && (
+              <>
+                {' '}Monthly volume tiers apply {liveData.tier_application_mode === 'retroactive' ? 'retroactively to all eligible sales in the month once reached' : 'progressively to sales above each monthly cutoff'}.
+              </>
+            )}
+          </p>
           <div className="cp-rate-table-wrap">
             <table className="cp-rate-table">
               <thead>
-                <tr><th>{copy("commission.product-category")}</th>{columns.map(c => <th key={c}>{c}</th>)}</tr>
+                <tr>
+                  <th>{copy("commission.product-category")}</th>
+                  {(liveColumns || columns).map((c) => <th key={c}>{c}</th>)}
+                </tr>
               </thead>
               <tbody>
-                {categories.map(cat => {
-                  const r = rates[cat];
-                  const vals = Array.isArray(r) ? r : [r];
-                  return <tr key={cat}><td>{cat}</td>{vals.map((v, i) => <td key={i}>{v}</td>)}</tr>;
-                })}
+                {liveRows ? (
+                  liveRows.map((row) => (
+                    <tr key={row.label}>
+                      <td>{row.label}</td>
+                      <td>{row.pct}%</td>
+                      {tiers.map((t) => <td key={t.id || t.name}>{formatLiveRate(row.pct, t)}</td>)}
+                    </tr>
+                  ))
+                ) : (
+                  categories.map((cat) => {
+                    const r = rates[cat];
+                    const vals = Array.isArray(r) ? r : [r];
+                    return <tr key={cat}><td>{cat}</td>{vals.map((v, i) => <td key={i}>{v}</td>)}</tr>;
+                  })
+                )}
               </tbody>
             </table>
           </div>

@@ -24,6 +24,7 @@ export { AdminDelivery } from './AdminDelivery';
 export { AdminReturns } from './AdminReturns';
 export { AdminElo } from './AdminElo';
 export { AdminPricing } from './AdminPricing';
+export { AdminCommissions } from './AdminCommissions';
 export { AdminCustomers, AdminAffiliates, AdminReferrals } from './AdminPeople';
 export { AdminStaff } from './AdminStaff';
 export { AdminSpin, AdminVideos } from './AdminEngagement';

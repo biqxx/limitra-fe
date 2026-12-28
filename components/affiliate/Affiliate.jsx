@@ -364,6 +364,33 @@ function AffOverview() {
         <Kpi ic="spark" tint="#1F8A5B" label="Conversion" val={loading ? '…' : `${Number(m.conversion_rate_percentage ?? 0)}%`} delta="" up />
         <Kpi ic="share" tint="#F67208" label="Active links" val={loading ? '…' : String(activeLinksCount)} delta="" up />
       </div>
+      {dashboard?.monthly_volume_progress && Array.isArray(dashboard.monthly_volume_progress.tiers) && dashboard.monthly_volume_progress.tiers.length > 0 && (() => {
+        const vp = dashboard.monthly_volume_progress;
+        const pct = Math.max(0, Math.min(100, Number(vp.progress_percent ?? 0)));
+        return (
+          <div className="panel" style={{ marginTop: 14 }}>
+            <div className="panel-h" style={{ marginBottom: 8 }}>
+              <h3>Monthly Volume Tier ({vp.commission_month})</h3>
+              <span className="adm-pill info">
+                {vp.tier_application_mode === 'retroactive' ? 'Retroactive' : 'Progressive'} · {vp.current_tier?.name || 'Base'} ({vp.current_effective_rate_percent}%)
+              </span>
+            </div>
+            <div className="row between" style={{ fontSize: 13, marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+              <span>MTD Sales: <b>{fn(Number(vp.monthly_sales_ngn || 0))}</b></span>
+              {vp.next_tier ? (
+                <span className="muted">
+                  <b>{fn(Number(vp.amount_to_next_tier_ngn || 0))}</b> more to unlock <b>{vp.next_tier.name}</b> ({vp.next_effective_rate_percent}%)
+                </span>
+              ) : (
+                <span className="adm-pill ok">Top tier unlocked</span>
+              )}
+            </div>
+            <div style={{ height: 8, background: 'var(--border)', borderRadius: 99, overflow: 'hidden' }}>
+              <div style={{ width: `${pct}%`, height: '100%', background: 'var(--accent, #F67208)', borderRadius: 99, transition: 'width .3s ease' }} />
+            </div>
+          </div>
+        );
+      })()}
       <div className="adm-row c2">
         <div className="panel">
           <div className="panel-h"><h3>Earnings over time</h3><span className="adm-pill info">Last 10 days</span></div>
@@ -601,7 +628,12 @@ function AffPromote() {
               <b className="aff-promo-name">{p.name}</b>
               <div className="aff-promo-meta">
                 <span className="aff-promo-price">{fn(Number(p.price || 0))}</span>
-                <span className="aff-promo-comm">{p.commission_rate ?? rate}% · {fn(Number(p.estimated_commission || 0))}</span>
+                <span className="aff-promo-comm">
+                  {p.commission_rate ?? rate}% · {fn(Number(p.estimated_commission || 0))}
+                  {p.rate_source && p.rate_source !== 'global' && (
+                    <span className="adm-pill info" style={{ marginLeft: 6, padding: '1px 6px', fontSize: 10 }}>{p.rate_source}</span>
+                  )}
+                </span>
               </div>
               <button className="adm-btn primary block" onClick={() => setSel(p)}><FIcon name="share" size={15} /> Get link</button>
             </div>

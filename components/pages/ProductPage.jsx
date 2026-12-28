@@ -604,15 +604,21 @@ export function ProductPage({ id, initialProduct }) {
             ))}
           </div>
 
-          <button className="aff-banner" onClick={() => go('affiliate')}>
-            <span className="afb-logo"><img src="/assets/logo-icon.png" alt="Limitra" /></span>
-            <div className="afb-copy">
-              <b>Affiliate earn for <span className="afb-brand">Limitra</span></b>
-              <span className="afb-earn">Earn up to <b>{naira(Math.round(price * 0.15))}</b> per sale <Icon name="info" size={13} /></span>
-              <small>Tap to learn more and earn</small>
-            </div>
-            <span className="afb-cta"><span className="afb-cta-ic"><Icon name="sort" size={16} /></span><span className="afb-cta-txt">View earnings<br />&amp; tools</span><Icon name="chevright" size={16} /></span>
-          </button>
+          {(() => {
+            const affRate = Number(product.affiliateCommissionMaxRate ?? product.affiliateCommissionRate ?? 0);
+            if (!(affRate > 0)) return null;
+            return (
+              <button className="aff-banner" onClick={() => go('affiliate')}>
+                <span className="afb-logo"><img src="/assets/logo-icon.png" alt="Limitra" /></span>
+                <div className="afb-copy">
+                  <b>Affiliate earn for <span className="afb-brand">Limitra</span></b>
+                  <span className="afb-earn">Earn up to <b>{naira(Math.round(price * affRate / 100))}</b> ({affRate}%) per sale <Icon name="info" size={13} /></span>
+                  <small>Tap to learn more and earn</small>
+                </div>
+                <span className="afb-cta"><span className="afb-cta-ic"><Icon name="sort" size={16} /></span><span className="afb-cta-txt">View earnings<br />&amp; tools</span><Icon name="chevright" size={16} /></span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 

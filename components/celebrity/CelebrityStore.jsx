@@ -495,8 +495,11 @@ export function CSInventory() {
   useEffect(() => {
     myCelebrityStoreApi.inventory({ per_page: 100 })
       .then((res) => setItems(unwrapList(res).map((i) => ({
-        product: pick(i, ['product_name'], null) || pick(i.product || {}, ['name', 'title'], `Product #${pick(i, ['product_id'], '—')}`),
+        product: pick(i, ['name', 'product_name'], null) || pick(i.product || {}, ['name', 'title'], `Product #${pick(i, ['product_id'], '—')}`),
         stock: Number(pick(i, ['stock', 'quantity', 'stock_quantity'], 0)),
+        commissionRate: i.commission_rate != null ? Number(i.commission_rate) : null,
+        rateSource: i.rate_source || 'global',
+        estimatedCommission: i.estimated_commission != null ? Number(i.estimated_commission) : null,
       }))))
       .catch((e) => toast(messageFrom(e, 'Could not load inventory')))
       .finally(() => setLoaded(true));
@@ -513,13 +516,22 @@ export function CSInventory() {
     <div className="panel" style={{ padding: 0 }}>
       <div className="adm-table-wrap">
         <table className="adm-table">
-          <thead><tr><th>Product</th><th>Stock</th><th>Status</th></tr></thead>
+          <thead><tr><th>Product</th><th>Commission</th><th>Stock</th><th>Status</th></tr></thead>
           <tbody>
-            {!loaded ? <tr><td colSpan={3} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((i, idx) => {
+            {!loaded ? <tr><td colSpan={4} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((i, idx) => {
               const [label, cls] = statusOf(i.stock);
               return (
                 <tr key={idx}>
                   <td data-label="Product"><b>{i.product}</b></td>
+                  <td data-label="Commission">
+                    {i.commissionRate != null ? (
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <b>{i.commissionRate}%</b>
+                        {i.estimatedCommission != null && <small className="muted">{fn(i.estimatedCommission)}</small>}
+                        {i.rateSource && i.rateSource !== 'global' && <span className="adm-pill info" style={{ fontSize: 10, padding: '1px 6px' }}>{i.rateSource}</span>}
+                      </div>
+                    ) : '—'}
+                  </td>
                   <td data-label="Stock">{i.stock}</td>
                   <td data-label="Status"><span className={'adm-pill ' + cls}>{label}</span></td>
                 </tr>
@@ -641,8 +653,11 @@ export function CSEarnings() {
   }, [toast]);
 
   const entries = data && typeof data === 'object'
-    ? Object.entries(data).filter(([k, v]) => (typeof v === 'number' || typeof v === 'string') && !isIdField(k))
+    ? Object.entries(data).filter(([k, v]) => (typeof v === 'number' || typeof v === 'string') && !isIdField(k) && k !== 'channel')
     : [];
+  const vp = data?.monthly_volume_progress || null;
+  const orderEntries = Array.isArray(data?.entries) ? data.entries : [];
+  const tierAdjustments = Array.isArray(data?.tier_adjustments) ? data.tier_adjustments : [];
 
   if (loaded && entries.length === 0) {
     return <ComingSoon title="Earnings" icon="dollar" desc="No earnings data is available for your Celebrity Store yet." />;
@@ -659,11 +674,82 @@ export function CSEarnings() {
       ))}
     </div>
   ) : (
-    <div className="kpi-grid">
-      {entries.map(([k, v]) => {
-        const [ic, tint] = analyticsIcon(k);
-        return <Kpi key={k} ic={ic} tint={tint} label={k.replace(/_/g, ' ')} val={/revenue|earning|balance|sales/i.test(k) && !Number.isNaN(Number(v)) ? fn(Number(v)) : String(v)} />;
-      })}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="kpi-grid">
+        {entries.map(([k, v]) => {
+          const [ic, tint] = analyticsIcon(k);
+          const isRate = k === 'commission_rate';
+          const isMoney = /revenue|earning|balance|sales|withdrawn|withdrawal/i.test(k) && !Number.isNaN(Number(v));
+          return <Kpi key={k} ic={ic} tint={tint} label={k.replace(/_/g, ' ')} val={isRate ? `${v}%` : isMoney ? fn(Number(v)) : String(v)} />;
+        })}
+      </div>
+
+      {vp && Array.isArray(vp.tiers) && vp.tiers.length > 0 && (
+        <div className="panel">
+          <div className="panel-h" style={{ marginBottom: 8 }}>
+            <h3>Monthly Volume Tier ({vp.commission_month})</h3>
+            <span className="adm-pill info">
+              {vp.tier_application_mode === 'retroactive' ? 'Retroactive' : 'Progressive'} · {vp.current_tier?.name || 'Base'} ({vp.current_effective_rate_percent}%)
+            </span>
+          </div>
+          <div className="row between" style={{ fontSize: 13, marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+            <span>MTD Sales: <b>{fn(Number(vp.monthly_sales_ngn || 0))}</b></span>
+            {vp.next_tier ? (
+              <span className="muted"><b>{fn(Number(vp.amount_to_next_tier_ngn || 0))}</b> more to reach <b>{vp.next_tier.name}</b> ({vp.next_effective_rate_percent}%)</span>
+            ) : (
+              <span className="adm-pill ok">Top tier unlocked</span>
+            )}
+          </div>
+          <div style={{ height: 8, background: 'var(--border)', borderRadius: 99, overflow: 'hidden' }}>
+            <div style={{ width: `${Math.max(0, Math.min(100, Number(vp.progress_percent ?? 0)))}%`, height: '100%', background: 'var(--accent, #F67208)', borderRadius: 99 }} />
+          </div>
+        </div>
+      )}
+
+      {orderEntries.length > 0 && (
+        <div className="panel" style={{ padding: 0 }}>
+          <div className="panel-h" style={{ padding: '18px 20px 0' }}><h3>Recent Order Commissions</h3></div>
+          <div className="adm-table-wrap">
+            <table className="adm-table">
+              <thead><tr><th>Order</th><th>Sale</th><th>Rate</th><th>Commission</th><th>Status</th></tr></thead>
+              <tbody>
+                {orderEntries.map((row) => (
+                  <tr key={row.order_id}>
+                    <td><b>{row.order_number}</b><div className="muted" style={{ fontSize: 11.5 }}>{fmtDate(row.created_at)}</div></td>
+                    <td>{fn(Number(row.order_total || 0))}</td>
+                    <td>
+                      {row.commission_rate != null ? `${row.commission_rate}%` : '—'}
+                      {row.rate_source && row.rate_source !== 'global' && <span className="adm-pill info" style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px' }}>{row.rate_source}</span>}
+                    </td>
+                    <td><b>{fn(Number(row.commission_amount || 0))}</b></td>
+                    <td><span className={`adm-pill ${row.earning_status === 'available' ? 'ok' : 'warn'}`}>{row.earning_status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tierAdjustments.length > 0 && (
+        <div className="panel" style={{ padding: 0 }}>
+          <div className="panel-h" style={{ padding: '18px 20px 0' }}><h3>Monthly Tier Adjustments</h3></div>
+          <div className="adm-table-wrap">
+            <table className="adm-table">
+              <thead><tr><th>Month</th><th>Tier</th><th>Adjustment</th></tr></thead>
+              <tbody>
+                {tierAdjustments.map((adj) => (
+                  <tr key={adj.id}>
+                    <td>{adj.commission_month}</td>
+                    <td><b>{adj.tier_name}</b></td>
+                    <td><b style={{ color: adj.adjustment_amount >= 0 ? 'var(--success)' : 'var(--red)' }}>{adj.adjustment_amount >= 0 ? '+' : ''}{fn(Number(adj.adjustment_amount || 0))}</b></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

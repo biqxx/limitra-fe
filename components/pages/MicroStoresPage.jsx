@@ -211,6 +211,7 @@ export function MicroStoresPage() {
       )}
 
       <CommissionTable
+        channel="microstore"
         categories={COMMISSION_CATEGORIES}
         columns={['Creator', 'Pro Creator', 'Elite Creator']}
         rates={MICROSTORE_RATES}

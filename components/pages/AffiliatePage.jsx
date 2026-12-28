@@ -138,6 +138,7 @@ export function AffiliatePage() {
       />
 
       <CommissionTable
+        channel="affiliate"
         categories={COMMISSION_CATEGORIES}
         columns={['Commissions']}
         rates={AFFILIATE_RATES}

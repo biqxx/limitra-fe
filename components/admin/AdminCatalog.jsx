@@ -124,6 +124,8 @@ export const mapAdminProduct = (p) => {
     variantStock: stockMapFromFlatVariants(flatVariants),
     creator: normalizeCreator(p),
     createdAt: p.created_at || null,
+    commissionOverrides: p.commission_overrides || null,
+    profitNgn: p.profit_ngn != null ? Number(p.profit_ngn) : null,
     _raw: p,
   };
 };
@@ -145,6 +147,8 @@ export const productToDraft = (p) => ({
   variantStock: p.variantStock,
   creator: p.creator || null,
   createdAt: p.createdAt || null,
+  commissionOverrides: p.commissionOverrides || p._raw?.commission_overrides || null,
+  profitNgn: p.profitNgn ?? (p._raw?.profit_ngn != null ? Number(p._raw.profit_ngn) : null),
   _raw: p._raw,
 });
 
@@ -246,6 +250,18 @@ export async function saveAdminProduct(d, toast) {
     : null;
   const body = { category_id: categoryId, subcategory_id: subcategoryId, name: d.name.trim(), brand: d.brand.trim(), description: d.desc || '', stock: Number(d._stock) || 0, status: d.status || 'draft', variants: variantsPayload };
   if (!sourced) body.price = Number(d.price) || 0;
+  if (d.commissionDraft && typeof d.commissionDraft === 'object') {
+    const overrides = {};
+    ['affiliate', 'microstore', 'celebrity_store'].forEach((ch) => {
+      const entry = d.commissionDraft[ch];
+      if (!entry) return;
+      const raw = String(entry.rate_percent ?? '').trim();
+      overrides[ch] = raw === ''
+        ? { rate_percent: null, apply_volume_tiers: false }
+        : { rate_percent: Number(raw), apply_volume_tiers: Boolean(entry.apply_volume_tiers) };
+    });
+    body.commission_overrides = overrides;
+  }
 
   let productId = d.id;
   if (d._new) {
@@ -1133,7 +1149,23 @@ function VariantsEditor({ variants, onChange }) {
 
 export function ProductEditDrawer({ draft, categories: propCategories, onCategoriesChanged, onClose, onSave, onMutated }) {
   const addToast = useAdminToast();
-  const [f, setF] = useState({ ...draft, variants: draft.variants || [], variantStock: draft.variantStock || {} });
+  const [f, setF] = useState(() => {
+    const existing = draft.commissionOverrides || draft._raw?.commission_overrides || {};
+    const makeChannel = (ch) => ({
+      rate_percent: existing[ch]?.override_rate_percent != null ? String(existing[ch].override_rate_percent) : '',
+      apply_volume_tiers: Boolean(existing[ch]?.apply_volume_tiers),
+    });
+    return {
+      ...draft,
+      variants: draft.variants || [],
+      variantStock: draft.variantStock || {},
+      commissionDraft: {
+        affiliate: makeChannel('affiliate'),
+        microstore: makeChannel('microstore'),
+        celebrity_store: makeChannel('celebrity_store'),
+      },
+    };
+  });
   const [catList, setCatList] = useState(() => (Array.isArray(propCategories) ? propCategories : []));
   useEffect(() => {
     if (Array.isArray(propCategories) && propCategories.length > 0) {
@@ -1615,6 +1647,103 @@ export function ProductEditDrawer({ draft, categories: propCategories, onCategor
                   </div>
                 </section>
               )}
+
+              <section className="adm-supplier-card">
+                <div className="adm-supplier-head">
+                  <div>
+                    <b>Product Commission Overrides</b>
+                    <small className="muted" style={{ display: 'block', marginTop: 2 }}>Leave blank to inherit from subcategory, category, or global channel rate.</small>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {[
+                    ['affiliate', 'Affiliate'],
+                    ['microstore', 'MicroStore'],
+                    ['celebrity_store', 'Celebrity Store'],
+                  ].map(([ch, label]) => {
+                    const meta = f.commissionOverrides?.[ch] || f._raw?.commission_overrides?.[ch] || null;
+                    const entry = f.commissionDraft?.[ch] || { rate_percent: '', apply_volume_tiers: false };
+                    const hasOverride = String(entry.rate_percent ?? '').trim() !== '';
+                    const inheritedPct = meta?.inherited_rate_percent != null ? Number(meta.inherited_rate_percent) : null;
+                    const inheritedSource = meta?.inherited_source || 'global';
+                    const effectivePct = hasOverride ? Number(entry.rate_percent) : (inheritedPct ?? 0);
+                    const estPrice = Number(f.price) || 0;
+                    const estPayout = estPrice > 0 && Number.isFinite(effectivePct) ? Math.round((estPrice * effectivePct) / 100) : 0;
+                    const profit = f.profitNgn != null ? Number(f.profitNgn) : (f._raw?.profit_ngn != null ? Number(f._raw.profit_ngn) : null);
+                    const exceedsProfit = profit != null && profit > 0 && estPayout > profit;
+                    return (
+                      <div key={ch} style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div className="row between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          <div className="row" style={{ gap: 8 }}>
+                            <b style={{ fontSize: 13.5 }}>{label}</b>
+                            <span className={`adm-pill ${hasOverride ? 'info' : 'muted'}`} style={{ fontSize: 11 }}>
+                              {hasOverride ? 'Product override' : inheritedPct != null ? `Inherits ${inheritedPct}% (${inheritedSource})` : 'Inherits default'}
+                            </span>
+                          </div>
+                          <small className="muted">Est. payout: <b>{naira(estPayout)}</b></small>
+                        </div>
+                        <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <div className="prc-input-wrap" style={{ maxWidth: 140 }}>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.01"
+                              placeholder={inheritedPct != null ? String(inheritedPct) : '0'}
+                              value={entry.rate_percent}
+                              onChange={(e) => setF((s) => ({
+                                ...s,
+                                commissionDraft: {
+                                  ...s.commissionDraft,
+                                  [ch]: { ...(s.commissionDraft?.[ch] || {}), rate_percent: e.target.value },
+                                },
+                              }))}
+                            />
+                            <span className="prc-unit">%</span>
+                          </div>
+                          {hasOverride && (
+                            <>
+                              <label className="row" style={{ gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(entry.apply_volume_tiers)}
+                                  onChange={(e) => setF((s) => ({
+                                    ...s,
+                                    commissionDraft: {
+                                      ...s.commissionDraft,
+                                      [ch]: { ...(s.commissionDraft?.[ch] || {}), apply_volume_tiers: e.target.checked },
+                                    },
+                                  }))}
+                                />
+                                <span>Also apply monthly volume tiers</span>
+                              </label>
+                              <button
+                                type="button"
+                                className="adm-btn ghost"
+                                style={{ padding: '4px 10px', fontSize: 12 }}
+                                onClick={() => setF((s) => ({
+                                  ...s,
+                                  commissionDraft: {
+                                    ...s.commissionDraft,
+                                    [ch]: { rate_percent: '', apply_volume_tiers: false },
+                                  },
+                                }))}
+                              >
+                                Clear
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        {exceedsProfit && (
+                          <div className="adm-note" style={{ color: 'var(--red)', marginTop: 2 }}>
+                            <Icon name="info" size={13} /> Payout ({naira(estPayout)}) exceeds product profit ({naira(profit)}).
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
 
               <label className="adm-field"><span>Description</span><textarea rows={3} value={f.desc || (f._raw && f._raw.desc) || ''} onChange={e => set('desc', e.target.value)} placeholder="Short product description" /></label>
               <VariantsEditor variants={f.variants} onChange={v => set('variants', v)} />

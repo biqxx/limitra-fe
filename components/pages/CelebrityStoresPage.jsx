@@ -148,6 +148,7 @@ export function CelebrityStoresPage() {
       </section>
 
       <CommissionTable
+        channel="celebrity_store"
         title={copy("title.celebrity-store-commission-rates")}
         desc={copy("desc.you-earn-a-percentage-of-the-sales")}
         categories={COMMISSION_CATEGORIES}
