@@ -1,4 +1,5 @@
 'use client';
+import '@/styles/affiliate.css';
 /* LIMITRA, dedicated "create account" flows for the three Creator Programs
    (Affiliate, MicroStores, Celebrity Stores) — unlike the generic /auth/signup
    screen, these collect the program's own details in the same form and chain

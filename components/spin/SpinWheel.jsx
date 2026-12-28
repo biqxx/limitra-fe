@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Spin & Win signup reward wheel — ported from legacy/spin.jsx */
+import '@/styles/spin.css';
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/components/store/StoreProvider';

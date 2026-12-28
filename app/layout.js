@@ -3,6 +3,14 @@ import '@/styles/styles.css';
 import TopProgressBar from '@/components/ui/TopProgressBar';
 import { DEFAULT_DESCRIPTION, JsonLd, SITE_NAME, SITE_URL } from '@/lib/seo';
 
+const API_ORIGIN = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_API_URL || 'https://api.limitra.com.ng/api/v1').origin;
+  } catch {
+    return 'https://api.limitra.com.ng';
+  }
+})();
+
 export const metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
@@ -35,6 +43,10 @@ const SITE_GRAPH_LD = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en-NG">
+      <head>
+        <link rel="preconnect" href={API_ORIGIN} crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href={API_ORIGIN} />
+      </head>
       <body>
         <JsonLd data={SITE_GRAPH_LD} />
         <Suspense fallback={null}>

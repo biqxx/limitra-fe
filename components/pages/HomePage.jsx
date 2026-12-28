@@ -1,6 +1,6 @@
 'use client';
 /* LIMITRA, Homepage — ported from legacy/pages-home.jsx */
-import { Fragment, useState, useEffect, useRef } from 'react';
+import { Fragment, useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { routeFor } from '@/lib/routes';
@@ -12,7 +12,8 @@ import { CAT_ICON } from '@/components/chrome/Chrome';
 import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
 import { StoreCard, normalizeStore } from '@/components/pages/MicroStoresDirectory';
 import { celebrityStoresApi, contentApi, microstoresApi } from '@/lib/api/endpoints';
-import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
+import { PRODUCTS, CATEGORIES, naira, byId, slugify } from '@/lib/data';
+import { CAT_TINTS, mapStorefrontProduct } from '@/lib/productMapper';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 
@@ -41,7 +42,7 @@ const HERO_TRUST = [
 ['truck', 'Fast Delivery'],
 ['tag', 'Best Prices']];
 
-function HeroMedia({ slide, alt }) {
+function HeroMedia({ slide, alt, priority = false }) {
   const style = slide.pos ? { objectPosition: slide.pos } : null;
   if (isVideoSlide(slide)) {
     return (
@@ -57,10 +58,19 @@ function HeroMedia({ slide, alt }) {
       />
     );
   }
-  return <img className="hero-bg" src={slide.img} alt={alt || ''} style={style} />;
+  return (
+    <img
+      className="hero-bg"
+      src={slide.img}
+      alt={alt || ''}
+      style={style}
+      fetchPriority={priority ? 'high' : undefined}
+      decoding="async"
+    />
+  );
 }
 
-function HeroSlide({ slide, showChips, showStats }) {
+function HeroSlide({ slide, showChips, showStats, priority = false }) {
   const { go } = useStore();
   // A finished banner graphic (logo/headline already baked into the image,
   // e.g. a seasonal campaign asset) — skip the usual eyebrow/h1/body text
@@ -71,7 +81,7 @@ function HeroSlide({ slide, showChips, showStats }) {
     const ctaRoute = slide.route || (slide.primary ? [slide.primary[1], slide.primary[2]] : null);
     return (
       <div className="hero">
-        <HeroMedia slide={slide} alt={slide.alt || ''} />
+        <HeroMedia slide={slide} alt={slide.alt || ''} priority={priority} />
         {ctaLabel && ctaRoute?.[0] && (
           <div className="hero-plain-cta">
             <button className="btn btn-primary btn-lg" onClick={() => go(ctaRoute[0], ctaRoute[1])}>{ctaLabel} <Icon name="arrowr" size={18} /></button>
@@ -83,7 +93,7 @@ function HeroSlide({ slide, showChips, showStats }) {
   const [secLabel, secRoute, secParam, secIcon] = slide.secondary || [];
   return (
     <div className="hero">
-      <HeroMedia slide={slide} alt={(slide.title || []).join(' ')} />
+      <HeroMedia slide={slide} alt={(slide.title || []).join(' ')} priority={priority} />
       <span className="hero-scrim" />
       <div className="hero-overlay">
         <div className="hero-copy" style={{ width: "560px", maxWidth: "100%" }}>
@@ -122,7 +132,7 @@ function HeroSidePanel({ tile }) {
       <b className="hero-tile-title">{tile.title}</b>
       <span className="hero-tile-cta">{tile.cta} <Icon name="arrowr" size={14} /></span>
       <span className={'hero-tile-art' + (tile.img ? ' has-img' : '')} aria-hidden="true">
-        {tile.img ? <img src={tile.img} alt="" /> : null}
+        {tile.img ? <img src={tile.img} alt="" loading="lazy" decoding="async" /> : null}
       </span>
     </button>);
 
@@ -208,7 +218,7 @@ export function HeroCarousel({ initialSlides = null }) {
       <div className="hero-banner">
         <div className="hero-viewport" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
           <div className="hero-slide-anim" key={i} style={{ '--dir': dir }}>
-            <HeroSlide slide={slides[i]} showChips={t.heroChips} showStats={t.heroStats} />
+            <HeroSlide slide={slides[i]} showChips={t.heroChips} showStats={t.heroStats} priority={i === 0} />
           </div>
         </div>
 
@@ -251,11 +261,11 @@ export function OurMicrostores({ microstores = [] }) {
                 style={m.theme_color && !m.banner_url && !m.logo_url ? { background: `linear-gradient(135deg, ${m.theme_color}, var(--navy-700))` } : undefined}
                 href={routeFor('microstore', [encodeURIComponent(m.slug)])}
               >
-                <img src={pic} alt={m.name || 'Microstore'} />
+                <img src={pic} alt={m.name || 'Microstore'} loading="lazy" decoding="async" />
                 <span className="ms-home-scrim" />
                 <span className="ms-home-meta">
                   <span className="ms-home-av">
-                    {m.logo_url ? <img src={m.logo_url} alt="" /> : initial}
+                    {m.logo_url ? <img src={m.logo_url} alt="" loading="lazy" decoding="async" /> : initial}
                   </span>
                   <b>{m.name}</b>
                 </span>
@@ -315,27 +325,32 @@ function CategoryStrip() {
 
 }
 
-function FlashDeals({ dealsConfig = DEFAULT_DEALS }) {
+function FlashDeals({ dealsConfig = DEFAULT_DEALS, items = null }) {
   const { go } = useStore();
   const flashDeal = (dealsConfig || []).find((d) => d.id === 'flash-sales' || d.slug === 'flash-sales');
   if (flashDeal && flashDeal.active === false) return null;
-  const seen = new Set();
-  const flashProducts = [];
-  (flashDeal?.productIds || []).forEach((id) => {
-    const p = byId(id);
-    if (p && hasProductDiscount(p) && !seen.has(p.id)) {
-      seen.add(p.id);
-      flashProducts.push(p);
-    }
-  });
-  PRODUCTS.filter((p) => isExpiringWithinDays(p, 3)).forEach((p) => {
-    if (!seen.has(p.id)) {
-      seen.add(p.id);
-      flashProducts.push(p);
-    }
-  });
-  const discounted = PRODUCTS.filter(hasProductDiscount);
-  const deals = (flashProducts.length > 0 ? flashProducts : discounted).slice(0, 6);
+  let deals;
+  if (Array.isArray(items)) {
+    deals = items.slice(0, 6);
+  } else {
+    const seen = new Set();
+    const flashProducts = [];
+    (flashDeal?.productIds || []).forEach((id) => {
+      const p = byId(id);
+      if (p && hasProductDiscount(p) && !seen.has(p.id)) {
+        seen.add(p.id);
+        flashProducts.push(p);
+      }
+    });
+    PRODUCTS.filter((p) => isExpiringWithinDays(p, 3)).forEach((p) => {
+      if (!seen.has(p.id)) {
+        seen.add(p.id);
+        flashProducts.push(p);
+      }
+    });
+    const discounted = PRODUCTS.filter(hasProductDiscount);
+    deals = (flashProducts.length > 0 ? flashProducts : discounted).slice(0, 6);
+  }
   if (deals.length === 0) return null;
   return (
     <section className="sec">
@@ -476,7 +491,7 @@ function PromoBanners({ cards }) {
             <p>{newSeason.body}</p>
             <span className="promo-link">{newSeason.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph">{newSeason.img ? <img src={newSeason.img} alt={newSeason.title || 'New season'} /> : null}</div>
+          <div className="promo-ph">{newSeason.img ? <img src={newSeason.img} alt={newSeason.title || 'New season'} loading="lazy" decoding="async" /> : null}</div>
         </div>
         <div className="promo-card orange reveal" onClick={() => go(workAndPlay.route || 'shop', workAndPlay.param || 'computing')}>
           <div>
@@ -485,7 +500,7 @@ function PromoBanners({ cards }) {
             <p>{workAndPlay.body}</p>
             <span className="promo-link">{workAndPlay.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph">{workAndPlay.img ? <img src={workAndPlay.img} alt={workAndPlay.title || 'Work and play'} /> : null}</div>
+          <div className="promo-ph">{workAndPlay.img ? <img src={workAndPlay.img} alt={workAndPlay.title || 'Work and play'} loading="lazy" decoding="async" /> : null}</div>
         </div>
       </div>
     </section>);
@@ -528,52 +543,160 @@ function WhyLimitra() {
 
 }
 
-export function HomePage() {
-  useReveal();
-  const { catalogLoading } = useStore();
-  const [homeReady, setHomeReady] = useState(false);
-  const [heroSlides, setHeroSlides] = useState(DEFAULT_HERO_SLIDES);
-  const [homeCards, setHomeCards] = useState(null);
-  const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
-  const [videos, setVideos] = useState([]);
-  const [microstores, setMicrostores] = useState([]);
-  const [celebrityStores, setCelebrityStores] = useState([]);
+function buildCatsById(catList) {
+  const catsById = {};
+  (Array.isArray(catList) ? catList : []).forEach((c, i) => {
+    const slug = c.slug || slugify(c.name) || `category-${c.id}`;
+    catsById[c.id] = {
+      id: c.id,
+      slug,
+      name: c.name,
+      count: c.products_count ?? c.product_count ?? c.count ?? 0,
+      tint: CAT_TINTS[i % CAT_TINTS.length],
+    };
+  });
+  return catsById;
+}
 
+function dedupeRawProducts(lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const p of list) {
+      if (!p || p.id == null || seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function parseHomePayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const fullCats = Array.isArray(payload.full_categories) ? payload.full_categories : [];
+  const catsById = buildCatsById(fullCats);
+  const mapList = (list) => (Array.isArray(list) ? list.map((p) => mapStorefrontProduct(p, catsById)) : null);
+
+  const rawCatalog = dedupeRawProducts([
+    payload.flash_deals,
+    payload.trending_products,
+    payload.new_arrivals,
+    payload.featured_products,
+    payload.catalog_products,
+  ]);
+  const mappedAll = rawCatalog.map((p) => mapStorefrontProduct(p, catsById));
+
+  const explicitFlash = mapList(payload.flash_deals);
+  const explicitTrending = mapList(payload.trending_products);
+  const explicitArrivals = mapList(payload.new_arrivals);
+
+  const fallbackFlash = mappedAll.filter(hasProductDiscount).slice(0, 6);
+  const fallbackTrending = mappedAll.filter((p) => p.bestseller).slice(0, 5);
+  const newTagged = mappedAll.filter((p) => p.badges.includes('new'));
+  const seenNew = new Set(newTagged.map((p) => p.id));
+  const fallbackArrivals = newTagged.concat(mappedAll.filter((p) => !seenNew.has(p.id))).slice(0, 10);
+
+  return {
+    hasConsolidated: Array.isArray(payload.full_categories),
+    heroSlides: payload.hero_slides ? parseHeroSlides(payload.hero_slides) : DEFAULT_HERO_SLIDES,
+    homeCards: payload.home_cards ? parseHomeCards(payload.home_cards) : DEFAULT_HOME_CARDS,
+    dealsConfig: payload.deals_offers ? parseDeals(payload.deals_offers) : DEFAULT_DEALS,
+    videos: Array.isArray(payload.featured_videos) ? payload.featured_videos.map(normalizeVideo).filter(Boolean) : [],
+    microstores: Array.isArray(payload.microstores) ? payload.microstores.slice(0, 8) : [],
+    celebrityStores: Array.isArray(payload.celebrity_stores) ? payload.celebrity_stores.slice(0, 8) : [],
+    fullCategories: fullCats,
+    rawCatalog,
+    flashDeals: explicitFlash ?? fallbackFlash,
+    trending: (explicitTrending ?? fallbackTrending).slice(0, 5),
+    arrivals: (explicitArrivals ?? fallbackArrivals).slice(0, 10),
+  };
+}
+
+export function HomePage({ initialData = null }) {
+  useReveal();
+  const { catalogLoading, catalogVersion, loadCatalog, hydrateCatalog } = useStore();
+  const initialParsed = useMemo(() => parseHomePayload(initialData), [initialData]);
+
+  const [homeReady, setHomeReady] = useState(Boolean(initialParsed));
+  const [heroSlides, setHeroSlides] = useState(() => initialParsed?.heroSlides || DEFAULT_HERO_SLIDES);
+  const [homeCards, setHomeCards] = useState(() => initialParsed?.homeCards || DEFAULT_HOME_CARDS);
+  const [dealsConfig, setDealsConfig] = useState(() => initialParsed?.dealsConfig || DEFAULT_DEALS);
+  const [videos, setVideos] = useState(() => initialParsed?.videos || []);
+  const [microstores, setMicrostores] = useState(() => initialParsed?.microstores || []);
+  const [celebrityStores, setCelebrityStores] = useState(() => initialParsed?.celebrityStores || []);
+  const [flashDealsItems, setFlashDealsItems] = useState(() => initialParsed?.flashDeals ?? null);
+  const [trendingItems, setTrendingItems] = useState(() => initialParsed?.trending ?? null);
+  const [arrivalItems, setArrivalItems] = useState(() => initialParsed?.arrivals ?? null);
+
+  // Hydrate StoreProvider (Header nav categories, MegaMenu, SearchBar, EloAI)
+  // from the server-provided /home payload with zero extra client API requests.
   useEffect(() => {
-    let active = true;
-    Promise.allSettled([
-      contentApi.home(),
-      contentApi.page(HERO_CONTENT_SLUG),
-      contentApi.page(HOME_CARDS_CONTENT_SLUG),
-      contentApi.page(DEALS_CONTENT_SLUG),
-      microstoresApi.list({ per_page: 8 }),
-      celebrityStoresApi.list({ per_page: 8 }),
-    ]).then(([homeRes, heroRes, cardsRes, dealsRes, storesRes, celebRes]) => {
-      if (!active) return;
-      if (heroRes.status === 'fulfilled' && heroRes.value) {
-        setHeroSlides(parseHeroSlides(heroRes.value));
-      }
-      setHomeCards(cardsRes.status === 'fulfilled' && cardsRes.value ? parseHomeCards(cardsRes.value) : DEFAULT_HOME_CARDS);
-      if (dealsRes.status === 'fulfilled' && dealsRes.value) {
-        setDealsConfig(parseDeals(dealsRes.value));
-      }
-      if (homeRes.status === 'fulfilled' && Array.isArray(homeRes.value?.featured_videos)) {
-        setVideos(homeRes.value.featured_videos.map(normalizeVideo).filter(Boolean));
-      }
-      if (storesRes.status === 'fulfilled' && storesRes.value) {
-        const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
-        setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 8) : []);
-      }
-      if (celebRes.status === 'fulfilled' && celebRes.value) {
-        const rawCeleb = celebRes.value?.items ?? celebRes.value?.data?.items ?? celebRes.value?.data ?? [];
-        setCelebrityStores(Array.isArray(rawCeleb) ? rawCeleb.slice(0, 8) : []);
-      }
-      setHomeReady(true);
-    });
-    return () => { active = false; };
+    if (!initialParsed) return;
+    if (initialParsed.fullCategories.length > 0 || initialParsed.rawCatalog.length > 0) {
+      hydrateCatalog(initialParsed.fullCategories, initialParsed.rawCatalog);
+    } else {
+      loadCatalog();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!homeReady || catalogLoading) {
+  // Client-side fallback only when SSR had no initialData (e.g. backend offline during ISR)
+  useEffect(() => {
+    if (initialParsed) return;
+    let active = true;
+    contentApi.home()
+      .then(async (homeRes) => {
+        if (!active) return;
+        const parsed = parseHomePayload(homeRes);
+        if (parsed?.hasConsolidated) {
+          setHeroSlides(parsed.heroSlides);
+          setHomeCards(parsed.homeCards);
+          setDealsConfig(parsed.dealsConfig);
+          setVideos(parsed.videos);
+          setMicrostores(parsed.microstores);
+          setCelebrityStores(parsed.celebrityStores);
+          setFlashDealsItems(parsed.flashDeals);
+          setTrendingItems(parsed.trending);
+          setArrivalItems(parsed.arrivals);
+          hydrateCatalog(parsed.fullCategories, parsed.rawCatalog);
+          setHomeReady(true);
+          return;
+        }
+        // Legacy backend fallback (before consolidated /home is deployed)
+        const [heroRes, cardsRes, dealsRes, storesRes, celebRes] = await Promise.allSettled([
+          contentApi.page(HERO_CONTENT_SLUG),
+          contentApi.page(HOME_CARDS_CONTENT_SLUG),
+          contentApi.page(DEALS_CONTENT_SLUG),
+          microstoresApi.list({ per_page: 8 }),
+          celebrityStoresApi.list({ per_page: 8 }),
+          loadCatalog(),
+        ]);
+        if (!active) return;
+        if (heroRes.status === 'fulfilled' && heroRes.value) setHeroSlides(parseHeroSlides(heroRes.value));
+        setHomeCards(cardsRes.status === 'fulfilled' && cardsRes.value ? parseHomeCards(cardsRes.value) : DEFAULT_HOME_CARDS);
+        if (dealsRes.status === 'fulfilled' && dealsRes.value) setDealsConfig(parseDeals(dealsRes.value));
+        if (Array.isArray(homeRes?.featured_videos)) setVideos(homeRes.featured_videos.map(normalizeVideo).filter(Boolean));
+        if (storesRes.status === 'fulfilled' && storesRes.value) {
+          const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
+          setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 8) : []);
+        }
+        if (celebRes.status === 'fulfilled' && celebRes.value) {
+          const rawCeleb = celebRes.value?.items ?? celebRes.value?.data?.items ?? celebRes.value?.data ?? [];
+          setCelebrityStores(Array.isArray(rawCeleb) ? rawCeleb.slice(0, 8) : []);
+        }
+        setHomeReady(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        loadCatalog();
+        setHomeReady(true);
+      });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!homeReady || (!initialParsed && flashDealsItems === null && catalogLoading)) {
     return (
       <div className="page-loader" role="status" aria-live="polite">
         <div className="page-loader-spinner" />
@@ -582,15 +705,16 @@ export function HomePage() {
     );
   }
 
-  const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
+  void catalogVersion;
+  const trending = trendingItems ?? PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
   const newTagged = PRODUCTS.filter((p) => p.badges.includes('new'));
   const arrivalsSeen = new Set(newTagged.map((p) => p.id));
-  const arrivals = newTagged.concat(PRODUCTS.filter((p) => !arrivalsSeen.has(p.id))).slice(0, 10);
+  const arrivals = arrivalItems ?? newTagged.concat(PRODUCTS.filter((p) => !arrivalsSeen.has(p.id))).slice(0, 10);
   return (
     <div className="page-fade">
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} heroSlides={heroSlides} /></div>
       <OurMicrostores microstores={microstores} />
-      <FlashDeals dealsConfig={dealsConfig} />
+      <FlashDeals dealsConfig={dealsConfig} items={flashDealsItems} />
       <FeaturedCelebrityStores stores={celebrityStores} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />

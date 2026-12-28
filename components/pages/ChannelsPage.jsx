@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Channels: where you can shop & how to connect them — ported from legacy/pages-channels.jsx */
+import '@/styles/channels.css';
 import { usePageCopy } from '@/lib/usePageCopy';
 import { useState } from 'react';
 import Link from 'next/link';

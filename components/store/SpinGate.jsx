@@ -1,7 +1,9 @@
 'use client';
 /* shows the Spin & Win wheel once after a fresh signup, if not already used — ported from legacy/app.jsx */
 import { useEffect, useState } from 'react';
-import { SpinWheel } from '@/components/spin/SpinWheel';
+import dynamic from 'next/dynamic';
+
+const SpinWheel = dynamic(() => import('@/components/spin/SpinWheel').then((m) => m.SpinWheel), { ssr: false });
 
 export function SpinGate() {
   const [show, setShow] = useState(false);

@@ -1,4 +1,6 @@
 'use client';
+import '@/styles/affiliate.css';
+import '@/styles/creator-programs.css';
 import { usePageCopy } from '@/lib/usePageCopy';
 import { POLICY_PATHS } from '@/lib/policyRoutes';
 /* Shared building blocks for Limitra's three "creator program" marketing pages

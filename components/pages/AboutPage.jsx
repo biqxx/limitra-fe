@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, About Us — ported from legacy/pages-about.jsx */
+import '@/styles/about.css';
 import { usePageCopy } from '@/lib/usePageCopy';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';

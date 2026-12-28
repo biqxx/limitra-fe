@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Elo AI shopping assistant (text + image upload / visual search) — ported from legacy/lucy.jsx */
+import '@/styles/lucy.css';
 import { useState, useRef, useEffect } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';

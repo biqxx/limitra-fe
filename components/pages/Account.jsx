@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Account, Wishlist, Order Tracking, Help — ported from legacy/pages-account.jsx */
+import '@/styles/spin.css';
 import { usePageCopy } from '@/lib/usePageCopy';
 import { useState, useEffect, useRef } from 'react';
 import { DEFAULT_FAQS, HELP_FAQ_SLUG, parseHelpFaq } from '@/lib/helpFaq';

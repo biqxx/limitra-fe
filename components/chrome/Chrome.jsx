@@ -483,7 +483,7 @@ function MobileMenu({ open, onClose }) {
 }
 
 export function Header() {
-  const { go, cartCount, cartTotal, wish, route, theme, toggleTheme, catalogVersion, user, isAuthenticated, logout, hasMicrostore, hasCelebrityStore } = useStore();
+  const { go, cartCount, cartTotal, wish, route, theme, toggleTheme, catalogVersion, user, isAuthenticated, logout, hasMicrostore, hasCelebrityStore, initialUnreadNotifs } = useStore();
   const router = useRouter();
   const isAdmin = isAuthenticated && hasAnyAdminAccess(user);
   const isAffiliate = isAuthenticated && hasAffiliateAccess(user);
@@ -501,10 +501,14 @@ export function Header() {
 
   useEffect(() => {
     if (!isAuthenticated) { setNotifCount(0); setNotifList([]); return; }
+    if (typeof initialUnreadNotifs === 'number') {
+      setNotifCount(initialUnreadNotifs);
+      return;
+    }
     notificationsApi.unreadCount()
       .then((res) => setNotifCount(Number(res?.count ?? res?.unread_count ?? 0)))
       .catch(() => {});
-  }, [isAuthenticated]);
+  }, [isAuthenticated, initialUnreadNotifs]);
 
   const toggleNotifs = async () => {
     const next = !notifOpen;

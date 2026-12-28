@@ -22,9 +22,16 @@ let _catalogFetchedAt = 0;
 let _catalogPromise = null;
 
 function needsCatalogOnRoute(pathname) {
-  if (!pathname) return false;
-  if (pathname === '/' || pathname.startsWith('/admin')) return true;
+  if (!pathname || pathname === '/') return false;
+  if (pathname.startsWith('/admin')) return true;
   return ['/shop', '/search', '/checkout', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-store', '/store'].some(
+    prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+function needsAccountBootstrapOnRoute(pathname) {
+  if (!pathname) return false;
+  return ['/account', '/cart', '/checkout', '/orders', '/tracking', '/affiliate', '/wishlist', '/product'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
@@ -146,58 +153,65 @@ export function StoreProvider({ children }) {
   }, [pathname]);
 
   const loadCartAndFavorites = useCallback(async () => {
-    try {
-      const guestToken = typeof window !== 'undefined' ? localStorage.getItem('lim_guest_cart_token') : null;
-      if (guestToken) {
-        try {
-          await cartApi.merge(guestToken);
-          localStorage.removeItem('lim_guest_cart_token');
-        } catch {}
-      }
-      let pendingLocal = localCartRef.current || [];
-      if (pendingLocal.length === 0 && typeof window !== 'undefined') {
-        try { pendingLocal = JSON.parse(localStorage.getItem('lim_cart') || '[]'); } catch (e) {}
-      }
-      if (pendingLocal.length > 0) {
-        const failed = [];
-        for (const item of pendingLocal) {
+    const syncCart = async () => {
+      try {
+        const guestToken = typeof window !== 'undefined' ? localStorage.getItem('lim_guest_cart_token') : null;
+        if (guestToken) {
           try {
-            const payload = { product_id: item.id, quantity: item.qty || 1 };
-            if (item.variantId != null) payload.variant_id = item.variantId;
-            if (item.selectedOptions && Object.keys(item.selectedOptions).length > 0) payload.selected_options = item.selectedOptions;
-            await cartApi.addToActive(payload);
-          } catch (e) {
-            failed.push(item);
+            await cartApi.merge(guestToken);
+            localStorage.removeItem('lim_guest_cart_token');
+          } catch {}
+        }
+        let pendingLocal = localCartRef.current || [];
+        if (pendingLocal.length === 0 && typeof window !== 'undefined') {
+          try { pendingLocal = JSON.parse(localStorage.getItem('lim_cart') || '[]'); } catch (e) {}
+        }
+        if (pendingLocal.length > 0) {
+          const failed = [];
+          for (const item of pendingLocal) {
+            try {
+              const payload = { product_id: item.id, quantity: item.qty || 1 };
+              if (item.variantId != null) payload.variant_id = item.variantId;
+              if (item.selectedOptions && Object.keys(item.selectedOptions).length > 0) payload.selected_options = item.selectedOptions;
+              await cartApi.addToActive(payload);
+            } catch (e) {
+              failed.push(item);
+            }
           }
+          setLocalCart(failed);
+          try { localStorage.setItem('lim_cart', JSON.stringify(failed)); } catch (e) {}
         }
-        setLocalCart(failed);
-        try { localStorage.setItem('lim_cart', JSON.stringify(failed)); } catch (e) {}
-      }
-      let c;
-      try { c = await cartApi.getActive(); } catch (e) { c = await cartApi.getOrCreateActive(); }
-      setRemoteCart(c);
-    } catch (e) { setRemoteCart(null); }
-    try {
-      let pendingWish = localWishRef.current || [];
-      if (pendingWish.length === 0 && typeof window !== 'undefined') {
-        try { pendingWish = JSON.parse(localStorage.getItem('lim_wish') || '[]'); } catch (e) {}
-      }
-      if (pendingWish.length > 0) {
-        for (const pid of pendingWish) {
-          try {
-            const v = defaultVariantFor(byId(pid));
-            await favoritesApi.add(pid, v?.id ?? null);
-          } catch (e) { /* skip unavailable guest favorite */ }
+        let c;
+        try { c = await cartApi.getActive(); } catch (e) { c = await cartApi.getOrCreateActive(); }
+        setRemoteCart(c);
+      } catch (e) { setRemoteCart(null); }
+    };
+
+    const syncFavorites = async () => {
+      try {
+        let pendingWish = localWishRef.current || [];
+        if (pendingWish.length === 0 && typeof window !== 'undefined') {
+          try { pendingWish = JSON.parse(localStorage.getItem('lim_wish') || '[]'); } catch (e) {}
         }
-        setLocalWish([]);
-        try { localStorage.setItem('lim_wish', '[]'); } catch (e) {}
-      }
-      const favs = await favoritesApi.list();
-      // Confirmed live: GET /favorites' data is { items: [...], pagination }
-      // — not a bare array and not nested under `.data` again, which is why
-      // this silently fell back to [] every time despite favorites existing.
-      setFavorites(Array.isArray(favs) ? favs : (favs?.items ?? favs?.data ?? []));
-    } catch (e) { setFavorites([]); }
+        if (pendingWish.length > 0) {
+          for (const pid of pendingWish) {
+            try {
+              const v = defaultVariantFor(byId(pid));
+              await favoritesApi.add(pid, v?.id ?? null);
+            } catch (e) { /* skip unavailable guest favorite */ }
+          }
+          setLocalWish([]);
+          try { localStorage.setItem('lim_wish', '[]'); } catch (e) {}
+        }
+        const favs = await favoritesApi.list();
+        // Confirmed live: GET /favorites' data is { items: [...], pagination }
+        // — not a bare array and not nested under `.data` again, which is why
+        // this silently fell back to [] every time despite favorites existing.
+        setFavorites(Array.isArray(favs) ? favs : (favs?.items ?? favs?.data ?? []));
+      } catch (e) { setFavorites([]); }
+    };
+
+    await Promise.all([syncCart(), syncFavorites()]);
   }, []);
 
   /* real addresses — also signed-in only (401 without a token, confirmed live).
@@ -250,6 +264,8 @@ export function StoreProvider({ children }) {
     try { const res = await myCelebrityStoreApi.get(); setHasCelebrityStore(!!(res?.celebrity_store || res)); }
     catch (e) { setHasCelebrityStore(false); }
   }, []);
+  const [initialUnreadNotifs, setInitialUnreadNotifs] = useState(null);
+  const accountDataLoadedForUserRef = useRef(null);
 
   /* real session — resolves who's signed in from a stored JWT.
      lib/api/endpoints.js: authApi.me() (id/username/email/role) + profileApi.get()
@@ -275,29 +291,44 @@ export function StoreProvider({ children }) {
   }, []);
 
   const refreshUser = useCallback(async () => {
-    if (!getToken()) { setUser(null); setRemoteCart(null); setFavorites([]); setAddresses([]); setWallet(null); setHasMicrostore(false); setHasCelebrityStore(false); setAuthLoading(false); setUserResolved(true); return null; }
+    if (!getToken()) {
+      accountDataLoadedForUserRef.current = null;
+      setUser(null);
+      setRemoteCart(null);
+      setFavorites([]);
+      setAddresses([]);
+      setWallet(null);
+      setHasMicrostore(false);
+      setHasCelebrityStore(false);
+      setInitialUnreadNotifs(null);
+      setAuthLoading(false);
+      setUserResolved(true);
+      return null;
+    }
     try {
       const me = await authApi.me();
-      // profileApi.get() 404s/500s for accounts with no profile row yet (seen
-      // live on at least one admin account) — that's not a reason to drop a
-      // session authApi.me() already proved valid, so it's non-fatal here.
-      let profile = null;
-      try { profile = await profileApi.get(); } catch (e) { /* no profile yet, proceed with `me` alone */ }
-      const resolved = { ...me, ...profile };
+      // /me already embeds `profile` (UserResource -> ProfileResource). Only fall
+      // back to a separate /profile call if an older backend response omits it.
+      let profile = me?.profile ?? null;
+      if (me?.profile === undefined) {
+        try { profile = await profileApi.get(); } catch (e) { /* no profile yet, proceed with `me` alone */ }
+      }
+      const resolved = profile && typeof profile === 'object' ? { ...me, ...profile, id: me.id } : me;
       setUser(resolved);
+      if (typeof me?.has_microstore === 'boolean') setHasMicrostore(me.has_microstore);
+      if (typeof me?.has_celebrity_store === 'boolean') setHasCelebrityStore(me.has_celebrity_store);
+      if (typeof me?.unread_notifications_count === 'number') setInitialUnreadNotifs(me.unread_notifications_count);
       setUserResolved(true);
-      await Promise.all([
-        loadCartAndFavorites(),
-        loadAddresses(),
-        loadWallet(),
-        loadReferral(),
-        loadHasMicrostore(),
-        loadHasCelebrityStore(),
-      ]);
+
+      const tasks = [loadCartAndFavorites()];
+      if (typeof me?.has_microstore !== 'boolean') tasks.push(loadHasMicrostore());
+      if (typeof me?.has_celebrity_store !== 'boolean') tasks.push(loadHasCelebrityStore());
+      await Promise.all(tasks);
       return resolved;
     } catch (e) {
       if (e?.status === 401 || e?.status === 403) {
         clearTokens();
+        accountDataLoadedForUserRef.current = null;
         setUser(null);
         setRemoteCart(null);
         setFavorites([]);
@@ -305,6 +336,7 @@ export function StoreProvider({ children }) {
         setWallet(null);
         setHasMicrostore(false);
         setHasCelebrityStore(false);
+        setInitialUnreadNotifs(null);
         setUserResolved(true);
         return null;
       }
@@ -315,7 +347,7 @@ export function StoreProvider({ children }) {
     } finally {
       setAuthLoading(false);
     }
-  }, [loadCartAndFavorites, loadAddresses, loadWallet, loadReferral, loadHasMicrostore, loadHasCelebrityStore]);
+  }, [loadCartAndFavorites, loadHasMicrostore, loadHasCelebrityStore]);
   useEffect(() => { refreshUser(); }, [refreshUser]);
   useEffect(() => {
     const clearSession = () => refreshUser();
@@ -326,6 +358,7 @@ export function StoreProvider({ children }) {
   const logout = useCallback(async () => {
     try { await authApi.logout(); } catch (e) {}
     clearTokens();
+    accountDataLoadedForUserRef.current = null;
     setCards(null);
     setUser(null);
     setRemoteCart(null);
@@ -335,6 +368,7 @@ export function StoreProvider({ children }) {
     setPromo(null);
     setHasMicrostore(false);
     setHasCelebrityStore(false);
+    setInitialUnreadNotifs(null);
     try {
       ['lim_use_credit', 'lim_referral', 'lim_rewards', 'lim_spin_used', 'lim_search'].forEach(k => localStorage.removeItem(k));
     } catch (e) {}
@@ -385,6 +419,20 @@ export function StoreProvider({ children }) {
     setCatalogVersion(v => v + 1);
   }, []);
 
+  const hydrateCatalog = useCallback((catList, rawProducts) => {
+    const cats = Array.isArray(catList) ? catList : [];
+    const prods = Array.isArray(rawProducts) ? rawProducts : [];
+    if (cats.length === 0 && prods.length === 0) return;
+    _catalogFetchedAt = Date.now();
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify({ ts: _catalogFetchedAt, cats, products: prods }));
+      } catch (e) {}
+    }
+    applyCatalogPayload(cats, prods);
+    setCatalogLoading(false);
+  }, [applyCatalogPayload]);
+
   const loadCatalog = useCallback(async (force = false) => {
     try {
       if (!force && typeof window !== 'undefined') {
@@ -403,25 +451,21 @@ export function StoreProvider({ children }) {
         } catch (e) {}
       }
 
-      // This is a lightweight preview sample for Home/mega-menu/EloAI, not the
-      // full catalog (the real backend has 11,000+ products) — Shop/Category/
+      // This is a lightweight preview sample for mega-menu/Search/EloAI, not the
+      // full catalog (the real backend has 12,000+ products) — Shop/Category/
       // Search/the storefront "Add product" pickers query the backend directly
-      // via useProductSearch (lib/hooks/useProductSearch.js) instead of relying
-      // on this. Kept small so it doesn't block page load: per_page:100 here
-      // measured 5-8s/~580KB against the live API; per_page:30 is ~2s.
-      // main (biqxx/main) briefly changed this to walk every page of the
-      // real catalog (11,000+ products, ~111 pages at per_page:100) on every
-      // qualifying route — measured live at ~8s/page, so a full walk is
-      // minutes, not seconds. Deliberately NOT taken: kept this capped to one
-      // small page instead (see the comment above loadCatalog).
+      // via useProductSearch (lib/hooks/useProductSearch.js). Always pass
+      // summary:1 so the backend skips eager-loading full variant arrays.
+      const fetchOpts = force ? { cache: 'no-store' } : {};
       if (!_catalogPromise || force) {
         _catalogPromise = Promise.all([
-          categoriesApi.list().catch(() => []),
-          productsApi.list({ per_page: 30 }).catch(() => null),
+          categoriesApi.list(fetchOpts).catch(() => []),
+          productsApi.list({ per_page: 30, summary: 1 }, fetchOpts).catch(() => null),
         ]).finally(() => { _catalogPromise = null; });
       }
-      const [rawCats, rawProducts] = await _catalogPromise;
+      const [rawCats, rawProductsRes] = await _catalogPromise;
       const catList = Array.isArray(rawCats) ? rawCats : rawCats?.items || rawCats?.data || [];
+      const rawProducts = Array.isArray(rawProductsRes) ? rawProductsRes : rawProductsRes?.items || rawProductsRes?.data || [];
       _catalogFetchedAt = Date.now();
       if (typeof window !== 'undefined') {
         try {
@@ -570,7 +614,21 @@ export function StoreProvider({ children }) {
     setCards({ userId, items });
   }, [user?.id]);
 
-  useEffect(() => { loadCards().catch(() => {}); }, [loadCards]);
+  // Defer secondary signed-in resources (addresses, wallet, referrals, saved cards)
+  // until the user visits a route that actually reads them so `/` doesn't fire
+  // 4 extra authenticated requests on initial load.
+  useEffect(() => {
+    const userId = user?.id;
+    if (userId == null || !needsAccountBootstrapOnRoute(pathname)) return;
+    if (accountDataLoadedForUserRef.current === userId) return;
+    accountDataLoadedForUserRef.current = userId;
+    Promise.all([
+      loadAddresses(),
+      loadWallet(),
+      loadReferral(),
+      loadCards().catch(() => {}),
+    ]);
+  }, [user?.id, pathname, loadAddresses, loadWallet, loadReferral, loadCards]);
 
   const removeCard = useCallback(async (id) => {
     try { await savedCardsApi.remove(id); await loadCards(); toast('Card removed'); }
@@ -837,13 +895,13 @@ export function StoreProvider({ children }) {
   const value = useMemo(() => ({
     theme, toggleTheme, route, go,
     user, isAuthenticated, authLoading, userResolved, logout, refreshUser,
-    catalogLoading, catalogVersion, loadCatalog,
+    catalogLoading, catalogVersion, loadCatalog, hydrateCatalog,
     cart, addToCart, setQty, removeItem, clearCart, refreshCart: loadCartAndFavorites, cartCount, cartTotal, cartId,
     wish, toggleWish,
     addresses, addressesLoading, loadAddresses, saveAddress, removeAddress, setPrimaryAddress,
     cards, removeCard, setPrimaryCard,
     wallet, walletBalance, loadWallet,
-    hasMicrostore, hasCelebrityStore,
+    hasMicrostore, hasCelebrityStore, initialUnreadNotifs,
     toasts, toast,
     query, setQuery,
     searchHistory, addSearch, clearSearch,
@@ -854,13 +912,13 @@ export function StoreProvider({ children }) {
   }), [
     theme, toggleTheme, route, go,
     user, isAuthenticated, authLoading, userResolved, logout, refreshUser,
-    catalogLoading, catalogVersion, loadCatalog,
+    catalogLoading, catalogVersion, loadCatalog, hydrateCatalog,
     cart, addToCart, setQty, removeItem, clearCart, loadCartAndFavorites, cartCount, cartTotal, cartId,
     wish, toggleWish,
     addresses, addressesLoading, loadAddresses, saveAddress, removeAddress, setPrimaryAddress,
     cards, removeCard, setPrimaryCard,
     wallet, walletBalance, loadWallet,
-    hasMicrostore, hasCelebrityStore,
+    hasMicrostore, hasCelebrityStore, initialUnreadNotifs,
     toasts, toast,
     query, setQuery,
     searchHistory, addSearch, clearSearch,

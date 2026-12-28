@@ -23,7 +23,7 @@ export function Placeholder({ product, label }) {
 export function Thumb({ product, src }) {
   const firstImage = product?.images?.[0];
   const image = src || (typeof firstImage === 'string' ? firstImage : firstImage?.url || firstImage?.path);
-  if (image) return <img src={image} alt={product?.name || ''} loading="lazy" />;
+  if (image) return <img src={image} alt={product?.name || ''} loading="lazy" decoding="async" />;
   return <Placeholder product={product} />;
 }
 

@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Careers — ported from legacy/pages-careers.jsx */
+import '@/styles/careers.css';
 import { usePageCopy } from '@/lib/usePageCopy';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
