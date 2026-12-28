@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi } from '@/components/charts/Charts';
+import { useStore } from '@/components/store/StoreProvider';
+import { hasPermission } from '@/lib/auth/permissions';
 import { naira } from '@/lib/data';
 import { adminAffiliatesApi, adminUsersApi, businessSettingsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -451,12 +453,19 @@ function InviteAffiliateDrawer({ onCreated, onClose }) {
 
 export function AdminAffiliates() {
   const addToast = useAdminToast();
+  const { user } = useStore();
+  const canReviewApplications = hasPermission(user, 'affiliates.approve');
   const highlight = useSearchParams().get('highlight');
   useHighlight(highlight);
 
   const [section, setSection] = useState('partners');
   const [affiliates, setAffiliates] = useState([]);
-  const [applications, setApplications] = useState([]);
+  const [pendingApps, setPendingApps] = useState(null);
+  const [applicationPage, setApplicationPage] = useState(1);
+  const [applicationPerPage, setApplicationPerPage] = useState(10);
+  const [applicationResult, setApplicationResult] = useState(null);
+  const [applicationRevision, setApplicationRevision] = useState(0);
+  const [reviewingApplication, setReviewingApplication] = useState(false);
   const [withdrawals, setWithdrawals] = useState([]);
   const [commissions, setCommissions] = useState([]);
   const [resources, setResources] = useState([]);
@@ -465,6 +474,8 @@ export function AdminAffiliates() {
   const [selComms, setSelComms] = useState([]);
   const [appDetail, setAppDetail] = useState(null);
   const [newRes, setNewRes] = useState(null);
+  const [payout, setPayout] = useState(null);
+  const [settling, setSettling] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState(null);
   const [invite, setInvite] = useState(false);
@@ -475,14 +486,14 @@ export function AdminAffiliates() {
     try {
       const [affRes, appRes, wdRes, commRes, resList, rulesRes] = await Promise.all([
         adminAffiliatesApi.list({ per_page: 100 }).catch(() => []),
-        adminAffiliatesApi.applications({ per_page: 100 }).catch(() => []),
+        adminAffiliatesApi.applications({ status: 'pending', per_page: 1 }).catch(() => null),
         adminAffiliatesApi.withdrawals({ per_page: 100 }).catch(() => []),
         adminAffiliatesApi.commissions({ per_page: 100 }).catch(() => []),
         adminAffiliatesApi.resources({ per_page: 100 }).catch(() => []),
         adminAffiliatesApi.rules().catch(() => null),
       ]);
       setAffiliates(asList(affRes));
-      setApplications(asList(appRes));
+      setPendingApps(appRes?.pagination?.total ?? null);
       setWithdrawals(asList(wdRes));
       setCommissions(asList(commRes));
       setResources(asList(resList));
@@ -500,10 +511,37 @@ export function AdminAffiliates() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { loadAll(); }, [loadAll]);
 
+  const applicationFilter = q.trim();
+  const applicationKey = JSON.stringify([tab, applicationFilter, applicationPage, applicationPerPage, applicationRevision]);
+  useEffect(() => {
+    if (section !== 'applications') return;
+    let active = true;
+    const timer = setTimeout(() => {
+      adminAffiliatesApi.applications({
+        status: tab === 'all' ? undefined : tab,
+        search: applicationFilter || undefined,
+        page: applicationPage,
+        per_page: applicationPerPage,
+      }).then((result) => {
+        if (!active) return;
+        if (applicationPage > result.pagination.last_page) {
+          setApplicationPage(result.pagination.last_page);
+          return;
+        }
+        setApplicationResult({ key: applicationKey, result });
+      }).catch((error) => {
+        if (active) setApplicationResult({ key: applicationKey, error: messageFrom(error) });
+      });
+    }, 180);
+    return () => { active = false; clearTimeout(timer); };
+  }, [section, tab, applicationFilter, applicationPage, applicationPerPage, applicationKey]);
+
+  const currentApplications = applicationResult?.key === applicationKey ? applicationResult : null;
+  const applicationRows = currentApplications?.result?.items ?? [];
+  const refreshApplications = () => setApplicationRevision((value) => value + 1);
+
   const activeRows = section === 'partners'
     ? affiliates
-    : section === 'applications'
-      ? applications
       : section === 'withdrawals'
         ? withdrawals
         : section === 'commissions'
@@ -514,18 +552,17 @@ export function AdminAffiliates() {
   const filteredRows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return activeRows.filter(item => {
-      const st = String(item.status || 'active').toLowerCase();
+      const st = String(item.payment_status && section === 'commissions' ? item.payment_status : item.status || 'active').toLowerCase();
       if (tab !== 'all' && st !== tab) return false;
       if (!needle) return true;
       const text = `${item.user?.name || ''} ${item.user?.email || ''} ${item.name || ''} ${item.email || ''} ${item.code || ''} ${item.channel || ''}`.toLowerCase();
       return text.includes(needle);
     });
-  }, [activeRows, q, tab]);
+  }, [activeRows, q, section, tab]);
 
   const { shown, pagerProps } = usePager(filteredRows, q + tab + section);
 
   const totalEarnings = affiliates.reduce((s, a) => s + Number(a.total_earnings ?? a.earnings ?? 0), 0);
-  const pendingApps = applications.filter(a => String(a.status || '').toLowerCase() === 'pending').length;
   const pendingWd = withdrawals.filter(w => String(w.status || '').toLowerCase() === 'pending').length;
 
   const act = async (fn, msg) => {
@@ -538,41 +575,81 @@ export function AdminAffiliates() {
     }
   };
 
+  const reviewApplication = async (id, decision) => {
+    setReviewingApplication(true);
+    try {
+      if (decision === 'approve') await adminAffiliatesApi.approveApplication(id);
+      else await adminAffiliatesApi.rejectApplication(id);
+      setAppDetail(null);
+      addToast(decision === 'approve' ? 'Application approved' : 'Application rejected');
+      refreshApplications();
+      await loadAll();
+    } catch (error) {
+      addToast(messageFrom(error));
+      refreshApplications();
+    } finally {
+      setReviewingApplication(false);
+    }
+  };
+
   const tabs = section === 'partners'
     ? ['all', 'active', 'suspended']
-    : ['all', 'pending', 'approved', 'rejected'];
+    : section === 'commissions' || section === 'withdrawals'
+      ? ['all', 'pending', 'approved', 'paid', 'rejected', ...(section === 'withdrawals' ? ['processing'] : [])]
+      : ['all', 'pending', 'approved', 'rejected'];
+
+  const selectedCommissions = commissions.filter((commission) => selComms.includes(commission.id));
+  const canApproveCommissions = selectedCommissions.every((commission) => ['pending', 'rejected'].includes(commission.payment_status));
+  const canPayCommissions = selectedCommissions.every((commission) => commission.payment_status === 'approved');
+
+  async function settleWithdrawal(event) {
+    event.preventDefault();
+    const reference = payout.reference.trim();
+    if (!reference || settling) return;
+    setSettling(true);
+    try {
+      await adminAffiliatesApi.markPaidWithdrawal(payout.id, { provider_reference: reference });
+      setPayout(null);
+      addToast('Withdrawal marked paid');
+      await loadAll();
+    } catch (error) {
+      setPayout((current) => ({ ...current, error: messageFrom(error) }));
+    } finally {
+      setSettling(false);
+    }
+  }
 
   return (
     <>
       <AdmHead title="Affiliates" sub="Manage affiliate partners, applications, and payout withdrawals">
-        <button className="adm-btn ghost" onClick={loadAll}><Icon name="refresh" size={14} /> Refresh</button>
+        <button className="adm-btn ghost" onClick={() => { refreshApplications(); loadAll(); }}><Icon name="refresh" size={14} /> Refresh</button>
         <button className="adm-btn primary" onClick={() => setInvite(true)}><Icon name="plus" size={15} /> Add affiliate</button>
       </AdmHead>
 
       <div className="kpi-grid">
         <Kpi ic="share" tint="#0438B6" label="Total partners" val={loaded ? affiliates.length : '—'} delta="" up />
         <Kpi ic="dollar" tint="#1F8A5B" label="Total earnings" val={loaded ? naira(totalEarnings) : '—'} delta="" up />
-        <Kpi ic="user" tint="#F67208" label="Pending applications" val={loaded ? pendingApps : '—'} delta="" up />
+        <Kpi ic="user" tint="#F67208" label="Pending applications" val={pendingApps ?? '—'} delta="" up />
         <Kpi ic="truck" tint="#7A5AE0" label="Pending withdrawals" val={loaded ? pendingWd : '—'} delta="" up />
       </div>
 
       <div className="adm-filters" style={{ flexWrap: 'wrap', gap: 8 }}>
         {[
           ['partners', `Partners (${affiliates.length})`],
-          ['applications', `Applications (${applications.length})`],
+          ['applications', pendingApps === null ? 'Applications' : `Applications (${pendingApps} pending)`],
           ['withdrawals', `Withdrawals (${withdrawals.length})`],
           ['commissions', `Commissions (${commissions.length})`],
           ['resources', `Resources (${resources.length})`],
           ['rules', 'Program rules'],
         ].map(([k, lbl]) => (
-          <button key={k} className={'adm-chip' + (section === k ? ' on' : '')} onClick={() => { setSection(k); setTab('all'); }}>{lbl}</button>
+          <button key={k} className={'adm-chip' + (section === k ? ' on' : '')} onClick={() => { setSection(k); setTab(k === 'applications' ? 'pending' : 'all'); setApplicationPage(1); setQ(''); }}>{lbl}</button>
         ))}
         <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
           <Icon name="search" size={16} className="muted" />
-          <input placeholder="Search partner, code, email…" value={q} onChange={e => setQ(e.target.value)} />
+          <input placeholder={section === 'applications' ? 'Search applicant email or username' : 'Search partner, code, email…'} maxLength={255} value={q} onChange={e => { setQ(e.target.value); setApplicationPage(1); }} />
         </div>
         {tabs.map(t => (
-          <button key={t} className={'adm-chip' + (tab === t ? ' on' : '')} onClick={() => setTab(t)} style={{ textTransform: 'capitalize' }}>{t}</button>
+          <button key={t} className={'adm-chip' + (tab === t ? ' on' : '')} onClick={() => { setTab(t); setApplicationPage(1); }} style={{ textTransform: 'capitalize' }}>{t}</button>
         ))}
       </div>
 
@@ -612,13 +689,13 @@ export function AdminAffiliates() {
             <table className="adm-table">
               <thead><tr><th>Applicant</th><th>Channel</th><th>Submitted</th><th>Status</th><th></th></tr></thead>
               <tbody>
-                {shown.map(app => {
-                  const name = app.user?.name || app.name || `Application #${app.id}`;
-                  const st = String(app.status || 'pending').toLowerCase();
+                {applicationRows.map(app => {
+                  const name = app.user?.name || app.user?.username || app.name || `Application #${app.id}`;
+                  const st = app.status || 'unknown';
                   return (
                     <tr key={app.id}>
                       <td data-label="Applicant"><b>{name}</b><small style={{ display: 'block' }} className="muted">{app.user?.email || app.email || ''}</small></td>
-                      <td data-label="Channel" className="muted">{app.channel || app.website || app.social_handle || '—'}</td>
+                      <td data-label="Channel" className="muted">{app.promotion_channels?.join(', ') || '—'}</td>
                       <td data-label="Submitted" className="muted">{formatDate(app.created_at)}</td>
                       <td data-label="Status"><span className={'adm-pill ' + (st === 'approved' ? 'ok' : st === 'pending' ? 'warn' : 'bad')} style={{ textTransform: 'capitalize' }}>{st}</span></td>
                       <td data-label="Actions">
@@ -627,12 +704,6 @@ export function AdminAffiliates() {
                             try { setAppDetail(await adminAffiliatesApi.getApplication(app.id)); }
                             catch { setAppDetail(app); }
                           }}><Icon name="eye" size={15} /></button>
-                          {st === 'pending' && (
-                            <>
-                              <button title="Approve" onClick={() => act(() => adminAffiliatesApi.approveApplication(app.id), `${name} approved`)}><Icon name="check" size={15} /></button>
-                              <button className="del" title="Reject" onClick={() => act(() => adminAffiliatesApi.rejectApplication(app.id), `${name} rejected`)}><Icon name="close" size={15} /></button>
-                            </>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -666,11 +737,11 @@ export function AdminAffiliates() {
                           {st === 'approved' && (
                             <>
                               <button title="Start processing" onClick={() => act(() => adminAffiliatesApi.startProcessingWithdrawal(wd.id), 'Withdrawal processing started')}><Icon name="refresh" size={15} /></button>
-                              <button title="Mark paid" onClick={() => act(() => adminAffiliatesApi.markPaidWithdrawal(wd.id), 'Marked as paid')}><Icon name="dollar" size={15} /></button>
+                              <button title="Mark paid" onClick={() => setPayout({ id: wd.id, reference: '' })}><Icon name="dollar" size={15} /></button>
                             </>
                           )}
                           {st === 'processing' && (
-                            <button title="Mark paid" onClick={() => act(() => adminAffiliatesApi.markPaidWithdrawal(wd.id), 'Marked as paid')}><Icon name="dollar" size={15} /></button>
+                            <button title="Mark paid" onClick={() => setPayout({ id: wd.id, reference: '' })}><Icon name="dollar" size={15} /></button>
                           )}
                         </div>
                       </td>
@@ -687,8 +758,8 @@ export function AdminAffiliates() {
                 <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
                   <small><b>{selComms.length}</b> commission(s) selected</small>
                   <div className="row" style={{ gap: 8 }}>
-                    <button className="adm-btn primary" onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ commission_ids: selComms, status: 'approved' }); setSelComms([]); }, 'Commissions approved')}>Approve selected</button>
-                    <button className="adm-btn ghost" onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ commission_ids: selComms, status: 'paid' }); setSelComms([]); }, 'Commissions marked paid')}>Mark paid</button>
+                    <button className="adm-btn primary" disabled={!canApproveCommissions} onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ ids: selComms, payment_status: 'approved' }); setSelComms([]); }, 'Commissions approved')}>Approve selected</button>
+                    <button className="adm-btn ghost" disabled={!canPayCommissions} onClick={() => act(async () => { await adminAffiliatesApi.bulkUpdateCommissions({ ids: selComms, payment_status: 'paid' }); setSelComms([]); }, 'Commissions marked paid')}>Mark paid</button>
                   </div>
                 </div>
               )}
@@ -701,14 +772,14 @@ export function AdminAffiliates() {
                       <td><b>{c.affiliate?.user?.name || c.affiliate?.code || `Affiliate #${c.affiliate_id}`}</b></td>
                       <td className="muted">#{c.order_id || '—'}</td>
                       <td><b>{naira(c.commission_amount ?? c.amount ?? 0)}</b></td>
-                      <td><span className={'adm-pill ' + (c.status === 'paid' || c.status === 'approved' ? 'ok' : c.status === 'rejected' ? 'bad' : 'warn')}>{c.status || 'pending'}</span></td>
+                      <td><span className={'adm-pill ' + (c.payment_status === 'paid' || c.payment_status === 'approved' ? 'ok' : c.payment_status === 'rejected' ? 'bad' : 'warn')}>{c.payment_status || 'Unknown'}</span></td>
                       <td>
                         <div className="adm-rowact">
                           <button title="Inspect" onClick={async () => {
-                            try { const d = await adminAffiliatesApi.getCommission(c.id); addToast(`Commission #${d.id}: ${d.status} (${naira(d.commission_amount ?? 0)})`); }
+                            try { const d = await adminAffiliatesApi.getCommission(c.id); addToast(`Commission #${d.id}: ${d.payment_status} (${naira(d.commission_amount ?? 0)})`); }
                             catch (err) { addToast(messageFrom(err)); }
                           }}><Icon name="eye" size={15} /></button>
-                          {c.status !== 'approved' && <button title="Approve" onClick={() => act(() => adminAffiliatesApi.updateCommission(c.id, { status: 'approved' }), 'Commission approved')}><Icon name="check" size={15} /></button>}
+                          {['pending', 'rejected'].includes(c.payment_status) && <button title="Approve" onClick={() => act(() => adminAffiliatesApi.updateCommission(c.id, { payment_status: 'approved' }), 'Commission approved')}><Icon name="check" size={15} /></button>}
                         </div>
                       </td>
                     </tr>
@@ -755,13 +826,34 @@ export function AdminAffiliates() {
             </div>
           )}
 
-          {section !== 'rules' && (!loaded ? <SkeletonRows rows={6} />
+          {section === 'applications' && (
+            currentApplications?.error ? <div className="adm-soon" role="alert"><p>{currentApplications.error}</p><button className="adm-btn ghost" onClick={refreshApplications}>Retry</button></div>
+              : !currentApplications ? <SkeletonRows rows={6} />
+                : applicationRows.length === 0 ? <div className="adm-soon"><p>{tab === 'pending' ? 'No pending applications match this filter.' : 'No applications match this filter.'}</p></div>
+                  : <Pager page={applicationPage} pages={currentApplications.result.pagination.last_page} total={currentApplications.result.pagination.total} perPage={applicationPerPage} onPage={setApplicationPage} onPerPage={(size) => { setApplicationPage(1); setApplicationPerPage(size); }} />
+          )}
+          {section !== 'rules' && section !== 'applications' && (!loaded ? <SkeletonRows rows={6} />
             : filteredRows.length === 0 ? <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No records match your filter.</div> : null)}
-          {section !== 'rules' && <Pager {...pagerProps} />}
+          {section !== 'rules' && section !== 'applications' && <Pager {...pagerProps} />}
         </div>
       </div>
 
       {view && <AffiliateDrawer aff={view} onAction={loadAll} onClose={() => setView(null)} />}
+      {payout && (
+        <div className="role-modal-overlay">
+          <form className="role-modal" onSubmit={settleWithdrawal} role="dialog" aria-modal="true" aria-labelledby="payout-heading">
+            <div className="role-modal-h"><h3 id="payout-heading">Mark withdrawal paid</h3></div>
+            <div className="role-modal-b">
+              <label className="adm-field"><span>Payout provider reference</span><input required maxLength={100} disabled={settling} value={payout.reference} onChange={(event) => setPayout({ ...payout, reference: event.target.value, error: '' })} /></label>
+              {payout.error && <p role="alert">{payout.error}</p>}
+            </div>
+            <div className="role-modal-f">
+              <button type="button" className="adm-btn ghost" disabled={settling} onClick={() => setPayout(null)}>Cancel</button>
+              <button className="adm-btn primary" disabled={settling || !payout.reference.trim()}>{settling ? 'Saving…' : 'Mark paid'}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {invite && <InviteAffiliateDrawer onCreated={loadAll} onClose={() => setInvite(false)} />}
       {appDetail && (
         <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setAppDetail(null); }}>
@@ -771,12 +863,23 @@ export function AdminAffiliates() {
               <button className="role-modal-x" onClick={() => setAppDetail(null)}><Icon name="close" size={18} /></button>
             </div>
             <div className="role-modal-b">
-              <p><b>Applicant:</b> {appDetail.user?.name || appDetail.name || '—'} ({appDetail.user?.email || appDetail.email || '—'})</p>
-              <p><b>Channel:</b> {appDetail.channel || appDetail.website || appDetail.social_handle || '—'}</p>
-              <p><b>Status:</b> {appDetail.status || 'pending'}</p>
+              <p><b>Applicant:</b> {appDetail.user?.name || appDetail.user?.username || appDetail.name || '—'} ({appDetail.user?.email || appDetail.email || '—'})</p>
+              <p><b>Channels:</b> {appDetail.promotion_channels?.join(', ') || '—'}</p>
+              {appDetail.website_url && <p><b>Website:</b> {appDetail.website_url}</p>}
+              <p><b>Status:</b> {appDetail.status || 'Unknown'}</p>
               {appDetail.notes && <p><b>Notes:</b> {appDetail.notes}</p>}
+              {appDetail.reviewed_at && <p><b>Reviewed:</b> {formatDate(appDetail.reviewed_at)} {appDetail.reviewer?.email}</p>}
+              {appDetail.admin_notes && <p><b>Review notes:</b> {appDetail.admin_notes}</p>}
             </div>
-            <div className="role-modal-f"><button className="adm-btn ghost" onClick={() => setAppDetail(null)}>Close</button></div>
+            <div className="role-modal-f">
+              <button className="adm-btn ghost" disabled={reviewingApplication} onClick={() => setAppDetail(null)}>Close</button>
+              {canReviewApplications && appDetail.status === 'pending' && (
+                <>
+                  <button className="adm-btn ghost" disabled={reviewingApplication} onClick={() => reviewApplication(appDetail.id, 'reject')}>Reject</button>
+                  <button className="adm-btn primary" disabled={reviewingApplication} onClick={() => reviewApplication(appDetail.id, 'approve')}>Approve</button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

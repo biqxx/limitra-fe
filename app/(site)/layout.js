@@ -1,10 +1,9 @@
 'use client';
-import { Suspense } from 'react';
 import { StoreProvider } from '@/components/store/StoreProvider';
-import { Splash } from '@/components/store/Splash';
 import { SpinGate } from '@/components/store/SpinGate';
 import { Header, Footer, MobileBottomNav } from '@/components/chrome/Chrome';
 import { Toasts } from '@/components/ui/Shared';
+import { CookieConsent } from '@/components/ui/CookieConsent';
 import { EloAI } from '@/components/lucy/EloAI';
 
 import '@/styles/chrome.css';
@@ -25,13 +24,13 @@ import '@/styles/lucy.css';
 function SiteChrome({ children }) {
   return (
     <>
-      <Splash />
       <Header />
       <main className="app-main">{children}</main>
       <Footer />
       <MobileBottomNav />
       <EloAI />
       <SpinGate />
+      <CookieConsent />
       <Toasts />
     </>
   );
@@ -39,10 +38,8 @@ function SiteChrome({ children }) {
 
 export default function SiteLayout({ children }) {
   return (
-    <Suspense fallback={null}>
-      <StoreProvider>
-        <SiteChrome>{children}</SiteChrome>
-      </StoreProvider>
-    </Suspense>
+    <StoreProvider>
+      <SiteChrome>{children}</SiteChrome>
+    </StoreProvider>
   );
 }

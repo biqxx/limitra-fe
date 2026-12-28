@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { CheckoutPage } from '@/components/pages/Cart';
 import { buildMetadata } from '@/lib/seo';
 
@@ -9,5 +10,5 @@ export const metadata = buildMetadata({
 });
 
 export default function CheckoutRoutePage() {
-  return <CheckoutPage />;
+  return <Suspense fallback={null}><CheckoutPage /></Suspense>;
 }

@@ -19,15 +19,46 @@ function genClientMessageId() {
 
 // Response shape is undocumented — role/text/images/product-id fields are
 // all read defensively under several plausible names.
+function mapAiProduct(raw) {
+  if (!raw) return null;
+  if (typeof raw !== 'object') return byId(raw) || null;
+  const cached = byId(raw.id);
+  if (cached) return cached;
+  const price = Number(raw.price ?? raw.sale_price ?? 0);
+  const oldPrice = Number(raw.compare_at_price ?? raw.old_price ?? 0);
+  const img = raw.image_url ?? raw.thumbnail ?? raw.image ?? (Array.isArray(raw.images) ? (typeof raw.images[0] === 'string' ? raw.images[0] : raw.images[0]?.url) : null);
+  return {
+    id: raw.id,
+    slug: raw.slug || raw.id,
+    name: raw.name || raw.title || 'Product',
+    price: Number.isFinite(price) ? price : 0,
+    oldPrice: Number.isFinite(oldPrice) && oldPrice > price ? oldPrice : 0,
+    off: price > 0 && oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : Number(raw.off || 0),
+    brand: raw.brand || raw.category?.name || '',
+    rating: Number(raw.average_rating ?? raw.rating ?? 0),
+    image: img || null,
+    images: img ? [img] : [],
+  };
+}
+
 function normalizeAiMessage(m) {
   const role = m.role ?? (m.is_assistant || m.sender === 'assistant' || m.author_type === 'assistant' || m.from === 'ai' ? 'assistant' : 'user');
-  const productIds = m.product_ids ?? (Array.isArray(m.products) ? m.products.map(p => (typeof p === 'object' ? p.id : p)) : []);
+  const rawProducts = m.metadata?.products ?? m.products ?? m.product_ids ?? [];
+  const seen = new Set();
+  const products = [];
+  for (const item of (Array.isArray(rawProducts) ? rawProducts : [])) {
+    const mapped = mapAiProduct(item);
+    if (mapped && mapped.id != null && !seen.has(String(mapped.id))) {
+      seen.add(String(mapped.id));
+      products.push(mapped);
+    }
+  }
   return {
     role,
     text: m.text ?? m.message ?? m.content ?? '',
     images: Array.isArray(m.images) ? m.images : (Array.isArray(m.attachments) ? m.attachments : []),
     clientId: m.client_message_id,
-    products: (productIds || []).filter(id => byId(id)),
+    products,
   };
 }
 
@@ -61,10 +92,10 @@ function compressImage(file) {
   });
 }
 
-const ELO_STORAGE_KEY = 'lim_elo_chat_v1';
+const ELO_STORAGE_KEY = 'lim_elo_chat_v2';
 
 export function EloAI() {
-  const { go, addToCart, toggleWish, wish, isAuthenticated } = useStore();
+  const { go, addToCart, toggleWish, wish, isAuthenticated, refreshCart } = useStore();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [msgs, setMsgs] = useState([{ role: 'assistant', text: GREETING }]);
@@ -73,10 +104,10 @@ export function EloAI() {
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [err, setErr] = useState('');
-  // Real backend conversation — null until the first message is sent (and
-  // only ever set for signed-in users; /ai/conversations requires auth,
-  // confirmed in the spec, so guests keep the local canned-reply fallback).
+  // Real backend conversation — null until the first message is sent.
+  // Signed-in users authenticate via bearer token; guests use guestToken.
   const [conversationId, setConversationId] = useState(null);
+  const [guestToken, setGuestToken] = useState(null);
   const [hydrated, setHydrated] = useState(false);
   const bodyRef = useRef(null);
   const fileRef = useRef(null);
@@ -90,6 +121,9 @@ export function EloAI() {
       if (saved && saved.conversationId) {
         setConversationId(saved.conversationId);
       }
+      if (saved && saved.guestToken) {
+        setGuestToken(saved.guestToken);
+      }
     } catch (e) {}
     setHydrated(true);
   }, []);
@@ -97,9 +131,9 @@ export function EloAI() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      sessionStorage.setItem(ELO_STORAGE_KEY, JSON.stringify({ conversationId, msgs }));
+      sessionStorage.setItem(ELO_STORAGE_KEY, JSON.stringify({ conversationId, guestToken, msgs }));
     } catch (e) {}
-  }, [hydrated, conversationId, msgs]);
+  }, [hydrated, conversationId, guestToken, msgs]);
 
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [msgs, open, busy, pending]);
 
@@ -134,40 +168,80 @@ export function EloAI() {
     if (imgs.length) { e.preventDefault(); addFiles(imgs); }
   };
 
-  // Signed-in users get the real backend; guests fall back to canned local
-  // picks since /ai/conversations requires auth (confirmed in the spec).
-  const sendReal = async (q, imgs) => {
+  const sendReal = async (q, imgs, retried = false) => {
     let convId = conversationId;
+    let activeGuestToken = isAuthenticated ? null : guestToken;
     if (!convId) {
-      const res = await aiConversationsApi.create({ channel: 'web' });
+      const res = await aiConversationsApi.create({ channel: 'web' }, activeGuestToken);
       const data = res?.data ?? res;
       convId = data?.id ?? data?.conversation_id ?? data?.conversation?.id;
       if (!convId) throw new Error('Conversation was created but no id came back in the response.');
+      if (!isAuthenticated && data?.guest_token) {
+        activeGuestToken = data.guest_token;
+        setGuestToken(data.guest_token);
+      }
       setConversationId(convId);
     }
     const clientMessageId = genClientMessageId();
     const priorCount = msgs.length;
-    if (imgs.length > 0) {
-      const formData = new FormData();
-      formData.append('text', q || 'Find similar products in the store based on this image.');
-      formData.append('client_message_id', clientMessageId);
-      imgs.forEach((img, idx) => {
-        if (img.blob) {
-          formData.append('images[]', img.blob, img.name || `photo-${idx + 1}.jpg`);
+    let sendRes = null;
+    try {
+      if (imgs.length > 0) {
+        const formData = new FormData();
+        formData.append('text', q || 'Find similar products in the store based on this image.');
+        formData.append('client_message_id', clientMessageId);
+        imgs.forEach((img, idx) => {
+          if (img.blob) {
+            formData.append('images[]', img.blob, img.name || `photo-${idx + 1}.jpg`);
+          }
+        });
+        sendRes = await aiConversationsApi.sendMessage(convId, formData, activeGuestToken);
+      } else {
+        sendRes = await aiConversationsApi.sendMessage(convId, {
+          text: q,
+          client_message_id: clientMessageId,
+        }, activeGuestToken);
+      }
+    } catch (e) {
+      if (!retried && conversationId && (e?.status === 401 || e?.status === 403 || e?.status === 404)) {
+        setConversationId(null);
+        setGuestToken(null);
+        const res = await aiConversationsApi.create({ channel: 'web' }, null);
+        const data = res?.data ?? res;
+        convId = data?.id ?? data?.conversation_id ?? data?.conversation?.id;
+        if (!convId) throw e;
+        activeGuestToken = !isAuthenticated && data?.guest_token ? data.guest_token : null;
+        if (activeGuestToken) setGuestToken(activeGuestToken);
+        setConversationId(convId);
+        if (imgs.length > 0) {
+          const formData = new FormData();
+          formData.append('text', q || 'Find similar products in the store based on this image.');
+          formData.append('client_message_id', genClientMessageId());
+          imgs.forEach((img, idx) => {
+            if (img.blob) formData.append('images[]', img.blob, img.name || `photo-${idx + 1}.jpg`);
+          });
+          sendRes = await aiConversationsApi.sendMessage(convId, formData, activeGuestToken);
+        } else {
+          sendRes = await aiConversationsApi.sendMessage(convId, {
+            text: q,
+            client_message_id: genClientMessageId(),
+          }, activeGuestToken);
         }
-      });
-      await aiConversationsApi.sendMessage(convId, formData);
-    } else {
-      await aiConversationsApi.sendMessage(convId, {
-        text: q,
-        client_message_id: clientMessageId,
-      });
+      } else {
+        throw e;
+      }
     }
-    // Response shape for the assistant's reply is undocumented — re-fetch
-    // the full thread (same "re-fetch after mutation" pattern used for the
-    // cart elsewhere in this app) and poll briefly if it hasn't landed yet.
+    const sendMsg = sendRes?.data ?? sendRes;
+    const sendActions = sendMsg?.metadata?.actions ?? sendMsg?.actions ?? [];
+    if (Array.isArray(sendActions) && sendActions.some(a => a?.type === 'cart_updated') && typeof refreshCart === 'function') {
+      refreshCart();
+    }
+    if (sendMsg && (sendMsg.role === 'assistant' || sendMsg.content || sendMsg.text)) {
+      setMsgs(m => [...m, normalizeAiMessage(sendMsg)]);
+      return;
+    }
     for (let attempt = 0; attempt < 8; attempt++) {
-      const res = await aiConversationsApi.messages(convId);
+      const res = await aiConversationsApi.messages(convId, activeGuestToken);
       const list = Array.isArray(res) ? res : (res?.data?.items ?? res?.items ?? res?.data ?? []);
       const normalized = (Array.isArray(list) ? list : []).map(normalizeAiMessage);
       const freshAssistant = normalized.slice(priorCount).filter(m => m.role === 'assistant');
@@ -180,15 +254,6 @@ export function EloAI() {
     setMsgs(m => [...m, { role: 'assistant', text: "Still working on that — feel free to keep browsing, I'll have an answer shortly." }]);
   };
 
-  const sendGuestFallback = async (q, imgs) => {
-    await new Promise(r => setTimeout(r, 700));
-    const picks = (imgs.length ? PRODUCTS.filter(p => p.bestseller) : PRODUCTS.filter(p => p.off > 0)).slice(0, 3);
-    const reply = imgs.length
-      ? "I found products similar to your photo. Here are the closest matches in our store:"
-      : "I'd love to help! Here are a few popular picks you might like:";
-    setMsgs(m => [...m, { role: 'assistant', text: reply, products: picks.map(p => p.id) }]);
-  };
-
   const send = async (text) => {
     const q = (text != null ? text : input).trim();
     const imgs = pending;
@@ -197,8 +262,7 @@ export function EloAI() {
     setMsgs(m => [...m, { role: 'user', text: q, images: imgs.map(i => i.src) }]);
     setBusy(true);
     try {
-      if (isAuthenticated) await sendReal(q, imgs);
-      else await sendGuestFallback(q, imgs);
+      await sendReal(q, imgs);
     } catch (e) {
       setMsgs(m => [...m, { role: 'assistant', text: "Sorry, I had trouble responding just then. Please try again in a moment." }]);
     } finally {
@@ -207,7 +271,7 @@ export function EloAI() {
   };
 
   const handoff = async () => {
-    if (!conversationId) return;
+    if (!conversationId || !isAuthenticated) return;
     try {
       await aiConversationsApi.handoff(conversationId, 'Customer requested human support');
       setMsgs(m => [...m, { role: 'assistant', text: "You've been connected to our support team — they'll follow up with you shortly." }]);
@@ -217,8 +281,9 @@ export function EloAI() {
   };
 
   const clearChat = async () => {
-    if (conversationId) { try { await aiConversationsApi.remove(conversationId); } catch (e) {} }
+    if (conversationId) { try { await aiConversationsApi.remove(conversationId, isAuthenticated ? null : guestToken); } catch (e) {} }
     setConversationId(null);
+    setGuestToken(null);
     setMsgs([{ role: 'assistant', text: GREETING }]);
     setPending([]); setErr('');
     try { sessionStorage.removeItem(ELO_STORAGE_KEY); } catch (e) {}
@@ -244,7 +309,7 @@ export function EloAI() {
               <b>Shop with Elo</b>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              {conversationId && <button className="lucy-head-btn" onClick={handoff} aria-label="Talk to a human" title="Talk to a human"><Icon name="headset" size={18} /></button>}
+              {conversationId && isAuthenticated && <button className="lucy-head-btn" onClick={handoff} aria-label="Talk to a human" title="Talk to a human"><Icon name="headset" size={18} /></button>}
               <button className="lucy-head-btn lucy-expand-btn" onClick={() => setExpanded(e => !e)} aria-label={expanded ? 'Collapse Elo' : 'Expand Elo'} title={expanded ? 'Collapse' : 'Expand'}><Icon name={expanded ? 'minimize' : 'maximize'} size={17} /></button>
               <button className="lucy-head-btn" onClick={() => setOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button>
             </div>
@@ -252,7 +317,7 @@ export function EloAI() {
 
           <div className="lucy-body" ref={bodyRef}>
             {msgs.map((m, i) => (
-              <div key={i} className={'lucy-msg ' + m.role}>
+              <div key={i} className={'lucy-msg ' + m.role + (m.products?.length ? ' has-cards' : '')}>
                 {m.role === 'assistant' && <span className="lucy-msg-av"><span className="lucy-av-text sm">Elo</span></span>}
                 {m.role === 'user' && <span className="lucy-msg-av user"><Icon name="user" size={14} /></span>}
                 <div className="lucy-bubble">
@@ -264,37 +329,48 @@ export function EloAI() {
                   {m.text && <span>{m.text}</span>}
                   {m.products && m.products.length > 0 && (
                     <div className="lucy-cards">
-                      {m.products.map(pid => {
-                        const p = byId(pid);
+                      {m.products.map(item => {
+                        const p = typeof item === 'object' ? (byId(item.id) || item) : byId(item);
                         if (!p) return null;
                         const faved = wish.includes(p.id);
                         const openProduct = () => { go('product', p.slug || p.id); setOpen(false); };
+                        const thumbSrc = REAL_IMG[p.id] || p.image || p.images?.[0];
                         return (
-                          <div className="lucy-card" key={pid} onClick={openProduct} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProduct(); } }}>
-                            <div className="lucy-card-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></div>
-                            <div className="lucy-card-info">
-                              <b>{p.name}</b>
-                              <span className="lucy-card-price">{naira(p.price)}</span>
+                          <div className="lucy-card" key={p.id} onClick={openProduct} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProduct(); } }}>
+                            <div className="lucy-card-thumb">
+                              <Thumb product={p} src={thumbSrc} />
+                              {p.off > 0 && <span className="lucy-card-badge">-{p.off}%</span>}
                             </div>
-                            <div className="lucy-card-actions">
-                              <button
-                                type="button"
-                                className="lucy-card-icon primary"
-                                title="Add to cart"
-                                aria-label="Add to cart"
-                                onClick={e => { e.stopPropagation(); addToCart(p); }}
-                              >
-                                <Icon name="cart" size={16} />
-                              </button>
-                              <button
-                                type="button"
-                                className={'lucy-card-icon fav' + (faved ? ' on' : '')}
-                                title={faved ? 'Remove from favourites' : 'Add to favourites'}
-                                aria-label={faved ? 'Remove from favourites' : 'Add to favourites'}
-                                onClick={e => { e.stopPropagation(); toggleWish(p.id); }}
-                              >
-                                <Icon name="heart" size={16} fill={faved ? 'currentColor' : 'none'} />
-                              </button>
+                            <div className="lucy-card-main">
+                              <div className="lucy-card-info">
+                                {p.brand && <span className="lucy-card-brand">{p.brand}</span>}
+                                <b>{p.name}</b>
+                                <div className="lucy-card-price-row">
+                                  <span className="lucy-card-price">{naira(p.price)}</span>
+                                  {p.oldPrice > p.price && <span className="lucy-card-old">{naira(p.oldPrice)}</span>}
+                                </div>
+                              </div>
+                              <div className="lucy-card-actions">
+                                <button
+                                  type="button"
+                                  className="lucy-card-icon primary"
+                                  title="Add to cart"
+                                  aria-label="Add to cart"
+                                  onClick={e => { e.stopPropagation(); addToCart(p); }}
+                                >
+                                  <Icon name="cart" size={15} />
+                                  <span>Add</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={'lucy-card-icon fav' + (faved ? ' on' : '')}
+                                  title={faved ? 'Remove from favourites' : 'Add to favourites'}
+                                  aria-label={faved ? 'Remove from favourites' : 'Add to favourites'}
+                                  onClick={e => { e.stopPropagation(); toggleWish(p.id); }}
+                                >
+                                  <Icon name="heart" size={15} fill={faved ? 'currentColor' : 'none'} />
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );

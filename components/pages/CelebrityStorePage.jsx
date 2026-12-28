@@ -17,9 +17,9 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, EmptyState, ProductCard, Skel, SkeletonLines, ProductGridSkeleton } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { FilterPanel, ListCard, pagerList, priceSort } from '@/components/pages/ShopPage';
-import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
+import { StoreChatThread } from '@/components/microstore/Chat';
 import { celebrityStoresApi } from '@/lib/api/endpoints';
-import { messageFrom } from '@/lib/api/errors';
+import { rememberStoreSource, storeAttributionSession } from '@/lib/storeAttribution';
 import { byId } from '@/lib/data';
 // The chat modal below borrows Admin/dashboard's .adm-modal/.adm-drawer-*
 // chrome, but this page isn't wrapped by a dashboard layout that would load
@@ -38,73 +38,32 @@ const toWaNumber = (raw) => {
   return d.startsWith('0') ? '234' + d.slice(1) : d;
 };
 
-export function CelebrityStorePage({ slug }) {
+export function CelebrityStorePage({ slug, initialStore }) {
   const { go, toast, user, isAuthenticated } = useStore();
-  const [store, setStore] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [fallbackStore, setFallbackStore] = useState(null);
+  const store = initialStore ?? fallbackStore;
+  const [loading, setLoading] = useState(!initialStore);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatLoading, setChatLoading] = useState(false);
-  const [chatConv, setChatConv] = useState(null);
-  const [chatMessages, setChatMessages] = useState([]);
-  const [chatSending, setChatSending] = useState(false);
 
-  const openChat = async () => {
+  const openChat = () => {
     if (!isAuthenticated) { toast('Sign in to chat with this store'); go('auth', 'signin'); return; }
     setChatOpen(true);
-    if (chatConv) return; // already loaded this visit
-    setChatLoading(true);
-    try {
-      const res = await celebrityStoresApi.getChat(slug);
-      const conv = res?.conversation || res;
-      setChatConv(conv);
-      setChatMessages(pickMsgList(conv).map((m) => normalizeChatMessage(m, user?.id)));
-    } catch (e) {
-      toast(messageFrom(e, 'Could not open chat'));
-      setChatOpen(false);
-    } finally {
-      setChatLoading(false);
-    }
   };
 
-  const sendChat = async (text) => {
-    setChatSending(true);
-    const optimistic = { id: `opt-${Date.now()}`, text, mine: true, date: new Date().toISOString() };
-    setChatMessages((m) => [...m, optimistic]);
-    try {
-      await celebrityStoresApi.sendChatMessage(slug, { body: text });
-    } catch (e) {
-      toast(messageFrom(e, 'Message failed to send'));
-      setChatMessages((m) => m.filter((x) => x.id !== optimistic.id));
-    } finally {
-      setChatSending(false);
-    }
+  const trackProduct = (productId) => {
+    rememberStoreSource(slug, productId);
+    celebrityStoresApi.trackClick(slug, { product_id: productId, session_id: storeAttributionSession(true) }).catch(() => {});
   };
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || initialStore) return;
     let active = true;
-    setLoading(true);
-    setNotFound(false);
-    Promise.all([
-      celebrityStoresApi.get(slug),
-      celebrityStoresApi.products(slug, { per_page: 100 }).catch(() => null),
-    ]).then(([storeRes, productsRes]) => {
-      if (!active) return;
-      const s = storeRes?.celebrity_store || storeRes;
-      if (!s) { setNotFound(true); setLoading(false); return; }
-      const curated = Array.isArray(productsRes) ? productsRes
-        : Array.isArray(productsRes?.items) ? productsRes.items
-        : Array.isArray(productsRes?.data) ? productsRes.data
-        : [];
-      setStore({ ...s, _curated: curated });
-      setLoading(false);
-    }).catch(() => {
-      if (active) { setNotFound(true); setLoading(false); }
-    });
-    celebrityStoresApi.trackClick(slug, { source: 'storefront' }).catch(() => {});
+    celebrityStoresApi.get(slug)
+      .then((result) => { if (active) setFallbackStore(result?.celebrity_store || result); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [slug]);
+  }, [slug, initialStore]);
 
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('all');
@@ -119,7 +78,7 @@ export function CelebrityStorePage({ slug }) {
   // falls back to the API's own embedded `.product` object if a curated id
   // isn't in the currently-loaded catalog page.
   const products = useMemo(() => {
-    const curated = store?._curated || [];
+    const curated = store?.curated_products || [];
     return curated
       .map((item) => {
         const pid = item.product_id ?? item.id ?? item.product?.id;
@@ -129,9 +88,15 @@ export function CelebrityStorePage({ slug }) {
         if (!p) return null;
         return {
           id: p.id ?? pid, name: p.name || `Product #${pid}`, brand: p.brand || '',
-          price: Number(p.price || 0), was: p.was ? Number(p.was) : undefined,
-          off: Number(p.off || 0), rating: Number(p.rating || 0), reviews: Number(p.reviews || 0),
-          badges: p.badges || [], category: p.category, slug: p.slug, stock: p.stock ?? 1,
+          price: Number(p.price || 0), was: Number(p.compare_at_price) || 0,
+          off: Number(p.discount_percentage) || 0,
+          discountActive: Boolean(p.discount_active),
+          discountEndsAt: p.discount_ends_at || null,
+          rating: Number(p.average_rating) || 0, reviews: Number(p.review_count) || 0,
+          images: (p.images || []).map((image) => typeof image === 'string' ? image : image?.url || image?.path).filter(Boolean),
+          variantsCount: Number(p.variants_count) || 0,
+          badges: Number(p.stock) > 0 ? [] : ['out-of-stock'],
+          category: p.category?.slug, slug: p.slug, stock: Number(p.stock) || 0,
         };
       })
       .filter(Boolean);
@@ -182,7 +147,7 @@ export function CelebrityStorePage({ slug }) {
     );
   }
 
-  if (notFound || !store) {
+  if (!store) {
     return (
       <div className="page page-fade"><div className="wrap">
         <EmptyState icon="store" title="Store not found" body="This Celebrity Store doesn’t exist or may have been removed." action="Explore Celebrity Stores" onAction={() => go('celebrityStores')} />
@@ -283,9 +248,9 @@ export function CelebrityStorePage({ slug }) {
               {shown.length === 0 ? (
                 <EmptyState icon="search" title={products.length === 0 ? 'No products curated yet' : 'No products match your filters'} body={products.length === 0 ? 'This Celebrity Store hasn’t added any products yet.' : 'Try a different search or widen your filters.'} action={(q || cat !== 'all' || activeCount > 0) ? 'Clear filters' : undefined} onAction={() => { setQ(''); setCat('all'); clearAll(); }} />
               ) : view === 'grid' ? (
-                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} onOpen={trackProduct} />)}</div>
               ) : (
-                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} />)}</div>
+                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} onOpen={trackProduct} />)}</div>
               )}
 
               {pages > 1 && (
@@ -314,21 +279,13 @@ export function CelebrityStorePage({ slug }) {
         </div>
       </section>
 
-      {chatOpen && (
+      {chatOpen && isAuthenticated && (
         <>
           <div className="adm-drawer-scrim" onClick={() => setChatOpen(false)} />
           <div className="adm-modal" role="dialog" aria-label={`Chat with ${name}`} style={{ height: 520, display: 'flex', flexDirection: 'column' }}>
             <div className="adm-drawer-h"><h3>Chat with {name}</h3><button className="adm-icon-btn" onClick={() => setChatOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button></div>
             <div className="adm-drawer-body" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-              {chatLoading ? (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10, padding: 16 }}>
-                  <Skel width="60%" height={34} radius={14} style={{ alignSelf: 'flex-start' }} />
-                  <Skel width="45%" height={34} radius={14} style={{ alignSelf: 'flex-end' }} />
-                  <Skel width="55%" height={34} radius={14} style={{ alignSelf: 'flex-start' }} />
-                </div>
-              ) : (
-                <ChatThread messages={chatMessages} onSend={sendChat} sending={chatSending} placeholder={`Message ${name}…`} />
-              )}
+              <StoreChatThread key={slug + ":" + user?.id} api={celebrityStoresApi} target={slug} userId={user?.id} toast={toast} placeholder={`Message ${name}…`} />
             </div>
           </div>
         </>

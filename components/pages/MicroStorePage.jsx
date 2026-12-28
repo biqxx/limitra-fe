@@ -1,25 +1,13 @@
 'use client';
-/* LIMITRA, MicroStore storefront — a single MicroStore Partner's shop page.
-   Wired to the real backend: microstoresApi.get(slug) for the store profile,
-   microstoresApi.products(slug) for its curated catalog. Curated items only
-   carry a product_id (+ curator note/featured flag) — each is resolved
-   against the already-loaded global PRODUCTS catalog (byId) to get the full
-   normalized shape ProductCard/ListCard expect (price, rating, badges, etc.),
-   same as every other product grid in the app, instead of a cut-down demo
-   shape. Follow has no backend yet (no follow endpoint for MicroStores) so
-   it stays an honest placeholder. "Chat with Store" opens a real in-app
-   conversation (GET/POST /microstores/{slug}/chat) now that it exists —
-   still falls back to the owner's WhatsApp/email as a secondary link when
-   the store happens to expose one (undocumented field, unconfirmed name). */
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, EmptyState, ProductCard, Skel, SkeletonLines, ProductGridSkeleton } from '@/components/ui/Shared';
 import { Dropdown } from '@/components/forms/Shared';
 import { FilterPanel, ListCard, pagerList, priceSort } from '@/components/pages/ShopPage';
-import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
+import { StoreChatThread } from '@/components/microstore/Chat';
 import { microstoresApi } from '@/lib/api/endpoints';
-import { messageFrom } from '@/lib/api/errors';
+import { rememberStoreSource, storeAttributionSession } from '@/lib/storeAttribution';
 import { byId } from '@/lib/data';
 // The chat modal below borrows Admin/dashboard's .adm-modal/.adm-drawer-*
 // chrome, but this page isn't wrapped by a dashboard layout that would load
@@ -27,7 +15,7 @@ import { byId } from '@/lib/data';
 import '@/styles/admin.css';
 
 const SORTS = [['relevance', 'Most relevant'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['rating', 'Top rated'], ['new', 'Newest']];
-const PER_PAGE = 10;
+const PER_PAGE = 30;
 
 const EMPTY_FILTERS = { maxPrice: null, brands: [], minRating: 0, onSale: false, inStock: false };
 
@@ -38,73 +26,32 @@ const toWaNumber = (raw) => {
   return d.startsWith('0') ? '234' + d.slice(1) : d;
 };
 
-export function MicroStorePage({ slug }) {
+export function MicroStorePage({ slug, initialStore }) {
   const { go, toast, user, isAuthenticated } = useStore();
-  const [store, setStore] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [fallbackStore, setFallbackStore] = useState(null);
+  const store = initialStore ?? fallbackStore;
+  const [loading, setLoading] = useState(!initialStore);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatLoading, setChatLoading] = useState(false);
-  const [chatConv, setChatConv] = useState(null);
-  const [chatMessages, setChatMessages] = useState([]);
-  const [chatSending, setChatSending] = useState(false);
 
-  const openChat = async () => {
+  const openChat = () => {
     if (!isAuthenticated) { toast('Sign in to chat with this store'); go('auth', 'signin'); return; }
     setChatOpen(true);
-    if (chatConv) return; // already loaded this visit
-    setChatLoading(true);
-    try {
-      const res = await microstoresApi.getChat(slug);
-      const conv = res?.conversation || res;
-      setChatConv(conv);
-      setChatMessages(pickMsgList(conv).map((m) => normalizeChatMessage(m, user?.id)));
-    } catch (e) {
-      toast(messageFrom(e, 'Could not open chat'));
-      setChatOpen(false);
-    } finally {
-      setChatLoading(false);
-    }
   };
 
-  const sendChat = async (text) => {
-    setChatSending(true);
-    const optimistic = { id: `opt-${Date.now()}`, text, mine: true, date: new Date().toISOString() };
-    setChatMessages((m) => [...m, optimistic]);
-    try {
-      await microstoresApi.sendChatMessage(slug, { body: text });
-    } catch (e) {
-      toast(messageFrom(e, 'Message failed to send'));
-      setChatMessages((m) => m.filter((x) => x.id !== optimistic.id));
-    } finally {
-      setChatSending(false);
-    }
+  const trackProduct = (productId) => {
+    rememberStoreSource(slug, productId);
+    microstoresApi.trackClick(slug, { product_id: productId, session_id: storeAttributionSession(true) }).catch(() => {});
   };
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || initialStore) return;
     let active = true;
-    setLoading(true);
-    setNotFound(false);
-    Promise.all([
-      microstoresApi.get(slug),
-      microstoresApi.products(slug, { per_page: 100 }).catch(() => null),
-    ]).then(([storeRes, productsRes]) => {
-      if (!active) return;
-      const s = storeRes?.microstore || storeRes;
-      if (!s) { setNotFound(true); setLoading(false); return; }
-      const curated = Array.isArray(productsRes) ? productsRes
-        : Array.isArray(productsRes?.items) ? productsRes.items
-        : Array.isArray(productsRes?.data) ? productsRes.data
-        : [];
-      setStore({ ...s, _curated: curated });
-      setLoading(false);
-    }).catch(() => {
-      if (active) { setNotFound(true); setLoading(false); }
-    });
-    microstoresApi.trackClick(slug, { source: 'storefront' }).catch(() => {});
+    microstoresApi.get(slug)
+      .then((result) => { if (active) setFallbackStore(result?.microstore || result); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [slug]);
+  }, [slug, initialStore]);
 
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('all');
@@ -114,12 +61,9 @@ export function MicroStorePage({ slug }) {
   const [page, setPage] = useState(1);
   const [drawer, setDrawer] = useState(false);
 
-  // Resolve each curated item (product_id + curator_note/is_featured) against
-  // the already-loaded global catalog to get a full, normalized product —
-  // falls back to the API's own embedded `.product` object if a curated id
-  // isn't in the currently-loaded catalog page.
+  // The storefront response includes curated products with photos and prices.
   const products = useMemo(() => {
-    const curated = store?._curated || [];
+    const curated = store?.curated_products || [];
     return curated
       .map((item) => {
         const pid = item.product_id ?? item.id ?? item.product?.id;
@@ -129,9 +73,15 @@ export function MicroStorePage({ slug }) {
         if (!p) return null;
         return {
           id: p.id ?? pid, name: p.name || `Product #${pid}`, brand: p.brand || '',
-          price: Number(p.price || 0), was: p.was ? Number(p.was) : undefined,
-          off: Number(p.off || 0), rating: Number(p.rating || 0), reviews: Number(p.reviews || 0),
-          badges: p.badges || [], category: p.category, slug: p.slug, stock: p.stock ?? 1,
+          price: Number(p.price || 0), was: Number(p.compare_at_price) || 0,
+          off: Number(p.discount_percentage) || 0,
+          discountActive: Boolean(p.discount_active),
+          discountEndsAt: p.discount_ends_at || null,
+          rating: Number(p.average_rating) || 0, reviews: Number(p.review_count) || 0,
+          images: (p.images || []).map((image) => typeof image === 'string' ? image : image?.url || image?.path).filter(Boolean),
+          variantsCount: Number(p.variants_count) || 0,
+          badges: Number(p.stock) > 0 ? [] : ['out-of-stock'],
+          category: p.category?.slug, slug: p.slug, stock: Number(p.stock) || 0,
         };
       })
       .filter(Boolean);
@@ -161,7 +111,7 @@ export function MicroStorePage({ slug }) {
   const activeCount = f.brands.length + (f.onSale ? 1 : 0) + (f.inStock ? 1 : 0) + (f.minRating ? 1 : 0) + (f.maxPrice != null ? 1 : 0);
   const clearAll = () => setF(EMPTY_FILTERS);
 
-  if (loading) {
+  if (loading && !store) {
     return (
       <div className="page page-fade">
         <section className="sec" style={{ paddingTop: 8, paddingBottom: 0 }}>
@@ -182,7 +132,7 @@ export function MicroStorePage({ slug }) {
     );
   }
 
-  if (notFound || !store) {
+  if (!store) {
     return (
       <div className="page page-fade"><div className="wrap">
         <EmptyState icon="store" title="Store not found" body="This MicroStore doesn’t exist or may have been removed." action="Explore MicroStores" onAction={() => go('microstoresExplore')} />
@@ -283,9 +233,9 @@ export function MicroStorePage({ slug }) {
               {shown.length === 0 ? (
                 <EmptyState icon="search" title={products.length === 0 ? 'No products curated yet' : 'No products match your filters'} body={products.length === 0 ? 'This MicroStore hasn’t added any products yet.' : 'Try a different search or widen your filters.'} action={(q || cat !== 'all' || activeCount > 0) ? 'Clear filters' : undefined} onAction={() => { setQ(''); setCat('all'); clearAll(); }} />
               ) : view === 'grid' ? (
-                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} onOpen={trackProduct} onAdd={trackProduct} />)}</div>
               ) : (
-                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} />)}</div>
+                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} onOpen={trackProduct} onAdd={trackProduct} />)}</div>
               )}
 
               {pages > 1 && (
@@ -314,21 +264,13 @@ export function MicroStorePage({ slug }) {
         </div>
       </section>
 
-      {chatOpen && (
+      {chatOpen && isAuthenticated && (
         <>
           <div className="adm-drawer-scrim" onClick={() => setChatOpen(false)} />
           <div className="adm-modal" role="dialog" aria-label={`Chat with ${name}`} style={{ height: 520, display: 'flex', flexDirection: 'column' }}>
             <div className="adm-drawer-h"><h3>Chat with {name}</h3><button className="adm-icon-btn" onClick={() => setChatOpen(false)} aria-label="Close"><Icon name="close" size={20} /></button></div>
             <div className="adm-drawer-body" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-              {chatLoading ? (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10, padding: 16 }}>
-                  <Skel width="60%" height={34} radius={14} style={{ alignSelf: 'flex-start' }} />
-                  <Skel width="45%" height={34} radius={14} style={{ alignSelf: 'flex-end' }} />
-                  <Skel width="55%" height={34} radius={14} style={{ alignSelf: 'flex-start' }} />
-                </div>
-              ) : (
-                <ChatThread messages={chatMessages} onSend={sendChat} sending={chatSending} placeholder={`Message ${name}…`} />
-              )}
+              <StoreChatThread key={slug + ":" + user?.id} api={microstoresApi} target={slug} userId={user?.id} toast={toast} placeholder={`Message ${name}…`} />
             </div>
           </div>
         </>

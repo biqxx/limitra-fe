@@ -1,11 +1,13 @@
 'use client';
 /* LIMITRA, Video content system: hub, featured, reels feed, player, product videos — ported from legacy/videos.jsx */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useState, useEffect, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';
 import { naira, byId } from '@/lib/data';
+import { videosApi } from '@/lib/api/endpoints';
 import { trackShare } from '@/components/share/Share';
 
 /* ---- video catalog (poster images reuse existing assets; no real mp4 needed) ----
@@ -28,21 +30,109 @@ export const VIDEOS = [
   { id: 'v9', title: 'Flash Sale, Don’t Miss Out', desc: 'Up to 40% off this week only.', cat: 'Promo', dur: '0:30', views: 71200, likes: 6240, vertical: true, products: [] },
 ];
 
-const VID_CATS = ['All', 'Demos', 'Unboxing', 'Reviews', 'How-to', 'Lookbook', 'Brand', 'Promo'];
 export const fmtViews = (n) => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'K' : '' + n;
+export const fmtDuration = (secs) => {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+};
 
-/* ---- simulated player: poster + animated progress (no real media files) ---- */
+export function normalizeVideo(v) {
+  if (!v || typeof v !== 'object') return null;
+  const durSecs = Number(v.duration_seconds ?? 0);
+  const rawProds = Array.isArray(v.tagged_product_ids)
+    ? v.tagged_product_ids
+    : Array.isArray(v.product_ids)
+      ? v.product_ids
+      : Array.isArray(v.products)
+        ? v.products.map(p => (p && typeof p === 'object' ? p.id : p))
+        : [];
+  const url = String(v.url || v.video_url || '');
+  const poster = String(v.thumbnail_url || v.poster_url || v.poster || VID_POSTER[v.id] || '');
+  return {
+    id: v.id,
+    slug: v.slug || '',
+    title: v.title || 'Untitled video',
+    desc: v.description || v.desc || '',
+    cat: v.category || v.cat || 'Demos',
+    url,
+    poster,
+    duration_seconds: durSecs,
+    dur: v.dur || fmtDuration(durSecs),
+    views: Number(v.views_count ?? v.views ?? 0),
+    likes: Number(v.likes_count ?? v.likes ?? 0),
+    shares: Number(v.shares_count ?? v.shares ?? 0),
+    is_featured: Boolean(v.is_featured),
+    status: v.status || 'published',
+    vertical: Boolean(v.vertical),
+    products: rawProds.filter(x => x != null && x !== ''),
+  };
+}
+
+function sendVideoEvent(videoId, eventType, durationWatched) {
+  if (typeof videoId !== 'number') return;
+  videosApi.event(videoId, {
+    event_type: eventType,
+    ...(durationWatched != null ? { duration_watched: Math.max(0, Math.round(durationWatched)) } : {}),
+  }).catch(() => {});
+}
+
+function VideoThumbMedia({ video, className }) {
+  const poster = video?.poster || VID_POSTER[video?.id];
+  if (poster) {
+    return <img src={poster} alt={video?.title || ''} className={className} />;
+  }
+  if (video?.url) {
+    return <video src={video.url} muted playsInline preload="metadata" className={className} style={{ objectFit: 'cover', width: '100%', height: '100%' }} />;
+  }
+  return <img src="/assets/img/hero-fashion.jpg" alt={video?.title || ''} className={className} />;
+}
+
+/* ---- video player: real <video> when url exists, simulated poster fallback for legacy mocks ---- */
 export function VideoStage({ video, vertical, autoplay }) {
   const [playing, setPlaying] = useState(!!autoplay);
   const [progress, setProgress] = useState(0);
+  const trackedPlayRef = useRef(false);
+
   useEffect(() => {
-    if (!playing) return;
+    trackedPlayRef.current = false;
+  }, [video?.id]);
+
+  useEffect(() => {
+    if (video?.url || !playing) return;
     const id = setInterval(() => setProgress(p => (p >= 100 ? 0 : p + 0.6)), 80);
     return () => clearInterval(id);
-  }, [playing]);
+  }, [playing, video?.url]);
+
+  if (video?.url) {
+    return (
+      <div className={'vstage' + (vertical ? ' vertical' : '')} style={{ background: '#070c18' }}>
+        <video
+          key={video.url}
+          src={video.url}
+          poster={video.poster || VID_POSTER[video.id] || undefined}
+          controls
+          playsInline
+          autoPlay={!!autoplay}
+          loop={!!vertical}
+          muted={!!(vertical && autoplay)}
+          onPlay={() => {
+            if (!trackedPlayRef.current) {
+              trackedPlayRef.current = true;
+              sendVideoEvent(video.id, 'play');
+            }
+          }}
+          onEnded={(e) => sendVideoEvent(video.id, 'complete', e.currentTarget?.duration)}
+          style={{ width: '100%', height: '100%', objectFit: vertical ? 'cover' : 'contain', display: 'block' }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className={'vstage' + (vertical ? ' vertical' : '')} onClick={() => setPlaying(p => !p)}>
-      <img src={VID_POSTER[video.id]} alt={video.title} className={'vstage-poster' + (playing ? ' playing' : '')} />
+      <VideoThumbMedia video={video} className={'vstage-poster' + (playing ? ' playing' : '')} />
       <div className="vstage-scrim" />
       {!playing && <button className="vstage-play" aria-label="Play"><Icon name="play" size={30} fill="currentColor" /></button>}
       {playing && <span className="vstage-live"><Icon name="pause" size={13} fill="currentColor" /> Playing</span>}
@@ -70,7 +160,7 @@ function VideoProductTags({ ids, onShop }) {
 }
 
 /* ---- lightbox player for hub/featured ---- */
-export function VideoModal({ video, onClose }) {
+export function VideoModal({ video, onClose, autoplay }) {
   const { go } = useStore();
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose(); };
@@ -81,7 +171,7 @@ export function VideoModal({ video, onClose }) {
     <div className="vmodal-overlay" onMouseDown={onClose}>
       <div className="vmodal" onMouseDown={e => e.stopPropagation()}>
         <button className="vmodal-x" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
-        <VideoStage video={video} />
+        <VideoStage video={video} autoplay={autoplay} />
         <div className="vmodal-info">
           <span className="vcat-pill">{video.cat}</span>
           <h3>{video.title}</h3>
@@ -99,7 +189,7 @@ export function VideoModal({ video, onClose }) {
 
 function VideoShare({ video, compact }) {
   const { toast } = useStore();
-  const url = typeof window !== 'undefined' ? `${window.location.origin}/videos/${video.id}` : `https://limitra.ng/videos/${video.id}`;
+  const url = typeof window !== 'undefined' ? `${window.location.origin}/videos/${video.id}` : `https://limitra.com.ng/videos/${video.id}`;
   const msg = `Watch "${video.title}" on Limitra, ${url}`;
   const enc = encodeURIComponent;
   const opts = [
@@ -112,11 +202,11 @@ function VideoShare({ video, compact }) {
   return (
     <div className="vshare">
       {opts.map(([k, label, href, copyFirst]) => (
-        <button key={k} className={'vshare-btn ' + k} title={'Share on ' + label} onClick={async () => { if (copyFirst) { try { await navigator.clipboard.writeText(url); toast('Link copied, paste it in ' + label); } catch (e) {} } window.open(href, '_blank', 'noopener'); trackShare(video.id, k, 'video-share'); }}>
+        <button key={k} className={'vshare-btn ' + k} title={'Share on ' + label} onClick={async () => { if (copyFirst) { try { await navigator.clipboard.writeText(url); toast('Link copied, paste it in ' + label); } catch (e) {} } window.open(href, '_blank', 'noopener'); trackShare(video.id, k, 'video-share'); sendVideoEvent(video.id, 'share'); }}>
           <SocialMark name={label === 'X' ? 'X' : label} size={16} />
         </button>
       ))}
-      <button className="vshare-btn copy" title="Copy link" onClick={async () => { try { await navigator.clipboard.writeText(url); } catch (e) {} toast('Video link copied'); }}><Icon name="copy" size={16} /></button>
+      <button className="vshare-btn copy" title="Copy link" onClick={async () => { try { await navigator.clipboard.writeText(url); } catch (e) {} sendVideoEvent(video.id, 'share'); toast('Video link copied'); }}><Icon name="copy" size={16} /></button>
     </div>
   );
 }
@@ -126,7 +216,7 @@ function VideoCard({ video, onOpen }) {
   return (
     <button className="vcard" onClick={() => onOpen(video)}>
       <div className="vcard-thumb">
-        <img src={VID_POSTER[video.id]} alt={video.title} />
+        <VideoThumbMedia video={video} />
         <span className="vcard-play"><Icon name="play" size={20} fill="currentColor" /></span>
         <span className="vcard-dur">{video.dur}</span>
         {video.products.length > 0 && <span className="vcard-shop"><Icon name="bag" size={11} /> Shoppable</span>}
@@ -170,8 +260,10 @@ function Reel({ video, liked, onLike }) {
   );
 }
 
-export function ReelsFeed({ onClose, startId }) {
-  const reels = VIDEOS.filter(v => v.vertical);
+export function ReelsFeed({ onClose, startId, videos }) {
+  const source = Array.isArray(videos) && videos.length ? videos : VIDEOS;
+  const verticalList = source.filter(v => v.vertical);
+  const reels = verticalList.length ? verticalList : source;
   const [liked, setLiked] = useState({});
   const scrollRef = useRef(null);
   useEffect(() => {
@@ -184,13 +276,20 @@ export function ReelsFeed({ onClose, startId }) {
       if (i > 0) el.scrollTop = el.clientHeight * i;
     }
     return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
-  }, [onClose]);
+  }, [onClose, reels, startId]);
+  const toggleLike = (id) => {
+    setLiked(l => {
+      const next = !l[id];
+      if (next) sendVideoEvent(id, 'like');
+      return { ...l, [id]: next };
+    });
+  };
   return (
     <div className="reels-overlay">
       <button className="reels-x" onClick={onClose} aria-label="Close"><Icon name="close" size={22} /></button>
       <div className="reels-scroll" ref={scrollRef}>
         {reels.map(v => (
-          <Reel key={v.id} video={v} liked={!!liked[v.id]} onLike={(id) => setLiked(l => ({ ...l, [id]: !l[id] }))} />
+          <Reel key={v.id} video={v} liked={!!liked[v.id]} onLike={toggleLike} />
         ))}
       </div>
     </div>
@@ -199,35 +298,88 @@ export function ReelsFeed({ onClose, startId }) {
 
 /* ---- Videos hub page ---- */
 export function VideosPage() {
+  const copy = usePageCopy('videos');
+  const [videos, setVideos] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [cat, setCat] = useState('All');
+  const [categories, setCategories] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [error, setError] = useState(false);
   const [modal, setModal] = useState(null);
   const [reels, setReels] = useState(null);
-  const list = cat === 'All' ? VIDEOS : VIDEOS.filter(v => v.cat === cat);
-  const reelCount = VIDEOS.filter(v => v.vertical).length;
+
+  useEffect(() => {
+    let active = true;
+    videosApi.list({ per_page: 24, page, category: cat === 'All' ? undefined : cat })
+      .then((res) => {
+        if (!active) return;
+        const items = res?.items ?? res?.data?.items ?? res?.data ?? [];
+        const mapped = Array.isArray(items) ? items.map(normalizeVideo).filter(Boolean) : [];
+        setVideos(mapped);
+        setPages(res?.pagination?.last_page ?? 1);
+        setCategories(res?.categories ?? []);
+      })
+      .catch(() => { if (active) setError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [cat, page]);
+
+  const cats = ['All', ...new Set([...categories, ...videos.map(v => v.cat).filter(Boolean)])];
+  const changePage = (value) => { setLoading(true); setError(false); setPage(value); };
+  const reelCount = videos.filter(v => v.vertical).length || videos.length;
   return (
     <div className="page page-fade">
       <section className="vhub-hero">
         <div className="wrap">
-          <span className="badge badge-soft" style={{ marginBottom: 14 }}><Icon name="video" size={14} /> Limitra Videos</span>
-          <h1>See it. Love it. Shop it.</h1>
-          <p className="muted">Product demos, unboxings, reviews and how-to guides, tap any product tag to shop while you watch.</p>
+          <span className="badge badge-soft" style={{ marginBottom: 14 }}><Icon name="video" size={14} />{" " + copy("limitra-videos")}</span>
+          <h1>{copy("see-it-love-it-shop-it")}</h1>
+          <p className="muted">{copy("product-demos-unboxings-reviews-and-how-to")}</p>
           <div className="vhub-cta">
-            <button className="btn btn-primary btn-lg" onClick={() => setReels({ start: null })}><Icon name="play" size={18} fill="currentColor" /> Watch Reels</button>
-            <span className="vhub-reelcount">{reelCount} short videos</span>
+            <button className="btn btn-primary btn-lg" disabled={!videos.length} onClick={() => setReels({ start: null })}><Icon name="play" size={18} fill="currentColor" />{" " + copy("watch-reels")}</button>
+            <span className="vhub-reelcount">{reelCount}{" " + copy("short-videos")}</span>
           </div>
         </div>
       </section>
       <div className="wrap">
         <div className="vcat-tabs">
-          {VID_CATS.map(c => <button key={c} className={'vcat-tab' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>{c}</button>)}
+          {cats.map(c => <button key={c} className={'vcat-tab' + (cat === c ? ' on' : '')} onClick={() => { if (c !== cat) { setCat(c); changePage(1); } }}>{c}</button>)}
         </div>
-        <div className="vgrid">
-          {list.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
-        </div>
+        {loading ? (
+          <div className="page-loader" style={{ minHeight: '35vh' }}><div className="page-loader-spinner" /><span>{copy("loading-videos")}</span></div>
+        ) : error ? (
+          <p role="alert">{copy("videos-could-not-be-loaded-refresh-the")}</p>
+        ) : videos.length === 0 ? (
+          <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>{copy("no-videos-available-yet")}</p>
+        ) : (
+          <div className="vgrid">
+            {videos.map(v => <VideoCard key={v.id} video={v} onOpen={v.vertical ? () => setReels({ start: v.id }) : setModal} />)}
+          </div>
+        )}
+        {pages > 1 && (
+          <nav className="row" style={{ gap: 12, justifyContent: 'center', margin: '20px 0' }} aria-label="Video pages">
+            <button className="btn btn-outline" disabled={loading || page <= 1} onClick={() => changePage(page - 1)}>{copy("previous")}</button>
+            <span>{copy("page") + " "}{page}{" " + copy("of") + " "}{pages}</span>
+            <button className="btn btn-outline" disabled={loading || page >= pages} onClick={() => changePage(page + 1)}>{copy("next")}</button>
+          </nav>
+        )}
       </div>
       {modal && <VideoModal video={modal} onClose={() => setModal(null)} />}
-      {reels && <ReelsFeed startId={reels.start} onClose={() => setReels(null)} />}
+      {reels && <ReelsFeed videos={videos} startId={reels.start} onClose={() => setReels(null)} />}
     </div>
+  );
+}
+
+export function VideoDetail({ record }) {
+  const video = normalizeVideo(record);
+  return (
+    <section className="wrap sec">
+      <h1>{video.title}</h1>
+      <VideoStage video={video} />
+      {video.desc && <p>{video.desc}</p>}
+      <VideoProductTags ids={video.products} />
+      <VideoShare video={video} />
+    </section>
   );
 }
 
@@ -236,16 +388,35 @@ function HighlightCard({ video, onOpen }) {
   const [hover, setHover] = useState(false);
   const [prog, setProg] = useState(0);
   useEffect(() => {
-    if (!hover) return;
+    if (!hover || video.url) return;
     const id = setInterval(() => setProg(p => (p >= 100 ? 0 : p + 1.2)), 80);
     return () => clearInterval(id);
-  }, [hover]);
+  }, [hover, video.url]);
   return (
     <button className={'vhl' + (hover ? ' playing' : '')} onClick={onOpen} onMouseEnter={() => setHover(true)} onMouseLeave={() => { setHover(false); setProg(0); }}>
       <div className="vhl-media">
-        <img src={VID_POSTER[video.id]} alt={video.title} className="vhl-img" />
+        {hover && video.url ? (
+          <video
+            key={video.url}
+            src={video.url}
+            poster={video.poster || undefined}
+            className="vhl-video"
+            autoPlay
+            muted
+            loop
+            playsInline
+            onTimeUpdate={(e) => {
+              const el = e.currentTarget;
+              if (el.duration > 0) setProg((el.currentTime / el.duration) * 100);
+            }}
+          />
+        ) : (
+          <VideoThumbMedia video={video} className="vhl-img" />
+        )}
         <span className="vhl-scrim" />
-        <span className="vhl-play">{hover ? <Icon name="pause" size={16} fill="currentColor" /> : <Icon name="play" size={18} fill="currentColor" />}</span>
+        {!(hover && video.url) && (
+          <span className="vhl-play">{hover ? <Icon name="pause" size={16} fill="currentColor" /> : <Icon name="play" size={18} fill="currentColor" />}</span>
+        )}
         <span className="vcat-pill sm vhl-cat">{video.cat}</span>
         <span className="vcard-dur">{video.dur}</span>
         {hover && <span className="vhl-bar"><span style={{ width: prog + '%' }} /></span>}
@@ -258,37 +429,68 @@ function HighlightCard({ video, onOpen }) {
   );
 }
 
-export function FeaturedVideo() {
+export function FeaturedVideo({ videos }) {
   const { go } = useStore();
   const [modal, setModal] = useState(null);
-  const v = VIDEOS.find(x => x.id === 'v8');
+  const mainVideoRef = useRef(null);
+
+  const list = Array.isArray(videos) ? videos : [];
+  const v = list.find(x => x.is_featured) || list[0];
+
+  useEffect(() => {
+    if (!v?.url || modal || !mainVideoRef.current) return;
+    mainVideoRef.current.muted = true;
+    mainVideoRef.current.play().catch(() => {});
+  }, [v?.url, modal]);
+
+  if (!v) return null;
+  const highlights = list.filter(x => x.id !== v.id).slice(0, 3);
+  const startMainVideo = () => setModal(v);
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
         <div className="fvideo">
-          <div className="fvideo-media" onClick={() => setModal(v)}>
-            <img src={VID_POSTER[v.id]} alt={v.title} />
-            <span className="fvideo-scrim" />
-            <button className="fvideo-play" aria-label="Play video"><Icon name="play" size={34} fill="currentColor" /></button>
+          <div className="fvideo-media" onClick={startMainVideo}>
+            {v.url && !modal ? (
+              <video
+                ref={mainVideoRef}
+                key={v.url}
+                src={v.url}
+                poster={v.poster || undefined}
+                autoPlay
+                muted
+                loop
+                playsInline
+                aria-hidden="true"
+              />
+            ) : (
+              <>
+                <VideoThumbMedia video={v} />
+                <span className="fvideo-scrim" />
+                <button className="fvideo-play" aria-label="Play main video" onClick={(e) => { e.stopPropagation(); startMainVideo(); }}><Icon name="play" size={34} fill="currentColor" /></button>
+              </>
+            )}
             <span className="vcard-dur">{v.dur}</span>
           </div>
           <div className="fvideo-body">
             <span className="eyebrow">Featured · {v.cat}</span>
             <h2>{v.title}</h2>
-            <p className="muted">{v.desc} Get to know the people and promise behind every order.</p>
+            <p className="muted">{v.desc || 'Watch our featured product spotlight and tap through to explore more videos.'}</p>
             <div className="fvideo-actions">
-              <button className="btn btn-primary btn-lg" onClick={() => setModal(v)}><Icon name="play" size={18} fill="currentColor" /> Watch now</button>
+              <button className="btn btn-primary btn-lg" onClick={startMainVideo}><Icon name="play" size={18} fill="currentColor" /> Watch now</button>
               <button className="btn btn-outline btn-lg" onClick={() => go('videos')}>Browse all videos</button>
             </div>
           </div>
         </div>
-        <div className="vhighlights">
-          {VIDEOS.filter(x => x.id !== 'v8').slice(0, 3).map(hv => (
-            <HighlightCard key={hv.id} video={hv} onOpen={() => setModal(hv)} />
-          ))}
-        </div>
+        {highlights.length > 0 && (
+          <div className="vhighlights">
+            {highlights.map(hv => (
+              <HighlightCard key={hv.id} video={hv} onOpen={() => setModal(hv)} />
+            ))}
+          </div>
+        )}
       </div>
-      {modal && <VideoModal video={modal} onClose={() => setModal(null)} />}
+      {modal && <VideoModal video={modal} autoplay onClose={() => setModal(null)} />}
     </section>
   );
 }

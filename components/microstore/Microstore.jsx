@@ -11,16 +11,19 @@
    earnings/withdrawals/transactions) but, like everything else undocumented
    in this app, with no published field names — every normalizer below reads
    defensively and degrades to an empty state rather than fabricating data.
-   Order Status / Top Performing Products on the Overview page still have no
-   dedicated endpoint, so those stay ComingSoon panels. */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, Fragment } from 'react';
+   The overview uses the analytics endpoint for sales and the earnings endpoint for balance. */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter, usePathname } from 'next/navigation';
+import styles from './StoreAppearance.module.css';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi, BarChart } from '@/components/charts/Charts';
 import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, Thumb } from '@/components/ui/Shared';
 import { Pager, usePager, SkeletonRows } from '@/components/admin/AdminShared';
-import { ChatThread, normalizeChatMessage, pickMsgList } from '@/components/microstore/Chat';
+import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
+import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
+import { StoreApplicationResubmission } from '@/components/forms/StoreAudienceFields';
 import { naira, REAL_IMG } from '@/lib/data';
 import { myMicrostoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -36,12 +39,11 @@ const fmtDate = (v) => { if (!v) return '—'; const d = new Date(v); return Num
 
 const MS_ORDER_STATUS_LABEL = { pending_payment: 'Pending payment', confirmed: 'Confirmed', processing: 'Processing', shipped: 'Shipped', in_transit: 'In transit', delivered: 'Delivered', cancelled: 'Cancelled' };
 const MS_ORDER_STATUS_CLS = { delivered: 'ok', cancelled: 'bad', shipped: 'info', in_transit: 'info', processing: 'warn', confirmed: 'warn', pending_payment: 'muted' };
-const MS_STATUS_UPDATE_OPTIONS = ['processing', 'shipped', 'in_transit', 'delivered', 'cancelled'];
 
 export const MS_NAV = [
   ['Overview', [['dashboard', 'Dashboard', 'grid']]],
   ['Sales', [['orders', 'Orders', 'cart'], ['products', 'Products', 'bag'], ['inventory', 'Inventory', 'package'], ['customers', 'Customers', 'user'], ['messages', 'Messages', 'chat']]],
-  ['Growth', [['analytics', 'Analytics', 'spark'], ['promotion', 'Promotion', 'gift'], ['reviews', 'Reviews', 'star']]],
+  ['Growth', [['analytics', 'Analytics', 'spark'], ['reviews', 'Reviews', 'star']]],
   ['Finance', [['earnings', 'Earnings', 'dollar'], ['withdrawals', 'Withdrawals', 'wallet'], ['transactions', 'Transactions', 'list']]],
   ['Store', [['storefront', 'Storefront', 'store'], ['settings', 'Store Settings', 'lock']]],
 ];
@@ -79,7 +81,7 @@ function extractProducts(s, raw) {
       if (Array.isArray(obj?.[key])) return obj[key];
     }
   }
-  return [];
+  return null;
 }
 
 const productKeyOf = (p) => p.product_id ?? p.id;
@@ -89,18 +91,25 @@ export function MicrostoreProvider({ children }) {
   const [store, setStore] = useState(null);
   const [products, setProducts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
+  const refreshId = useRef(0);
 
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     setLoading(true);
     setError('');
+    setAnalyticsError('');
     try {
-      const [storeRes, analyticsRes] = await Promise.all([
-        myMicrostoreApi.get(),
-        myMicrostoreApi.analytics().catch(() => null),
-      ]);
+      myMicrostoreApi.analytics().then((result) => {
+        if (id === refreshId.current) setAnalytics(result?.analytics || result || null);
+      }).catch((error) => {
+        if (id === refreshId.current) setAnalyticsError(messageFrom(error));
+      });
+      const storeRes = await myMicrostoreApi.get();
+      if (id !== refreshId.current) return;
       const s = storeRes?.microstore || storeRes;
       if (!s) {
         setNotFound(true);
@@ -108,23 +117,16 @@ export function MicrostoreProvider({ children }) {
       } else {
         setNotFound(false);
         setStore(s);
-        // Merge rather than replace: if the server's GET omits the relation
-        // (missing ?include, stale read replica, etc.) this must not wipe out
-        // products that were just optimistically added this session.
         const fetched = extractProducts(s, storeRes);
-        setProducts((prev) => {
-          const byKey = new Map(prev.map((p) => [productKeyOf(p), p]));
-          fetched.forEach((p) => byKey.set(productKeyOf(p), p));
-          return Array.from(byKey.values());
-        });
+        if (fetched) setProducts(fetched);
       }
-      setAnalytics(analyticsRes?.analytics || analyticsRes || null);
     } catch (e) {
-      setNotFound(true);
-      setStore(null);
-      setError(messageFrom(e, 'Could not load your MicroStore'));
+      if (id !== refreshId.current) return;
+      setNotFound(e?.status === 404);
+      if (e?.status === 404) setStore(null);
+      else setError(messageFrom(e));
     } finally {
-      setLoading(false);
+      if (id === refreshId.current) setLoading(false);
     }
   }, []);
 
@@ -158,9 +160,13 @@ export function MicrostoreProvider({ children }) {
     setProducts((prev) => prev.filter((p) => productKeyOf(p) !== productId));
   }, []);
 
+  const updateStoreLocal = useCallback((updated) => {
+    setStore((current) => ({ ...current, ...updated }));
+  }, []);
+
   const value = useMemo(
-    () => ({ store, products, analytics, loading, notFound, error, refresh, addProductLocal, updateProductLocal, removeProductLocal }),
-    [store, products, analytics, loading, notFound, error, refresh, addProductLocal, updateProductLocal, removeProductLocal],
+    () => ({ store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
+    [store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
   );
 
   return <MicrostoreCtx.Provider value={value}>{children}</MicrostoreCtx.Provider>;
@@ -233,7 +239,7 @@ export function MicrostoreDashboardFrame({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, isAuthenticated, userResolved } = useStore();
-  const { store, loading, notFound } = useMicrostore();
+  const { store, loading, notFound, error, refresh } = useMicrostore();
   const [headerConfig, setHeaderConfig] = useState(null);
 
   useEffect(() => {
@@ -251,11 +257,13 @@ export function MicrostoreDashboardFrame({ children }) {
     return <MicrostoreDashboardSkeleton />;
   }
 
+  if (error && !store) return <div className="wrap panel"><p role="alert">{error}</p><button className="btn btn-ghost" onClick={refresh}>Retry</button></div>;
+
   const isActive = (key) => pathname === msPath(key);
   const current = MS_NAV.flatMap(([, items]) => items).find(([key]) => isActive(key));
   const currentLabel = current?.[1] || 'Dashboard';
-  const firstName = (user?.name || user?.username || 'there').split(' ')[0];
-  const storeHref = store?.slug ? `/microstores/${store.slug}` : null;
+  const greetingName = store?.name || 'there';
+  const storeHref = store?.status === 'active' && store?.moderation_status === 'approved' && store.slug ? `/microstores/${store.slug}` : null;
 
   return (
     <div className="page page-fade">
@@ -294,7 +302,9 @@ export function MicrostoreDashboardFrame({ children }) {
           <div className="ms-dash-main">
             <div className="ms-dash-top">
               <div>
-                <span className="muted">{currentLabel === 'Dashboard' ? `Good day, ${firstName}` : currentLabel}</span>
+                <span className="muted">{currentLabel === 'Dashboard' ? `Good day, ${greetingName}` : currentLabel}</span>
+                {store?.moderation_status === 'pending' && <p role="status" className="muted">Application pending review. Your store is private.</p>}
+                {store?.moderation_status === 'rejected' && <button className="link-btn" onClick={() => router.push(msPath('settings'))}>Update and resubmit your application</button>}
                 <h1 style={{ marginTop: 2 }}>{currentLabel === 'Dashboard' ? 'Welcome back to your MicroStore!' : currentLabel}</h1>
                 {headerConfig?.subtitle && <p className="muted" style={{ marginTop: 6 }}>{headerConfig.subtitle}</p>}
               </div>
@@ -348,13 +358,24 @@ export function ComingSoon({ title, desc, icon, bullets }) {
 }
 
 /* ---- Overview ---- */
-export function MSOverview() {
-  const { products, analytics } = useMicrostore();
+export function MSOverview() { return <StoreOverview api={myMicrostoreApi} dashboard={useMicrostore()} />; }
+
+export function StoreOverview({ api, dashboard }) {
+  const { products, analytics, analyticsError, refresh } = dashboard;
+  const [balance, setBalance] = useState({ loading: true });
+  useEffect(() => {
+    let active = true;
+    api.earnings().then((result) => {
+      if (active) setBalance({ value: result?.available_balance });
+    }).catch((error) => {
+      if (active) setBalance({ error: messageFrom(error) });
+    });
+    return () => { active = false; };
+  }, [api]);
   const totalSales = analytics?.total_sales ?? analytics?.total_revenue ?? null;
   const ordersCount = analytics?.orders_count ?? analytics?.total_orders ?? null;
-  const availableBalance = analytics?.available_balance ?? analytics?.balance ?? null;
   const series = Array.isArray(analytics?.series) ? analytics.series : [];
-  const chartSlice = series.slice(-10);
+  const chartSlice = series;
   const chartData = chartSlice.map((d) => Number(d.sales ?? d.revenue ?? d.total ?? 0));
   const chartLabels = chartSlice.map((d) => String(d.date || '').slice(5));
 
@@ -362,21 +383,35 @@ export function MSOverview() {
     <>
       <div className="kpi-grid">
         <Kpi ic="bag" tint="#0438B6" label="Products" val={String(products.length)} />
-        <Kpi ic="dollar" tint="#1F8A5B" label="Total sales" val={totalSales != null ? fn(Number(totalSales)) : 'Coming soon'} />
-        <Kpi ic="cart" tint="#F5A623" label="Orders" val={ordersCount != null ? String(ordersCount) : 'Coming soon'} />
-        <Kpi ic="wallet" tint="#7A5AE0" label="Available balance" val={availableBalance != null ? fn(Number(availableBalance)) : 'Coming soon'} />
+        <Kpi ic="dollar" tint="#1F8A5B" label="Sales after returns" val={totalSales != null ? fn(Number(totalSales)) : analyticsError ? 'Unavailable' : 'Loading…'} />
+        <Kpi ic="cart" tint="#F5A623" label="Orders" val={ordersCount != null ? String(ordersCount) : analyticsError ? 'Unavailable' : 'Loading…'} />
+        <Kpi ic="wallet" tint="#7A5AE0" label="Available balance" val={balance.loading ? 'Loading…' : balance.value != null ? fn(Number(balance.value)) : 'Unavailable'} />
       </div>
 
       <div className="panel">
-        <div className="panel-h"><h3>Sales overview</h3></div>
+        <div className="panel-h"><h3>Sales after returns over the last 30 days</h3></div>
+        {analyticsError && <p role="alert">{analyticsError} <button className="link-btn" onClick={refresh}>Retry</button></p>}
+        {balance.error && <p role="alert">{balance.error}</p>}
         {chartData.some((v) => v > 0)
           ? <BarChart data={chartData} labels={chartLabels} alt />
-          : <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>No sales data available yet — this will populate once your store has orders.</p>}
+          : analytics && <p className="muted" style={{ padding: '24px 0', textAlign: 'center' }}>No sales data available yet — this will populate once your store has orders.</p>}
       </div>
 
       <div className="adm-row c2">
-        <ComingSoon title="Order status" />
-        <ComingSoon title="Top performing products" desc="Per-product sales ranking isn't available for MicroStores yet." />
+        <section className="panel">
+          <div className="panel-h"><h3>Order status</h3></div>
+          {Object.entries(analytics?.order_status_breakdown || {}).map(([status, count]) => (
+            <p key={status}>{MS_ORDER_STATUS_LABEL[status] || status} <strong>{count}</strong></p>
+          ))}
+          {analytics && !Object.keys(analytics.order_status_breakdown || {}).length && <p>No orders yet.</p>}
+        </section>
+        <section className="panel">
+          <div className="panel-h"><h3>Top performing products</h3></div>
+          {(analytics?.top_performing_products || []).map((product) => (
+            <p key={product.product_id}>{product.product_name} <strong>{product.units_sold} sold</strong> · {fn(product.revenue)}</p>
+          ))}
+          {analytics && !analytics.top_performing_products?.length && <p>No paid sales yet.</p>}
+        </section>
       </div>
 
       <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
@@ -407,10 +442,10 @@ export function MSOverview() {
 /* Mirrors Admin's "Add product" modal chrome (.adm-drawer-scrim/.adm-modal/
    .adm-drawer-h/-body/-f) for visual consistency — but a MicroStore owner
    curates from the existing live catalog rather than creating a new product
-   (myMicrostoreApi.addProduct only takes a product_id + note), so this is a
-   searchable picker over the real catalog (useProductSearch, queried live
-   against the backend — not a creation form, and not the small client-side
-   PRODUCTS sample, which only ever covers a tiny fraction of the real
+   (api.addProduct only takes a product_id + note), so this is a searchable
+   picker over the real catalog (useProductSearch, queried live against the
+   backend — not a creation form, and not the small client-side PRODUCTS
+   sample, which only ever covers a tiny fraction of the real
    11,000+-product catalog).
 
    Supports picking several products at once: there's no bulk-create endpoint
@@ -421,7 +456,25 @@ export function MSOverview() {
    only make sense for a single pick, so those fields are hidden once more
    than one product is selected (the "pin to top" toggle still applies to all
    of them, since pinning several at once is a reasonable bulk action). */
-function AddProductModal({ excludeIds, onClose, onAdded }) {
+function useModalLock(open, onClose) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e) => {
+      if (e.key === 'Escape') onCloseRef.current?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+}
+
+function AddProductModal({ api, excludeIds, onClose, onAdded }) {
   const { toast } = useStore();
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState([]); // array of full product objects, in pick order
@@ -430,6 +483,9 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
   const [pinned, setPinned] = useState(false);
   const [saving, setSaving] = useState(false);
   const [addedCount, setAddedCount] = useState(0);
+  const [mobileTab, setMobileTab] = useState('pick');
+
+  useModalLock(true, () => { if (!saving) onClose(); });
 
   const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
   const single = picked.length === 1 ? picked[0] : null;
@@ -455,6 +511,7 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
     setDesc('');
     setPinned(false);
     setSearch('');
+    setMobileTab('pick');
   };
 
   // Syncs the name/description editor fields to whichever single product is
@@ -473,7 +530,7 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
           is_pinned: pinned || undefined,
         }
       : { product_id: p.id, is_pinned: pinned || undefined };
-    const res = await myMicrostoreApi.addProduct(body);
+    const res = await api.addProduct(body);
     // Use whatever the server actually returns for the new curated record if
     // it looks like one; otherwise fall back to a client-built item so it
     // shows up immediately regardless of what the response shape is.
@@ -491,45 +548,76 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
   const confirm = async () => {
     if (!picked.length) return;
     setSaving(true);
-    let okCount = 0;
+    const added = [];
     const failed = [];
     for (const p of picked) {
       try {
         const item = await addOne(p);
         onAdded(item);
-        okCount += 1;
+        added.push(p);
       } catch (e) {
-        failed.push({ name: p.name, message: messageFrom(e, 'Could not add this product') });
+        failed.push({ product: p, message: messageFrom(e) });
       }
     }
-    if (okCount > 0) {
-      toast(okCount === 1 ? `Added "${picked[0]?.name}" to your store` : `Added ${okCount} products to your store`);
-      setAddedCount((n) => n + okCount);
+    if (added.length > 0) {
+      toast(added.length === 1 ? `Added "${added[0].name}" to your store` : `Added ${added.length} products to your store`);
+      setAddedCount((n) => n + added.length);
     }
-    failed.forEach((f) => toast(`${f.name}: ${f.message}`, 'error'));
-    resetSelection();
+    failed.forEach(({ product, message }) => toast(`${product.name}: ${message}`, 'error'));
+    if (failed.length) setPicked(failed.map(({ product }) => product));
+    else resetSelection();
     setSaving(false);
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <>
-      <div className="adm-drawer-scrim" onClick={onClose} />
-      <div className="adm-modal adm-modal-lg" role="dialog" aria-modal="true" aria-label="Add product">
+      <div className="adm-drawer-scrim ms-modal-scrim" onClick={() => { if (!saving) onClose(); }} />
+      <div className="adm-modal adm-modal-lg ms-modal" role="dialog" aria-modal="true" aria-label="Add product">
         <div className="adm-drawer-h">
-          <div><h3>Add products to your MicroStore</h3><small className="muted">Base product, photo & variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small></div>
-          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+          <div style={{ minWidth: 0 }}>
+            <h3>Add products to your store</h3>
+            <small className="muted">Base product, photo &amp; variations come from Limitra&rsquo;s live catalog. Pick as many as you like.</small>
+          </div>
+          <button type="button" className="adm-icon-btn" onClick={() => { if (!saving) onClose(); }} aria-label="Close"><Icon name="close" size={20} /></button>
         </div>
+
+        <div className="ms-modal-tabs" role="tablist" aria-label="Add product steps">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'pick'}
+            className={'ms-modal-tab' + (mobileTab === 'pick' ? ' on' : '')}
+            onClick={() => setMobileTab('pick')}
+          >
+            1. Pick products
+            {picked.length > 0 && <span className="ms-modal-tab-badge">{picked.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'details'}
+            className={'ms-modal-tab' + (mobileTab === 'details' ? ' on' : '')}
+            onClick={() => setMobileTab('details')}
+          >
+            2. Details
+          </button>
+        </div>
+
         <div className="adm-drawer-body">
           <div className="adm-prod-modal-grid">
-            <div className="adm-prod-modal-side">
-              <div className="adm-img-drop" style={{ cursor: 'default', height: 160 }}>
-                {single
-                  ? <div className="ms-thumb-fit" style={{ height: '100%' }}><Thumb product={single} src={REAL_IMG[single.id]} /></div>
-                  : picked.length > 1
-                    ? <span className="adm-img-empty"><Icon name="check" size={24} /><b>{picked.length} products selected</b><small>They&rsquo;ll all be added together</small></span>
-                    : <span className="adm-img-empty"><Icon name="package" size={24} /><b>No product selected</b><small>Pick one or more below</small></span>}
+            <div className={'adm-prod-modal-side' + (mobileTab !== 'pick' ? ' ms-tab-hidden-mob' : '')}>
+              <div className="ms-preview-desktop">
+                <div className="adm-img-drop" style={{ cursor: 'default', height: 160 }}>
+                  {single
+                    ? <div className="ms-thumb-fit" style={{ height: '100%' }}><Thumb product={single} src={REAL_IMG[single.id]} /></div>
+                    : picked.length > 1
+                      ? <span className="adm-img-empty"><Icon name="check" size={24} /><b>{picked.length} products selected</b><small>They&rsquo;ll all be added together</small></span>
+                      : <span className="adm-img-empty"><Icon name="package" size={24} /><b>No product selected</b><small>Pick one or more below</small></span>}
+                </div>
+                <p className="muted" style={{ fontSize: 12, lineHeight: 1.4, display: 'flex', gap: 5, alignItems: 'flex-start', margin: 0 }}><Icon name="lock" size={12} style={{ marginTop: 2, flex: 'none' }} /> <span>Photo is managed by Limitra&rsquo;s catalog &mdash; there&rsquo;s no per-store photo upload.</span></p>
               </div>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.4, display: 'flex', gap: 5, alignItems: 'flex-start' }}><Icon name="lock" size={12} style={{ marginTop: 2, flex: 'none' }} /> <span>Photo is managed by Limitra&rsquo;s catalog &mdash; there&rsquo;s no per-store photo upload.</span></p>
 
               <label className="adm-field">
                 <span>Base product{picked.length > 1 ? `s (${picked.length} selected)` : ''}</span>
@@ -537,17 +625,17 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
               </label>
 
               {picked.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 2 }}>
+                <div className="ms-picked-chips">
                   {picked.map((p) => (
-                    <span key={p.id} className="adm-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {p.name}
-                      <button type="button" onClick={() => removePick(p.id)} aria-label={`Remove ${p.name}`} style={{ display: 'flex' }}><Icon name="close" size={11} /></button>
+                    <span key={p.id} className="adm-pill ms-picked-chip">
+                      <span className="ms-picked-chip-name">{p.name}</span>
+                      <button type="button" onClick={() => removePick(p.id)} aria-label={`Remove ${p.name}`}><Icon name="close" size={11} /></button>
                     </span>
                   ))}
                 </div>
               )}
 
-              <div style={{ maxHeight: 260, overflowY: 'auto', display: 'grid', gap: 6, border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: 6 }}>
+              <div className="ms-picker-list">
                 {searching ? (
                   <p className="muted" style={{ textAlign: 'center', padding: 16, fontSize: 13 }}>Searching…</p>
                 ) : results.length === 0 ? (
@@ -556,17 +644,13 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
                   <button
                     key={p.id}
                     type="button"
+                    className={'ms-picker-item' + (pickedIds.has(p.id) ? ' on' : '')}
                     onClick={() => togglePick(p)}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: 8, borderRadius: 'var(--r-sm)', textAlign: 'left',
-                      background: pickedIds.has(p.id) ? 'var(--primary-soft)' : 'var(--surface-2)',
-                      border: pickedIds.has(p.id) ? '1.5px solid var(--primary)' : '1.5px solid transparent',
-                    }}
                   >
-                    <div className="ms-thumb-fit" style={{ width: 36, height: 36, flex: 'none', borderRadius: 'var(--r-sm)' }}><Thumb product={p} src={REAL_IMG[p.id]} /></div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <b style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</b>
-                      <span className="muted" style={{ fontSize: 12 }}>{p.brand} · {fn(Number(p.price || 0))}</span>
+                    <div className="ms-thumb-fit ms-picker-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></div>
+                    <div className="ms-picker-meta">
+                      <b>{p.name}</b>
+                      <span className="muted">{p.brand} · {fn(Number(p.price || 0))}</span>
                     </div>
                     {pickedIds.has(p.id) && <Icon name="check" size={16} stroke={3} style={{ color: 'var(--primary)', flex: 'none' }} />}
                   </button>
@@ -574,7 +658,38 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
               </div>
             </div>
 
-            <div className="adm-prod-modal-main">
+            <div className={'adm-prod-modal-main' + (mobileTab !== 'details' ? ' ms-tab-hidden-mob' : '')}>
+              <div className="ms-preview-mobile">
+                {single ? (
+                  <>
+                    <div className="ms-thumb-fit ms-picker-thumb"><Thumb product={single} src={REAL_IMG[single.id]} /></div>
+                    <div className="ms-preview-mobile-meta">
+                      <b>{single.name}</b>
+                      <small>{single.brand} · {fn(Number(single.price || 0))}</small>
+                    </div>
+                    <button type="button" className="link-btn" style={{ flex: 'none', fontSize: 12.5 }} onClick={() => setMobileTab('pick')}>Change</button>
+                  </>
+                ) : picked.length > 1 ? (
+                  <>
+                    <Icon name="check" size={20} style={{ color: 'var(--primary)', flex: 'none' }} />
+                    <div className="ms-preview-mobile-meta">
+                      <b>{picked.length} products selected</b>
+                      <small>They&rsquo;ll all be added together.</small>
+                    </div>
+                    <button type="button" className="link-btn" style={{ flex: 'none', fontSize: 12.5 }} onClick={() => setMobileTab('pick')}>Edit</button>
+                  </>
+                ) : (
+                  <>
+                    <Icon name="package" size={20} style={{ color: 'var(--text-faint)', flex: 'none' }} />
+                    <div className="ms-preview-mobile-meta">
+                      <b>No product selected yet</b>
+                      <small>Pick one or more from the catalog first.</small>
+                    </div>
+                    <button type="button" className="link-btn" style={{ flex: 'none', fontSize: 12.5 }} onClick={() => setMobileTab('pick')}>Browse</button>
+                  </>
+                )}
+              </div>
+
               {picked.length > 1 ? (
                 <p className="muted" style={{ fontSize: 12.5 }}>Custom name &amp; description can only be set when adding one product at a time &mdash; edit them individually afterwards from your curated products list.</p>
               ) : (
@@ -590,14 +705,14 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
                   </label>
                 </>
               )}
-              <div className="row between" style={{ padding: '2px 0' }}>
+              <div className="row between" style={{ padding: '2px 0', gap: 12 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 600 }}>Pin to the top of my storefront</span>
                 <button
                   type="button"
                   className={'toggle' + (pinned ? ' on' : '')}
                   onClick={() => setPinned((p) => !p)}
                   disabled={!picked.length}
-                  style={{ opacity: picked.length ? 1 : .5 }}
+                  style={{ opacity: picked.length ? 1 : .5, flex: 'none' }}
                   role="switch"
                   aria-checked={pinned}
                   aria-label="Pin to top of storefront"
@@ -625,48 +740,65 @@ function AddProductModal({ excludeIds, onClose, onAdded }) {
             </div>
           </div>
         </div>
-        <div className="adm-drawer-f">
-          {addedCount > 0 && <span className="muted" style={{ fontSize: 12.5, marginRight: 'auto', alignSelf: 'center' }}>{addedCount} product{addedCount === 1 ? '' : 's'} added</span>}
-          <button className="adm-btn ghost" onClick={onClose}>{addedCount > 0 ? 'Done' : 'Cancel'}</button>
-          <button className="adm-btn primary" disabled={!picked.length || saving} onClick={confirm}>{saving ? 'Adding…' : `Add ${picked.length > 1 ? `${picked.length} products` : 'product'}`}</button>
+        <div className="adm-drawer-f ms-modal-footer">
+          {addedCount > 0 && <span className="ms-modal-footer-note">{addedCount} product{addedCount === 1 ? '' : 's'} added</span>}
+          <div className="ms-modal-footer-actions">
+            <button type="button" className="adm-btn ghost" disabled={saving} onClick={onClose}>{addedCount > 0 ? 'Done' : 'Cancel'}</button>
+            <button type="button" className="adm-btn primary" disabled={!picked.length || saving} onClick={confirm}>{saving ? 'Adding…' : `Add ${picked.length > 1 ? `${picked.length} products` : 'product'}`}</button>
+          </div>
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }
 
-export function MSProducts() {
-  const { products, refresh, addProductLocal, updateProductLocal, removeProductLocal } = useMicrostore();
+export function MSProducts() { return <StoreProducts api={myMicrostoreApi} dashboard={useMicrostore()} />; }
+
+export function StoreProducts({ api, dashboard }) {
+  const { products, addProductLocal, updateProductLocal, removeProductLocal } = dashboard;
   const [picker, setPicker] = useState(false);
+  const [productError, setProductError] = useState('');
+  const [pendingProduct, setPendingProduct] = useState(null);
 
   const excludeIds = useMemo(() => new Set(products.map((p) => p.product_id || p.id)), [products]);
 
   const togglePinned = async (p) => {
     const key = p.product_id || p.id;
-    updateProductLocal(key, { is_pinned: !p.is_pinned });
-    await myMicrostoreApi.updateProduct(key, { is_pinned: !p.is_pinned }).catch(() => {});
-    refresh();
+    setProductError('');
+    setPendingProduct(key);
+    try {
+      const updated = await api.updateProduct(key, { is_pinned: !p.is_pinned });
+      updateProductLocal(key, updated);
+    } catch (error) { setProductError(messageFrom(error)); }
+    finally { setPendingProduct(null); }
   };
 
   const removeProd = async (p) => {
     const key = p.product_id || p.id;
-    removeProductLocal(key);
-    await myMicrostoreApi.removeProduct(key).catch(() => {});
-    refresh();
+    setProductError('');
+    setPendingProduct(key);
+    try {
+      await api.removeProduct(key);
+      removeProductLocal(key);
+    } catch (error) { setProductError(messageFrom(error)); }
+    finally { setPendingProduct(null); }
   };
 
   return (
     <>
+      {productError && <p role="alert">{productError}</p>}
       {picker && (
         <AddProductModal
+          api={api}
           excludeIds={excludeIds}
           onClose={() => setPicker(false)}
-          onAdded={(item) => { addProductLocal(item); refresh(); }}
+          onAdded={addProductLocal}
         />
       )}
 
       <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="panel-h" style={{ padding: '18px 20px 0' }}>
+        <div className="panel-h ms-products-head" style={{ padding: '18px 20px 0' }}>
           <h3>Curated products ({products.length})</h3>
           <button className="adm-btn primary" onClick={() => setPicker(true)}><Icon name="plus" size={15} /> Add product</button>
         </div>
@@ -680,8 +812,8 @@ export function MSProducts() {
                 <tr key={p.id || p.product_id}>
                   <td><b>{p.custom_title || p.product?.name || p.name || `Product #${p.product_id || p.id}`}</b></td>
                   <td>{fn(Number(p.product?.price || p.price || 0))}</td>
-                  <td><button className={'adm-pill ' + (p.is_pinned ? 'ok' : 'muted')} onClick={() => togglePinned(p)}>{p.is_pinned ? 'Pinned' : 'Standard'}</button></td>
-                  <td><div className="adm-rowact"><button className="del" title="Remove" onClick={() => removeProd(p)}><Icon name="trash" size={15} /></button></div></td>
+                  <td><button className={'adm-pill ' + (p.is_pinned ? 'ok' : 'muted')} disabled={pendingProduct !== null} onClick={() => togglePinned(p)}>{p.is_pinned ? 'Pinned' : 'Standard'}</button></td>
+                  <td><div className="adm-rowact"><button className="del" title="Remove" disabled={pendingProduct !== null} onClick={() => removeProd(p)}><Icon name="trash" size={15} /></button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -695,11 +827,11 @@ export function MSProducts() {
 /* ---- Storefront ---- */
 export function MSStorefront() {
   const { store } = useMicrostore();
-  const href = store?.slug ? `/microstores/${store.slug}` : null;
+  const href = store?.status === 'active' && store?.moderation_status === 'approved' && store.slug ? `/microstores/${store.slug}` : null;
   return (
     <div className="panel" style={{ textAlign: 'center', padding: '40px 20px' }}>
       <h3 style={{ marginBottom: 8 }}>{store?.name}</h3>
-      <p className="muted" style={{ marginBottom: 20 }}>{store?.tagline || 'Your live MicroStore storefront.'}</p>
+      <p className="muted" style={{ marginBottom: 20 }}>{store?.tagline || 'Your Microstore storefront.'}</p>
       {href ? (
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
           <a className="btn btn-primary" href={href} target="_blank" rel="noreferrer"><Icon name="eye" size={15} /> Preview storefront</a>
@@ -709,47 +841,72 @@ export function MSStorefront() {
           ><Icon name="copy" size={15} /> Copy link</button>
         </div>
       ) : (
-        <p className="muted">Your storefront link isn&rsquo;t ready yet.</p>
+        <p className="muted">Your storefront link is available once your store is approved and active.</p>
       )}
     </div>
   );
 }
 
 /* ---- Store settings ---- */
-// logo_url/banner_url must be a real, valid URL under 500 characters
-// (confirmed live: a 422 rejects anything else, including an embedded
-// data: URL) — and there's no upload endpoint for a store owner to get a
-// hosted URL from (only generic admin media and the user's own profile
-// avatar exist, neither of which fits here). So this has to stay a pasted
-// link to an already-hosted image, not a real file picker, until the
-// backend adds a dedicated upload endpoint.
-function ImageSlot({ label, value, onChange, round, recommended }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value || '');
-  const size = round ? 90 : undefined;
+function ImageSlot({ label, value, onChange, file, onFileChange, disabled, round }) {
+  const picker = useRef(null);
+  const [preview, setPreview] = useState('');
+  const [failedImage, setFailedImage] = useState('');
+  const [error, setError] = useState('');
+  const [draft, setDraft] = useState(null);
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const image = file ? preview : value;
+  const hasPreview = image && image !== failedImage;
+  const choose = (imageFile) => {
+    if (!imageFile || disabled) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(imageFile.type) || imageFile.size > 5 * 1024 * 1024) {
+      setError('Choose a JPG, PNG or WebP image up to 5 MB.');
+      return;
+    }
+    onFileChange(imageFile);
+    setError('');
+    setDraft(null);
+  };
+  const useLink = () => {
+    const address = draft.trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(address)) {
+      setError('Enter a valid image URL.');
+      return;
+    }
+    onChange(address);
+    onFileChange(null);
+    setError('');
+    setDraft(null);
+  };
   return (
-    <div className="panel" style={{ flex: round ? '0 0 220px' : '1 1 320px' }}>
-      <b style={{ display: 'block', marginBottom: 12 }}>{label}</b>
-      {value ? (
-        <img src={value} alt="" style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', objectFit: 'cover', background: 'var(--surface-2)', display: 'block' }} />
-      ) : (
-        <div style={{ width: round ? size : '100%', height: round ? size : 90, borderRadius: round ? '50%' : 'var(--r-sm)', background: 'var(--surface-2)', display: 'grid', placeItems: 'center' }}>
-          <Icon name="store" size={22} className="muted" />
-        </div>
-      )}
-      {editing ? (
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <input className="input" placeholder="Paste image URL" value={draft} onChange={(e) => setDraft(e.target.value)} style={{ flex: 1 }} />
-          <button className="adm-btn primary sm" onClick={() => { onChange(draft.trim()); setEditing(false); }}>Save</button>
-        </div>
-      ) : (
-        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-          <button className="adm-btn ghost sm" onClick={() => { setDraft(value || ''); setEditing(true); }}>Change image</button>
-          {value && <button className="adm-btn danger sm" onClick={() => onChange('')}>Remove image</button>}
-        </div>
-      )}
-      <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>{recommended} Paste a link to an already-hosted image (max 500 characters) — there&rsquo;s no file upload for this yet.</p>
-    </div>
+    <section className={styles.asset}>
+      <div className={styles.assetHeader}><strong>{label}</strong><span>{round ? '500 ? 500 px' : '1200 ? 400 px'}</span></div>
+      <input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" disabled={disabled}
+        onChange={(event) => { choose(event.target.files?.[0]); event.target.value = ''; }} />
+      <button type="button" className={styles.dropzone} disabled={disabled} aria-label={'Upload ' + label.toLowerCase()}
+        onClick={() => picker.current?.click()} onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => { event.preventDefault(); choose(event.dataTransfer.files[0]); }}>
+        {hasPreview ? <img className={round ? styles.logo : styles.banner} src={image} alt={label + ' preview'} onError={() => setFailedImage(image)} /> :
+          <span className={styles.placeholder}><Icon name="paperclip" size={23} /><strong>Choose an image</strong><small>or drop it here</small></span>}
+        {hasPreview && <span className={styles.replace}><Icon name="edit" size={14} /> Replace image</span>}
+      </button>
+      {file ? <p className={styles.caption}>{file.name} ? Ready to save</p> : image && !hasPreview ? <p className={styles.caption}>Preview unavailable. Choose a replacement or update the link.</p> : null}
+      <div className={styles.actions}>
+        <button type="button" className="link-btn" disabled={disabled} onClick={() => { setDraft(draft === null ? value : null); setError(''); }}><Icon name="link" size={14} /> Use image link</button>
+        {(file || value) && <button type="button" className="link-btn" disabled={disabled} onClick={() => { onFileChange(null); onChange(''); setDraft(null); setError(''); }}>Remove</button>}
+      </div>
+      {draft !== null && <div className={styles.linkEditor}>
+        <input className="input" type="url" aria-label={label + ' URL'} placeholder="https://?" maxLength={500} value={draft} onChange={(event) => setDraft(event.target.value)} />
+        <button type="button" className="adm-btn primary sm" disabled={disabled} onClick={useLink}>Use link</button>
+      </div>}
+      {error && <p className="err-msg" role="alert">{error}</p>}
+    </section>
   );
 }
 
@@ -764,13 +921,25 @@ function LockedField({ label, placeholder }) {
 
 const THEME_SWATCHES = ['#0438B6', '#DC2626', '#059669', '#D97706', '#7C3AED', '#DB2777', '#111827'];
 
+function MicrostoreSettingsHeader(props) {
+  useMsPageHeader(props);
+  return null;
+}
+
 export function MSSettings() {
-  const { store, refresh } = useMicrostore();
+  return <StoreSettings api={myMicrostoreApi} dashboard={useMicrostore()} Header={MicrostoreSettingsHeader} />;
+}
+
+export function StoreSettings({ api, dashboard, Header }) {
+  const { store, updateStoreLocal } = dashboard;
+  const { toast } = useStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [bio, setBio] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
+  const [logoFile, setLogoFile] = useState(null);
+  const [bannerFile, setBannerFile] = useState(null);
   const [themeColor, setThemeColor] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -784,37 +953,52 @@ export function MSSettings() {
   }, [store]);
 
   const save = useCallback(async () => {
+    if (!name.trim()) {
+      toast('Enter a store name.');
+      return;
+    }
     setSaving(true);
     try {
-      await myMicrostoreApi.update({
+      const values = {
         name: name.trim(),
         tagline: description.trim() || undefined,
         bio: bio.trim() || undefined,
-        logo_url: logoUrl.trim() || undefined,
-        banner_url: bannerUrl.trim() || undefined,
+        logo_url: logoUrl.trim() || null,
+        banner_url: bannerUrl.trim() || null,
         theme_color: themeColor || undefined,
-      });
-      await refresh();
+      };
+      let payload = values;
+      if (logoFile || bannerFile) {
+        payload = new FormData();
+        payload.set('_method', 'PATCH');
+        Object.entries(values).forEach(([key, value]) => {
+          if (value !== undefined) payload.set(key, value ?? '');
+        });
+        if (logoFile) payload.set('logo', logoFile);
+        if (bannerFile) payload.set('banner', bannerFile);
+      }
+      const updated = await api.update(payload);
+      setLogoFile(null);
+      setBannerFile(null);
+      updateStoreLocal(updated);
+      toast('Store settings saved.');
+    } catch (error) {
+      toast(messageFrom(error, 'Could not save store settings.'));
     } finally {
       setSaving(false);
     }
-  }, [name, description, bio, logoUrl, bannerUrl, themeColor, refresh]);
-
-  useMsPageHeader({
-    subtitle: 'Manage your store information, brand assets and policies',
-    actionLabel: 'Save Changes',
-    onAction: save,
-    actionBusy: saving,
-  });
+  }, [name, description, bio, logoUrl, bannerUrl, logoFile, bannerFile, themeColor, api, updateStoreLocal, toast]);
 
   return (
     <>
+      <Header subtitle="Manage your store information, brand assets and policies" actionLabel="Save Changes" onAction={save} actionBusy={saving} />
+      {store?.moderation_status === "rejected" && <StoreApplicationResubmission store={store} api={api} onSubmitted={updateStoreLocal} />}
       <div className="panel">
         <h3>Store Appearance</h3>
-        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Update your store logo and cover image. These will be visible on your MicroStore.</p>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} round recommended="Recommended: 500x500px." />
-          <ImageSlot label="Cover image" value={bannerUrl} onChange={setBannerUrl} recommended="Recommended: 1200x400px." />
+        <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>JPG, PNG or WebP up to 5 MB per image. Select Save Changes to publish your updates.</p>
+        <div className={styles.grid}>
+          <ImageSlot label="Logo" value={logoUrl} onChange={setLogoUrl} file={logoFile} onFileChange={setLogoFile} disabled={saving} round />
+          <ImageSlot label="Banner" value={bannerUrl} onChange={setBannerUrl} file={bannerFile} onFileChange={setBannerFile} disabled={saving} />
         </div>
       </div>
 
@@ -822,7 +1006,7 @@ export function MSSettings() {
         <h3>Store Information</h3>
         <p className="muted" style={{ marginTop: 4, marginBottom: 16 }}>Tell customers about your store and where you&rsquo;re located.</p>
         <div className="adm-field-row">
-          <label className="adm-field"><span>Store name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label className="adm-field"><span>Store name</span><input maxLength={150} value={name} onChange={(e) => setName(e.target.value)} /></label>
           <label className="adm-field"><span>Tagline</span><input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
         </div>
         <label className="adm-field" style={{ marginTop: 10, display: 'block' }}>
@@ -908,11 +1092,13 @@ function analyticsIcon(key) {
 const isIdField = (key) => /(^|[_\s])id$/i.test(key.trim());
 
 export function MSAnalytics() {
-  const { analytics } = useMicrostore();
+  const { analytics, analyticsError, refresh } = useMicrostore();
   const entries = analytics && typeof analytics === 'object'
-    ? Object.entries(analytics).filter(([k, v]) => (typeof v === 'number' || typeof v === 'string') && !isIdField(k))
+    ? Object.entries(analytics).filter(([k, v]) => typeof v === 'number' && !isIdField(k))
     : [];
 
+  if (analyticsError) return <div className="panel"><p role="alert">{analyticsError}</p><button className="btn btn-ghost" onClick={refresh}>Retry</button></div>;
+  if (!analytics) return <div className="panel" role="status">Loading analytics...</div>;
   if (entries.length === 0) {
     return <ComingSoon title="Analytics" desc="No analytics data is available for your MicroStore yet." />;
   }
@@ -982,105 +1168,85 @@ export function MSPromotion() {
 function normalizeStoreOrder(o) {
   return {
     raw: o,
-    id: pick(o, ['id', 'order_id'], '—'),
+    id: pick(o, ['order_item_id', 'id', 'order_id'], '—'),
     product: pick(o, ['product_name'], null) || pick(o.product || {}, ['name', 'title'], null) || `Product #${pick(o, ['product_id'], '—')}`,
-    customer: pick(o, ['customer_name'], null) || pick(o.customer || o.user || {}, ['name'], 'Customer'),
+    customer: pick(o, ['customer_name', 'buyer_ref'], null) || pick(o.customer || o.user || {}, ['name'], 'Customer'),
     qty: Number(pick(o, ['quantity', 'qty'], 1)),
     total: Number(pick(o, ['total', 'amount', 'price', 'line_total'], 0)),
-    status: pick(o, ['status'], 'processing'),
+    status: pick(o, ['order_status', 'status'], 'processing'),
     date: pick(o, ['created_at', 'date', 'ordered_at'], null),
   };
 }
 
-export function MSOrders() {
-  const { toast } = useStore();
+export function MSOrders() { return <StoreOrders api={myMicrostoreApi} storeLabel="Microstore" />; }
+
+export function StoreOrders({ api, storeLabel }) {
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
-  const [selected, setSelected] = useState(() => new Set());
-  const [bulkStatus, setBulkStatus] = useState(null);
-  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(null);
 
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [pagination, setPagination] = useState(null);
+  const requestId = useRef(0);
   const load = useCallback(async () => {
-    try { setItems(unwrapList(await myMicrostoreApi.orders({ per_page: 100 })).map(normalizeStoreOrder)); }
-    catch (e) { toast(messageFrom(e, 'Could not load orders')); }
-    finally { setLoaded(true); }
-  }, [toast]);
-  useEffect(() => { load(); }, [load]);
-
-  const { shown, pagerProps } = usePager(items, '');
-  const toggle = (id) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const pageAllSelected = shown.length > 0 && shown.every((o) => selected.has(o.id));
-  const toggleAll = () => setSelected((s) => { const n = new Set(s); shown.forEach((o) => pageAllSelected ? n.delete(o.id) : n.add(o.id)); return n; });
-
-  // Body shape for POST /my-microstore/orders/bulk-status is undocumented —
-  // order_ids + status is the common Laravel convention used elsewhere in
-  // this app's bulk endpoints.
-  const submitBulkStatus = async () => {
-    if (!bulkStatus?.status) return;
-    setSaving(true);
+    const id = ++requestId.current;
+    setLoaded(false);
+    setLoadError(null);
     try {
-      await myMicrostoreApi.bulkUpdateOrderStatus({ order_ids: [...selected], status: bulkStatus.status });
-      toast(`Status updated for ${selected.size} order${selected.size === 1 ? '' : 's'}`);
-      setBulkStatus(null);
-      setSelected(new Set());
-      await load();
-    } catch (e) { toast(messageFrom(e)); } finally { setSaving(false); }
-  };
+      const response = await api.orders({ page, per_page: 20, status, search: query });
+      if (id !== requestId.current) return;
+      setItems(unwrapList(response).map(normalizeStoreOrder));
+      setPagination(response?.pagination);
+    } catch (error) {
+      if (id === requestId.current) setLoadError(messageFrom(error));
+    } finally {
+      if (id === requestId.current) setLoaded(true);
+    }
+  }, [api, page, status, query]);
+  useEffect(() => { load(); return () => { requestId.current += 1; }; }, [load]);
 
-  if (loaded && items.length === 0) {
-    return <ComingSoon title="Orders" icon="cart" desc="No orders for your MicroStore yet — they'll show up here once a customer buys one of your curated products." />;
+  if (loadError) {
+    return <div className="panel">
+      <p role="alert">{loadError}</p>
+      <button className="btn btn-ghost" onClick={load}>Retry</button>
+    </div>;
+  }
+  if (loaded && items.length === 0 && !status && !query) {
+    return <ComingSoon title="Orders" icon="cart" desc={`No orders from your ${storeLabel} yet.`} />;
   }
 
   return (
     <div className="panel" style={{ padding: 0 }}>
-      {selected.size > 0 && (
-        <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-          <small><b>{selected.size}</b> order{selected.size === 1 ? '' : 's'} selected</small>
-          <div className="row" style={{ gap: 8 }}>
-            <button className="adm-btn primary" onClick={() => setBulkStatus({ status: MS_STATUS_UPDATE_OPTIONS[0] })}><Icon name="edit" size={14} /> Update status</button>
-            <button className="adm-btn ghost" onClick={() => setSelected(new Set())}>Clear</button>
-          </div>
-        </div>
-      )}
+      <form className="row" onSubmit={(event) => { event.preventDefault(); setPage(1); setQuery(search.trim()); }}>
+        <input className="input" aria-label="Search orders" placeholder="Order reference, product or SKU" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <select className="input" aria-label="Order status" value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}>
+          <option value="">All statuses</option>
+          {Object.entries(MS_ORDER_STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <button className="btn btn-ghost" type="submit">Search</button>
+      </form>
       <div className="adm-table-wrap">
         <table className="adm-table">
-          <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleAll} aria-label="Select all on this page" /></th><th>Product</th><th>Customer</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th></tr></thead>
+          <thead><tr><th>Product</th><th>Customer</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th></tr></thead>
           <tbody>
-            {!loaded ? <tr><td colSpan={7} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : shown.map((o) => (
+            {!loaded ? <tr><td colSpan={6} style={{ padding: 0 }}><SkeletonRows rows={5} /></td></tr> : items.length === 0 ? <tr><td colSpan={6}>No matching orders.</td></tr> : items.map((o) => (
               <tr key={o.id}>
-                <td data-label=""><input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={`Select order ${o.id}`} /></td>
-                <td data-label="Product"><b>{o.product}</b></td>
+                <td data-label="Product"><b>{o.product}</b><br />{o.raw.order_number}</td>
                 <td data-label="Customer">{o.customer}</td>
                 <td data-label="Qty">{o.qty}</td>
                 <td data-label="Total"><b>{fn(o.total)}</b></td>
-                <td data-label="Status"><span className={'adm-pill ' + (MS_ORDER_STATUS_CLS[o.status] || 'muted')}>{MS_ORDER_STATUS_LABEL[o.status] || o.status}</span></td>
+                <td data-label="Status"><span className={'adm-pill ' + (MS_ORDER_STATUS_CLS[o.status] || 'muted')}>{MS_ORDER_STATUS_LABEL[o.status] || o.status}</span><br /><small>{[o.raw.payment_status, o.raw.fulfilment_status].filter(Boolean).map((value) => value.replaceAll('_', ' ')).join(' / ')}</small></td>
                 <td data-label="Date" className="muted">{fmtDate(o.date)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <Pager {...pagerProps} />
+        {pagination && <Pager page={page} pages={pagination.last_page} total={pagination.total} perPage={20} onPage={setPage} />}
       </div>
 
-      {bulkStatus && (
-        <>
-          <div className="adm-drawer-scrim" onClick={() => setBulkStatus(null)} />
-          <div className="adm-modal" role="dialog" aria-label="Update order status">
-            <div className="adm-drawer-h"><h3>Update status · {selected.size} order{selected.size === 1 ? '' : 's'}</h3><button className="adm-icon-btn" onClick={() => setBulkStatus(null)} aria-label="Close"><Icon name="close" size={20} /></button></div>
-            <div className="adm-drawer-body">
-              <label className="adm-field"><span>New status</span>
-                <select value={bulkStatus.status} onChange={(e) => setBulkStatus((c) => ({ ...c, status: e.target.value }))}>
-                  {MS_STATUS_UPDATE_OPTIONS.map((s) => <option key={s} value={s}>{MS_ORDER_STATUS_LABEL[s]}</option>)}
-                </select>
-              </label>
-            </div>
-            <div className="adm-drawer-f">
-              <button className="adm-btn ghost" onClick={() => setBulkStatus(null)}>Cancel</button>
-              <button className="adm-btn primary" disabled={saving} onClick={submitBulkStatus}>{saving ? 'Updating…' : 'Update status'}</button>
-            </div>
-          </div>
-        </>
-      )}
     </div>
   );
 }
@@ -1268,83 +1434,82 @@ export function MSEarnings() {
 }
 
 /* ---- Withdrawals ---- */
-export function MSWithdrawals() {
+export function MSWithdrawals() { return <StoreWithdrawals api={myMicrostoreApi} storeLabel="Microstore" />; }
+
+export function StoreWithdrawals({ api, storeLabel }) {
   const { toast } = useStore();
-  const [items, setItems] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-  const [requesting, setRequesting] = useState(null);
+  const [result, setResult] = useState(null);
+  const [page, setPage] = useState(1);
+  const [error, setError] = useState('');
+  const [request, setRequest] = useState(null);
+  const [requestError, setRequestError] = useState('');
   const [saving, setSaving] = useState(false);
-
+  useModalLock(Boolean(request), () => { if (!saving) setRequest(null); });
   const load = useCallback(async () => {
-    try {
-      setItems(unwrapList(await myMicrostoreApi.withdrawals({ per_page: 100 })).map((w) => ({
-        amount: Number(pick(w, ['amount'], 0)),
-        status: pick(w, ['status'], 'pending'),
-        date: pick(w, ['created_at', 'date'], null),
-      })));
-    } catch (e) { toast(messageFrom(e, 'Could not load withdrawals')); }
-    finally { setLoaded(true); }
-  }, [toast]);
+    setError('');
+    try { setResult(await api.withdrawals({ page, per_page: 20 })); }
+    catch (error) { setError(messageFrom(error)); }
+  }, [api, page]);
   useEffect(() => { load(); }, [load]);
-
-  const submitRequest = async () => {
-    const amount = Number(requesting?.amount);
-    if (!amount || amount <= 0) return;
+  const balance = result?.available_balance;
+  const fields = [['bank_name', 'Bank name', 120], ['account_number', 'Account number', 40], ['account_name', 'Account holder', 150]];
+  const submit = async (event) => {
+    event.preventDefault();
+    if (saving || balance == null) return;
+    const data = new FormData(event.currentTarget);
+    const amount = Number(data.get('amount'));
+    if (!Number.isFinite(amount) || amount < 100 || amount > balance) return;
+    const payout_details = Object.fromEntries(fields.map(([key]) => [key, data.get(key).trim()]));
     setSaving(true);
+    setRequestError('');
     try {
-      await myMicrostoreApi.requestWithdrawal({ amount });
+      await api.requestWithdrawal({ amount, payout_details });
+      setRequest(null);
       toast('Withdrawal requested');
-      setRequesting(null);
-      await load();
-    } catch (e) { toast(messageFrom(e)); } finally { setSaving(false); }
+      if (page === 1) await load();
+      else setPage(1);
+    } catch (error) { setRequestError(messageFrom(error)); }
+    finally { setSaving(false); }
   };
-
-  const { shown, pagerProps } = usePager(items, '');
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <button className="adm-btn primary" onClick={() => setRequesting({ amount: '' })}><Icon name="plus" size={14} /> Request withdrawal</button>
-      </div>
-      {loaded && items.length === 0 ? (
-        <ComingSoon title="Withdrawals" icon="wallet" desc="No withdrawal requests yet." />
-      ) : (
-        <div className="panel" style={{ padding: 0 }}>
-          <div className="adm-table-wrap">
-            <table className="adm-table">
-              <thead><tr><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
-              <tbody>
-                {!loaded ? <tr><td colSpan={3} style={{ padding: 0 }}><SkeletonRows rows={4} /></td></tr> : shown.map((w, idx) => (
-                  <tr key={idx}>
-                    <td data-label="Amount"><b>{fn(w.amount)}</b></td>
-                    <td data-label="Status"><span className={'adm-pill ' + (w.status === 'paid' || w.status === 'approved' ? 'ok' : w.status === 'rejected' ? 'bad' : 'warn')}>{w.status}</span></td>
-                    <td data-label="Date" className="muted">{fmtDate(w.date)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <Pager {...pagerProps} />
-          </div>
-        </div>
-      )}
-
-      {requesting && (
-        <>
-          <div className="adm-drawer-scrim" onClick={() => setRequesting(null)} />
-          <div className="adm-modal" role="dialog" aria-label="Request withdrawal">
-            <div className="adm-drawer-h"><h3>Request withdrawal</h3><button className="adm-icon-btn" onClick={() => setRequesting(null)} aria-label="Close"><Icon name="close" size={20} /></button></div>
-            <div className="adm-drawer-body">
-              <label className="adm-field"><span>Amount (₦)</span><input type="number" min="1" value={requesting.amount} onChange={(e) => setRequesting((c) => ({ ...c, amount: e.target.value }))} placeholder="e.g. 20000" autoFocus /></label>
-            </div>
-            <div className="adm-drawer-f">
-              <button className="adm-btn ghost" onClick={() => setRequesting(null)}>Cancel</button>
-              <button className="adm-btn primary" disabled={!requesting.amount || saving} onClick={submitRequest}>{saving ? 'Submitting…' : 'Request withdrawal'}</button>
-            </div>
-          </div>
-        </>
-      )}
+  return <div className="panel">
+    <div className="panel-h">
+      <h3>Withdrawals</h3>
+      <button className="adm-btn primary" disabled={balance == null || balance < 100} onClick={() => { setRequestError(''); setRequest(true); }}>Request withdrawal</button>
     </div>
-  );
+    <p>Available balance <strong>{balance == null ? 'Unavailable' : fn(balance)}</strong></p>
+    {error && <p role="alert">{error} <button className="link-btn" onClick={load}>Retry</button></p>}
+    {result && <div className="adm-table-wrap"><table className="adm-table">
+      <thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+      <tbody>{result.items?.length ? result.items.map((item) => <tr key={item.id}>
+        <td>{item.reference}</td><td>{fn(Number(item.amount))}</td><td>{item.status}</td><td>{fmtDate(item.created_at)}</td>
+      </tr>) : <tr><td colSpan={4}>No withdrawal requests yet.</td></tr>}</tbody>
+    </table></div>}
+    {result?.pagination && <Pager page={page} pages={result.pagination.last_page} total={result.pagination.total} perPage={20} onPage={setPage} />}
+    {request && typeof document !== 'undefined' && createPortal(
+      <>
+        <div className="adm-drawer-scrim ms-modal-scrim" onClick={() => { if (!saving) setRequest(null); }} />
+        <form className="adm-modal ms-modal ms-modal-sm" role="dialog" aria-modal="true" aria-label={'Request ' + storeLabel + ' withdrawal'} onSubmit={submit}>
+          <div className="adm-drawer-h">
+            <h3>Request withdrawal</h3>
+            <button type="button" className="adm-icon-btn" disabled={saving} onClick={() => setRequest(null)} aria-label="Close"><Icon name="close" size={20} /></button>
+          </div>
+          <div className="adm-drawer-body">
+            <p>Minimum withdrawal {fn(100)}</p>
+            <label className="adm-field"><span>Amount</span><input name="amount" type="number" min="100" max={balance} step="0.01" required /></label>
+            {fields.map(([key, label, maxLength]) => <label className="adm-field" key={key}><span>{label}</span><input name={key} maxLength={maxLength} inputMode={key === 'account_number' ? 'numeric' : undefined} required /></label>)}
+            {requestError && <p role="alert">{requestError}</p>}
+          </div>
+          <div className="adm-drawer-f ms-modal-footer">
+            <div className="ms-modal-footer-actions">
+              <button type="button" className="adm-btn ghost" disabled={saving} onClick={() => setRequest(null)}>Cancel</button>
+              <button type="submit" className="adm-btn primary" disabled={saving}>{saving ? 'Submitting...' : 'Request withdrawal'}</button>
+            </div>
+          </div>
+        </form>
+      </>,
+      document.body,
+    )}
+  </div>;
 }
 
 /* ---- Transactions (read-only ledger) ---- */
@@ -1394,58 +1559,26 @@ export function MSTransactions() {
 }
 
 /* ---- Messages (real in-app chat with customers) ---- */
-function normalizeConvoSummary(c) {
-  return {
-    id: pick(c, ['id', 'conversation_id'], null),
-    customer: pick(c, ['customer_name'], null) || pick(c.customer || c.user || {}, ['name'], 'Customer'),
-    preview: pick(c, ['last_message', 'preview'], null) || pick(c.latest_message || {}, ['message', 'body', 'text'], ''),
-    unread: Number(pick(c, ['unread_count', 'unread'], 0)),
-  };
-}
-
 export function MSMessages() {
   const { toast, user } = useStore();
   const [convos, setConvos] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [activeId, setActiveId] = useState(null);
-  const [messages, setMessages] = useState([]);
-  const [threadLoading, setThreadLoading] = useState(false);
-  const [sending, setSending] = useState(false);
+
+  const loadConversations = useCallback(async () => {
+    const result = await myMicrostoreApi.chats({ per_page: 50 });
+    setConvos(unwrapList(result).map(normalizeConvoSummary));
+  }, []);
+
+  useStoreChatSocket(user?.id ? `private-store-inbox.${user.id}` : null, () => {
+    loadConversations().catch(() => {});
+  }, 15000);
 
   useEffect(() => {
-    myMicrostoreApi.chats({ per_page: 50 })
-      .then((res) => setConvos(unwrapList(res).map(normalizeConvoSummary)))
+    loadConversations()
       .catch((e) => toast(messageFrom(e, 'Could not load messages')))
       .finally(() => setLoaded(true));
-  }, [toast]);
-
-  const openConvo = async (id) => {
-    setActiveId(id);
-    setThreadLoading(true);
-    try {
-      const res = await myMicrostoreApi.getChat(id);
-      const conv = res?.conversation || res;
-      setMessages(pickMsgList(conv).map((m) => normalizeChatMessage(m, user?.id)));
-    } catch (e) {
-      toast(messageFrom(e, 'Could not open conversation'));
-    } finally {
-      setThreadLoading(false);
-    }
-  };
-
-  const sendReply = async (text) => {
-    setSending(true);
-    const optimistic = { id: `opt-${Date.now()}`, text, mine: true, date: new Date().toISOString() };
-    setMessages((m) => [...m, optimistic]);
-    try {
-      await myMicrostoreApi.replyChat(activeId, { body: text });
-    } catch (e) {
-      toast(messageFrom(e, 'Reply failed to send'));
-      setMessages((m) => m.filter((x) => x.id !== optimistic.id));
-    } finally {
-      setSending(false);
-    }
-  };
+  }, [loadConversations, toast]);
 
   if (loaded && convos.length === 0) {
     return <ComingSoon title="Messages" icon="chat" desc="No customer messages yet — conversations started from your storefront will show up here." />;
@@ -1462,7 +1595,7 @@ export function MSMessages() {
         )) : convos.map((c) => (
           <button
             key={c.id}
-            onClick={() => openConvo(c.id)}
+            onClick={() => setActiveId(c.id)}
             style={{
               width: '100%', textAlign: 'left', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 2,
               background: activeId === c.id ? 'var(--surface-2)' : 'transparent', borderBottom: '1px solid var(--border)',
@@ -1482,15 +1615,7 @@ export function MSMessages() {
         ) : (
           <>
             <button className="ms-inbox-back" onClick={() => setActiveId(null)}><Icon name="chevleft" size={16} /> Back</button>
-            {threadLoading ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 16, flex: 1 }}>
-                <div className="adm-skel" style={{ width: '55%', height: 34, borderRadius: 14, alignSelf: 'flex-start' }} />
-                <div className="adm-skel" style={{ width: '40%', height: 34, borderRadius: 14, alignSelf: 'flex-end' }} />
-                <div className="adm-skel" style={{ width: '60%', height: 34, borderRadius: 14, alignSelf: 'flex-start' }} />
-              </div>
-            ) : (
-              <ChatThread messages={messages} onSend={sendReply} sending={sending} placeholder="Reply to customer…" />
-            )}
+            <StoreChatThread key={activeId + ":" + user?.id} api={myMicrostoreApi} target={activeId} userId={user?.id} toast={toast} owner placeholder="Reply to customer…" />
           </>
         )}
       </div>

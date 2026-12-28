@@ -432,6 +432,27 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 .adm-supplier-metrics > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .adm-supplier-metrics span { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .04em; font-family: var(--font-display); font-weight: 700; }
 .adm-supplier-metrics b { font-size: 13px; font-family: var(--font-display); }
+.adm-price-fx { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--text-muted); line-height: 1.4; }
+.adm-price-fx b { color: var(--text); font-weight: 700; }
+.adm-price-rows { display: flex; flex-direction: column; border-top: 1px solid var(--border); margin-top: 2px; }
+.adm-price-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.adm-price-row:last-child { border-bottom: none; padding-bottom: 2px; }
+.adm-price-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adm-price-row-label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 600; color: var(--text); }
+.adm-price-row-formula { font-size: 11.5px; color: var(--text-muted); line-height: 1.35; word-break: break-word; }
+.adm-price-row-val { font-family: var(--font-display); font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.adm-price-pill { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); }
+.adm-price-row.sub { border-top: 1px solid var(--border); border-bottom: 1px dashed var(--border); margin-top: 2px; padding-top: 9px; }
+.adm-price-row.sub .adm-price-row-label, .adm-price-row.sub .adm-price-row-val { font-weight: 700; }
+.adm-price-row.total { border-top: 1.5px solid var(--border); border-bottom: none; padding-top: 10px; }
+.adm-price-row.total .adm-price-row-label { font-size: 13.5px; font-weight: 700; }
+.adm-price-row.total .adm-price-row-val { font-size: 15px; color: var(--primary); }
+.adm-price-row.discount { border-top: 1px dashed var(--border); }
+.adm-price-row.discount .adm-price-row-val { color: var(--red); }
+.adm-price-row.profit { border-top: 1.5px solid var(--border); border-bottom: none; padding-top: 10px; }
+.adm-price-row.profit .adm-price-row-label { font-size: 13.5px; font-weight: 700; }
+.adm-price-row.profit .adm-price-row-val { font-size: 15px; color: var(--success); }
+.adm-price-row.profit.loss .adm-price-row-val { color: var(--red); }
 @media (max-width: 760px) {
   .adm-prod-modal-grid { grid-template-columns: 1fr; }
   .adm-field-row-3 { grid-template-columns: 1fr; }
@@ -658,6 +679,26 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
 .prc-savebar { position: sticky; bottom: 14px; z-index: 40; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 18px; border-radius: var(--r-lg); background: var(--surface); border: 1.5px solid var(--primary); box-shadow: var(--shadow-pop); margin-top: 10px; flex-wrap: wrap; }
 .prc-savebar-info { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 13.5px; }
 
+.prc-progress { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 16px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 10px; }
+.prc-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.prc-progress-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
+.prc-progress-title b { font-family: var(--font-display); font-weight: 700; color: var(--text); }
+.prc-progress-right { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 13px; color: var(--text-muted); }
+.prc-progress-track { height: 7px; border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; }
+.prc-progress-bar { height: 100%; border-radius: var(--r-pill); background: var(--primary); transition: width .35s ease; }
+.prc-progress-bar.ok { background: var(--success); }
+.prc-progress-bar.warn { background: var(--gold); }
+.prc-progress-bar.bad { background: var(--red); }
+.prc-progress-bar.indeterminate { width: 38%; animation: prc-indeterminate 1.4s ease-in-out infinite; }
+.prc-progress-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+.prc-progress-errors { font-size: 12px; color: var(--text-muted); }
+.prc-progress-errors summary { cursor: pointer; font-weight: 600; color: var(--red); }
+.prc-progress-errors ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+@keyframes prc-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
 @media (max-width: 960px) {
   .prc-kpis { grid-template-columns: repeat(2, 1fr); }
   .prc-grid { grid-template-columns: 1fr; }
@@ -781,6 +822,8 @@ tr.row-flash { box-shadow: inset 3px 0 0 var(--primary); }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
 }
 .adm-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; flex: none; }
+.adm-pill-trunc { max-width: 170px; overflow: hidden; }
+.adm-pill-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .adm-rowact button {
   background: var(--surface);
   transition: background .14s var(--ease), color .14s var(--ease), border-color .14s var(--ease), transform .12s var(--ease);

@@ -1,4 +1,5 @@
 'use client';
+import { POLICY_PATHS } from '@/lib/policyRoutes';
 /* LIMITRA chrome, header, mega menu, mini-cart, footer, mobile nav — ported from legacy/chrome.jsx */
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -156,26 +157,53 @@ export function ThemeToggle({ compact }) {
 
 function SearchBody({ v, setV, close, go, setQuery, searchHistory, addSearch, clearSearch }) {
   const { loadCatalog, catalogVersion } = useStore();
-  const [remoteSuggestions, setRemoteSuggestions] = useState([]);
+  const [remoteState, setRemoteState] = useState({ query: '', products: [], categories: [], loaded: false, failed: false });
   useEffect(() => {
     if (PRODUCTS.length === 0) loadCatalog?.();
   }, [loadCatalog]);
 
   const q = v.trim().toLowerCase();
   useEffect(() => {
-    if (q.length < 2) { setRemoteSuggestions([]); return; }
+    if (q.length < 2) {
+      setRemoteState({ query: '', products: [], categories: [], loaded: false, failed: false });
+      return;
+    }
     let active = true;
     const t = setTimeout(() => {
       productsApi.suggestions({ q })
-        .then((res) => { if (active) setRemoteSuggestions(Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []); })
-        .catch(() => {});
+        .then((res) => {
+          if (!active) return;
+          const products = Array.isArray(res?.products)
+            ? res.products
+            : Array.isArray(res?.items)
+              ? res.items
+              : Array.isArray(res?.data?.products)
+                ? res.data.products
+                : Array.isArray(res)
+                  ? res
+                  : [];
+          const categories = Array.isArray(res?.categories)
+            ? res.categories
+            : Array.isArray(res?.data?.categories)
+              ? res.data.categories
+              : [];
+          products.forEach((p) => {
+            if (p?.id && p?.image && !REAL_IMG[p.id]) REAL_IMG[p.id] = p.image;
+          });
+          setRemoteState({ query: q, products, categories, loaded: true, failed: false });
+        })
+        .catch(() => {
+          if (active) setRemoteState({ query: q, products: [], categories: [], loaded: true, failed: true });
+        });
     }, 180);
     return () => { active = false; clearTimeout(t); };
   }, [q]);
 
   const localResults = q ? PRODUCTS.filter((p) => (p.name + ' ' + p.brand + ' ' + p.category).toLowerCase().includes(q)).slice(0, 6) : [];
-  const results = remoteSuggestions.length > 0 ? remoteSuggestions.slice(0, 6) : localResults;
-  const catMatches = q ? CATEGORIES.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 4) : [];
+  const localCats = q ? CATEGORIES.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 4) : [];
+  const hasFreshRemote = q.length >= 2 && remoteState.query === q && remoteState.loaded && !remoteState.failed;
+  const results = hasFreshRemote ? remoteState.products.slice(0, 6) : localResults;
+  const catMatches = hasFreshRemote ? remoteState.categories.slice(0, 4) : localCats;
   const recommended = (() => {
     const picked = [];
     const seen = new Set();
@@ -194,7 +222,7 @@ function SearchBody({ v, setV, close, go, setQuery, searchHistory, addSearch, cl
     return picked;
   })();
   void catalogVersion;
-  const trending = ['Apex 14 Pro', 'wireless earbuds', 'gaming laptop', 'smart bulb', 'power bank'];
+  const trending = ['smartphones', 'wireless earbuds', 'laptop', 'skincare', 'power bank'];
   const submit = (term) => {const t = (term ?? v).trim();if (!t) return;addSearch(t);setQuery(t);close();go('search', encodeURIComponent(t));};
   const openProduct = (id) => {close();go('product', id);};
   return (
@@ -236,9 +264,14 @@ function SearchBody({ v, setV, close, go, setQuery, searchHistory, addSearch, cl
           <div className="sm-results">
                   {results.map((p) =>
             <button key={p.id} className="sm-result" onClick={() => openProduct(p.id)}>
-                      <div className="sm-result-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></div>
-                      <div className="sm-result-info"><b>{p.name}</b><small className="muted">{p.brand} · {(CATEGORIES.find((c) => c.slug === p.category) || {}).name}</small></div>
-                      <span className="sm-result-price">{naira(p.price)}</span>
+                      <div className="sm-result-thumb"><Thumb product={p} src={p.image || REAL_IMG[p.id]} /></div>
+                      <div className="sm-result-info">
+                        <b>{p.name}</b>
+                        <small className="muted">
+                          {[p.brand, p.category_name || (CATEGORIES.find((c) => c.slug === p.category) || {}).name].filter(Boolean).join(' · ')}
+                        </small>
+                      </div>
+                      <span className="sm-result-price">{naira(Number(p.price || 0))}</span>
                     </button>
             )}
                 </div>
@@ -343,7 +376,10 @@ function MegaMenu({ onClose }) {
 }
 
 function MiniCart({ open, onClose }) {
-  const { cart, setQty, removeItem, cartTotal, cartCount, go, toast } = useStore();
+  const { cart, setQty, removeItem, cartTotal, cartCount, go, toast, loadCatalog } = useStore();
+  useEffect(() => {
+    if (open && cart.some((item) => !item.product && !byId(item.id))) loadCatalog();
+  }, [cart, open, loadCatalog]);
   return (
     <>
       <div className={'scrim' + (open ? ' on' : '')} onClick={onClose} />
@@ -794,7 +830,7 @@ Fast nationwide delivery.</p>
       </div>
       <div className="foot-bottom wrap">
         <span>© 2026 Limitra Ltd. All rights reserved.</span>
-        <span className="row" style={{ gap: 20 }}><Link href="/help/privacy">Privacy</Link><Link href="/help/terms">Terms</Link><Link href="/help/cookies">Cookies</Link></span>
+        <span className="row" style={{ gap: 20 }}><Link href={POLICY_PATHS.privacy}>Privacy</Link><Link href={POLICY_PATHS.terms}>Terms</Link><Link href={POLICY_PATHS.cookies}>Cookies</Link><Link href="/pages/returns-and-refunds">Returns</Link></span>
       </div>
     </footer>);
 

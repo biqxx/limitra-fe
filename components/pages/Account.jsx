@@ -1,17 +1,21 @@
 'use client';
 /* LIMITRA, Account, Wishlist, Order Tracking, Help — ported from legacy/pages-account.jsx */
-import { useState, useEffect } from 'react';
+import { usePageCopy } from '@/lib/usePageCopy';
+import { useState, useEffect, useRef } from 'react';
+import { DEFAULT_FAQS, HELP_FAQ_SLUG, parseHelpFaq } from '@/lib/helpFaq';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { Breadcrumbs, EmptyState, ProductCard, Skel, SkeletonLines, ProductGridSkeleton } from '@/components/ui/Shared';
-import { Modal, AddressForm, CardForm, CardBrandMark, Field } from '@/components/forms/Shared';
+import { Modal, AddressForm, CardBrandMark, Field } from '@/components/forms/Shared';
 import { naira, byId } from '@/lib/data';
 import {
   authApi, profileApi, ordersApi, favoritesApi, sharedWishlistsApi, supportTicketsApi,
-  privacyApi, walletApi, returnsApi, notificationsApi, userPreferencesApi, referralsApi,
+  privacyApi, walletApi, returnsApi, notificationsApi, userPreferencesApi, referralsApi, supportAttachmentsApi, contentApi,
 } from '@/lib/api/endpoints';
+import { apiFetch } from '@/lib/api/client';
 import { messageFrom } from '@/lib/api/errors';
+import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
 
 // GET /orders and /orders/{id} have no documented response shape (generic
 // SuccessResponse) — every field below is read defensively under several
@@ -35,6 +39,7 @@ function normalizeOrder(o) {
   const status = String(o.status ?? 'pending_payment').toLowerCase();
   return {
     id: o.id ?? o.order_id ?? o.order_number,
+    number: o.number ?? o.order_number ?? o.id,
     status,
     date: o.created_at ?? o.date ?? o.placed_at,
     itemCount,
@@ -45,27 +50,23 @@ function normalizeOrder(o) {
 
 // Shared by Dashboard, Orders and TrackingPage — each fetches independently
 // since they need different filters, not shared state.
-function useOrders(params) {
-  const [orders, setOrders] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-  const key = JSON.stringify(params || {});
+function useOrders(params = {}) {
+  const [result, setResult] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const key = JSON.stringify(params);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await ordersApi.list(params);
-        const list = Array.isArray(res) ? res : (res?.data ?? res?.items ?? res?.orders ?? []);
-        if (!cancelled) setOrders((Array.isArray(list) ? list : []).map(normalizeOrder));
-      } catch (e) {
-        if (!cancelled) setOrders([]);
-      } finally {
-        if (!cancelled) setLoaded(true);
-      }
-    })();
+    ordersApi.list(JSON.parse(key)).then((res) => {
+      const list = Array.isArray(res) ? res : res?.items ?? [];
+      if (!cancelled) setResult({ key, revision, orders: list.map(normalizeOrder), pagination: res?.pagination });
+    }).catch((error) => {
+      if (!cancelled) setResult({ key, revision, orders: [], error: messageFrom(error) });
+    });
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return { orders, loaded };
+  }, [key, revision]);
+  const current = result?.key === key && result.revision === revision ? result : null;
+  return { orders: current?.orders ?? [], loaded: Boolean(current), pagination: current?.pagination,
+    error: current?.error, reload: () => setRevision(value => value + 1) };
 }
 
 function displayName(user) {
@@ -153,7 +154,7 @@ function fmtDate(d) {
 
 function Dashboard() {
   const { go, wish, walletBalance, user } = useStore();
-  const { orders, loaded } = useOrders();
+  const { orders, loaded, reload } = useOrders();
   const stats = [
     ['package', 'Total orders', orders.length, 'orders'],
     ['truck', 'In transit', orders.filter(o => o.status === 'in_transit' || o.status === 'shipped').length, 'orders'],
@@ -181,33 +182,63 @@ function Dashboard() {
         <div className="row between" style={{ marginBottom: 16 }}><h3>Recent orders</h3><button className="link-btn" onClick={() => go('orders')}>View all</button></div>
         {!loaded ? <OrderRowSkeleton count={3} /> : recent.length === 0
           ? <p className="muted" style={{ fontSize: 14 }}>No orders yet.</p>
-          : <OrderList orders={recent} />}
+          : <OrderList orders={recent} onChange={reload} />}
       </div>
     </>
   );
 }
 
-const RETURN_REASONS = ['Item damaged or defective', 'Wrong item received', 'Not as described', 'No longer needed', 'Other'];
+const RETURN_REASONS = { damaged: 'Damaged', defective: 'Defective', wrong_item: 'Wrong item', not_as_described: 'Not as described', missing_parts: 'Missing parts', other: 'Other' };
+const DEFAULT_RETURN_RESOLUTIONS = ['refund', 'store_credit', 'replacement'];
+
+function optionLabel(value) {
+  const text = value.replaceAll('_', ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 function ReturnModal({ order, saving, onClose, onSave }) {
-  const [reason, setReason] = useState(RETURN_REASONS[0]);
-  const [note, setNote] = useState('');
+  const { publicSettings } = useStore();
+  const resolutions = publicSettings?.returns?.['returns.allowed_resolutions'] ?? DEFAULT_RETURN_RESOLUTIONS;
+  const items = Array.isArray(order.raw.items) ? order.raw.items.filter(item => item.id && item.quantity > 0) : [];
+  const [selection, setSelection] = useState({});
+  const [resolution, setResolution] = useState('');
+  const [notes, setNotes] = useState('');
+  const selected = items.filter(item => selection[item.id]?.selected);
+  const resolved = resolutions.includes(resolution) ? resolution : resolutions[0];
+  const update = (item, change) => setSelection(prev => ({ ...prev, [item.id]: { quantity: '1', reason: 'damaged', ...prev[item.id], ...change } }));
+  const submit = (event) => {
+    event.preventDefault();
+    if (!selected.length || !resolved || saving) return;
+    onSave({ resolution: resolved, notes: notes.trim() || undefined, items: selected.map(item => ({
+      order_item_id: item.id, quantity: Number(selection[item.id].quantity), reason: selection[item.id].reason,
+    })) });
+  };
   return (
-    <Modal title={`Request a return · #${order.id}`} sub="We'll review this and follow up on next steps." onClose={onClose}>
-      <label className="adm-field" style={{ marginBottom: 14 }}>
-        <span>Reason</span>
-        <select value={reason} onChange={e => setReason(e.target.value)}>
-          {RETURN_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
-        </select>
-      </label>
-      <label className="adm-field">
-        <span>Details (optional)</span>
-        <textarea rows="4" value={note} onChange={e => setNote(e.target.value)} placeholder="Anything else that would help us process this" />
-      </label>
-      <div className="row" style={{ gap: 10, justifyContent: 'flex-end', marginTop: 18 }}>
-        <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-        <button className="btn btn-primary" onClick={() => onSave({ reason, note: note.trim() || undefined })} disabled={saving}>{saving ? 'Submitting…' : 'Submit request'}</button>
-      </div>
+    <Modal title={"Request a return · " + order.number} sub="Select the items you want to return." onClose={onClose}>
+      <form onSubmit={submit}>
+        {items.map(item => {
+          const choice = selection[item.id];
+          return (
+            <fieldset key={item.id} style={{ marginBottom: 12 }} disabled={saving}>
+              <label><input type="checkbox" checked={!!choice?.selected} onChange={e => update(item, { selected: e.target.checked })} /> {item.name}</label>
+              {choice?.selected && <>
+                <label className="adm-field"><span>Quantity</span><input type="number" min="1" max={item.quantity} required value={choice.quantity} onChange={e => update(item, { quantity: e.target.value })} /></label>
+                <label className="adm-field"><span>Reason</span><select value={choice.reason} onChange={e => update(item, { reason: e.target.value })}>
+                  {Object.entries(RETURN_REASONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select></label>
+              </>}
+            </fieldset>
+          );
+        })}
+        <label className="adm-field"><span>Preferred resolution</span><select value={resolved ?? ""} onChange={e => setResolution(e.target.value)}>
+          {resolutions.map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
+        </select></label>
+        <label className="adm-field"><span>Details (optional)</span><textarea rows="3" maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></label>
+        <div className="modal-foot">
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="btn btn-primary" disabled={saving || !selected.length || !resolved}>{saving ? "Submitting…" : "Submit request"}</button>
+        </div>
+      </form>
     </Modal>
   );
 }
@@ -231,10 +262,31 @@ function OrderRowSkeleton({ count = 3 }) {
   );
 }
 
-function OrderList({ orders }) {
-  const { go, toast } = useStore();
+function OrderList({ orders, onChange }) {
+  const { go, toast, refreshCart } = useStore();
   const [returning, setReturning] = useState(null); // order object or null
   const [saving, setSaving] = useState(false);
+  const [paying, setPaying] = useState(null);
+  const resumePayment = async (order) => {
+    setPaying(order.id);
+    try {
+      const latest = await ordersApi.get(order.id);
+      if (latest.payment_status === 'paid') {
+        toast('This order has already been paid.');
+      } else {
+        const payment = await startOrderPayment(latest);
+        if (paymentRedirect(payment)) return;
+        if (isPaid(payment.status)) toast('Payment confirmed.');
+        else if (paymentFailed(payment.status)) toast(payment.failure_message || 'Payment failed.', 'error');
+        else toast('Payment is awaiting confirmation.');
+      }
+      onChange?.();
+    } catch (error) {
+      toast(messageFrom(error), 'error');
+    } finally {
+      setPaying(null);
+    }
+  };
   const submitReturn = async (data) => {
     setSaving(true);
     try {
@@ -252,29 +304,35 @@ function OrderList({ orders }) {
       {orders.map(o => (
         <div className="order-row" key={o.id}>
           <div className="or-main">
-            <div className="or-id"><b>{o.id}</b><StatusPill status={o.status} /></div>
+            <div className="or-id"><b>{o.number}</b><StatusPill status={o.status} /></div>
             <span className="muted" style={{ fontSize: 13 }}>{fmtDate(o.date)} · {o.itemCount} {o.itemCount === 1 ? 'item' : 'items'}</span>
           </div>
           <div className="or-meta">
             <b>{naira(o.total)}</b>
           </div>
           <div className="or-actions">
-            {o.status !== 'cancelled' && <button className="btn btn-outline btn-sm" onClick={() => go('tracking', o.id)}><Icon name="truck" size={15} /> Track</button>}
+            {o.status === 'pending_payment' && ['card', 'bank_transfer'].includes(o.raw.payment_method) && o.raw.payment_status !== 'paid' && (
+              <button type="button" className="btn btn-primary btn-sm" disabled={paying !== null} onClick={() => resumePayment(o)}>
+                {paying === o.id ? 'Checking payment…' : 'Pay now'}
+              </button>
+            )}
+            {o.status !== 'cancelled' && <button className="btn btn-outline btn-sm" onClick={() => go('tracking', o.raw.public_id ?? o.id)}><Icon name="truck" size={15} /> Track</button>}
             {o.status === 'delivered' && <button className="btn btn-ghost btn-sm" onClick={() => setReturning(o)}><Icon name="refresh" size={15} /> Request return</button>}
             {['pending_payment', 'confirmed'].includes(o.status) && (
               <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={async () => {
                 if (!window.confirm('Cancel this order?')) return;
-                try { await ordersApi.cancel(o.id, { reason: 'Customer cancelled' }); toast('Order cancelled'); }
+                try { await ordersApi.cancel(o.id, 'Customer cancelled'); toast('Order cancelled'); onChange?.(); }
                 catch (e) { toast(messageFrom(e)); }
               }}>Cancel</button>
             )}
             <button className="btn btn-ghost btn-sm" onClick={async () => {
               try {
                 await ordersApi.buyAgain(o.id);
+                await refreshCart();
                 toast('Items added to your cart');
                 go('cart');
-              } catch {
-                go('shop', 'all');
+              } catch (error) {
+                toast(messageFrom(error), 'error');
               }
             }}>Buy again</button>
           </div>
@@ -287,20 +345,27 @@ function OrderList({ orders }) {
 
 function Orders() {
   const [filter, setFilter] = useState('all');
-  const { orders, loaded } = useOrders();
+  const [page, setPage] = useState(1);
+  const { orders, loaded, pagination, error, reload } = useOrders(filter === 'all' ? { page } : { page, status: filter });
   const tabs = [['all', 'All'], ['active', 'Active'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
-  const list = filter === 'all' ? orders
-    : filter === 'active' ? orders.filter(o => !['delivered', 'cancelled'].includes(o.status))
-    : orders.filter(o => o.status === filter);
   return (
     <>
       <h1 style={{ fontSize: 26, marginBottom: 18 }}>My orders</h1>
       <div className="pill-tabs">
-        {tabs.map(([v, l]) => <button key={v} className={'pill-tab' + (filter === v ? ' on' : '')} onClick={() => setFilter(v)}>{l}</button>)}
+        {tabs.map(([v, l]) => <button key={v} className={'pill-tab' + (filter === v ? ' on' : '')} onClick={() => { setFilter(v); setPage(1); }}>{l}</button>)}
       </div>
-      {!loaded ? <div className="acct-panel"><OrderRowSkeleton count={5} /></div> : list.length === 0
-        ? <EmptyState icon="package" title="No orders here" body="Nothing to show for this filter yet." />
-        : <div className="acct-panel"><OrderList orders={list} /></div>}
+      {!loaded ? <div className="acct-panel"><OrderRowSkeleton count={5} /></div> : error
+        ? <EmptyState icon="package" title="Could not load orders" body={error} action="Retry" onAction={reload} />
+        : orders.length === 0
+          ? <EmptyState icon="package" title="No orders here" body="Nothing to show for this filter yet." />
+          : <div className="acct-panel"><OrderList orders={orders} onChange={reload} /></div>}
+      {loaded && !error && (page > 1 || pagination?.last_page > 1) && (
+        <div className="row between" style={{ marginTop: 16 }}>
+          <button className="btn btn-outline btn-sm" onClick={() => setPage(page - 1)} disabled={page === 1}>Previous</button>
+          <span>Page {page} of {pagination?.last_page ?? page}</span>
+          <button className="btn btn-outline btn-sm" onClick={() => setPage(page + 1)} disabled={page >= (pagination?.last_page ?? page)}>Next</button>
+        </div>
+      )}
     </>
   );
 }
@@ -316,16 +381,48 @@ function normalizeTicket(t) {
   };
 }
 
+const DEFAULT_TICKET_CATEGORIES = ['order', 'payment', 'delivery', 'return_refund', 'product', 'account', 'technical', 'other'];
+const SUPPORT_FILE_TYPES = '.jpg,.jpeg,.png,.webp,.pdf,.txt,.doc,.docx';
+
+function supportPayload(fields, files) {
+  if (!files.length) return fields;
+  const payload = new FormData();
+  for (const [key, value] of Object.entries(fields)) if (value) payload.append(key, value);
+  for (const file of files) payload.append('attachments[]', file);
+  return payload;
+}
+
+async function downloadSupportAttachment(file) {
+  const blob = await supportAttachmentsApi.get(file.id);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name || 'attachment';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function CreateTicketModal({ onClose, onCreate, saving }) {
+  const { publicSettings } = useStore();
+  const categories = publicSettings?.support?.['support.allowed_categories'] ?? DEFAULT_TICKET_CATEGORIES;
+  const [category, setCategory] = useState('');
+  const [files, setFiles] = useState([]);
+  const chosenCategory = categories.includes(category) ? category : categories[0];
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   return (
     <Modal title="New support ticket" onClose={onClose}>
-      <label className="adm-field" style={{ marginBottom: 14 }}><span>Subject</span><input value={subject} onChange={e => setSubject(e.target.value)} placeholder="What do you need help with?" autoFocus /></label>
-      <label className="adm-field"><span>Message</span><textarea rows="5" value={message} onChange={e => setMessage(e.target.value)} placeholder="Describe the issue" /></label>
+      <label className="adm-field" style={{ marginBottom: 14 }}>
+        <span>Category</span><select value={chosenCategory ?? ""} onChange={e => setCategory(e.target.value)}>
+          {categories.map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
+        </select>
+      </label>
+      <label className="adm-field" style={{ marginBottom: 14 }}><span>Subject</span><input maxLength={200} value={subject} onChange={e => setSubject(e.target.value)} placeholder="What do you need help with?" autoFocus /></label>
+      <label className="adm-field"><span>Message</span><textarea rows="5" maxLength={10000} value={message} onChange={e => setMessage(e.target.value)} placeholder="Describe the issue" /></label>
+      <label className="adm-field"><span>Attachments (optional)</span><input type="file" multiple accept={SUPPORT_FILE_TYPES} onChange={e => setFiles(Array.from(e.target.files))} disabled={saving} /></label>
       <div className="row" style={{ gap: 10, justifyContent: 'flex-end', marginTop: 18 }}>
         <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-        <button className="btn btn-primary" onClick={() => onCreate({ subject: subject.trim(), message: message.trim() })} disabled={saving || !subject.trim() || !message.trim()}>{saving ? 'Creating…' : 'Create ticket'}</button>
+        <button className="btn btn-primary" onClick={() => onCreate(supportPayload({ category: chosenCategory, subject: subject.trim(), message: message.trim() }, files))} disabled={saving || !chosenCategory || subject.trim().length < 5 || message.trim().length < 10}>{saving ? 'Creating…' : 'Create ticket'}</button>
       </div>
     </Modal>
   );
@@ -336,6 +433,8 @@ function TicketThread({ ticketId, onBack, onClosed }) {
   const [ticket, setTicket] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [reply, setReply] = useState('');
+  const [replyFiles, setReplyFiles] = useState([]);
+  const replyFilesInput = useRef(null);
   const [sending, setSending] = useState(false);
 
   const reload = async () => {
@@ -361,11 +460,13 @@ function TicketThread({ ticketId, onBack, onClosed }) {
   }, [ticketId]);
 
   const sendReply = async () => {
-    if (!reply.trim() || sending) return;
+    if ((!reply.trim() && !replyFiles.length) || sending) return;
     setSending(true);
     try {
-      await supportTicketsApi.message(ticketId, { message: reply.trim() });
+      await supportTicketsApi.message(ticketId, supportPayload({ message: reply.trim() }, replyFiles));
       setReply('');
+      setReplyFiles([]);
+      if (replyFilesInput.current) replyFilesInput.current.value = '';
       await reload();
     } catch (e) { toast(messageFrom(e)); } finally { setSending(false); }
   };
@@ -408,10 +509,13 @@ function TicketThread({ ticketId, onBack, onClosed }) {
         {(Array.isArray(messages) ? messages : []).length === 0 ? <p className="muted">No messages yet.</p> : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {messages.map((m, i) => {
-              const fromStaff = m.is_staff ?? m.from_admin ?? (m.author?.role === 'staff') ?? (m.sender === 'staff');
+              const fromStaff = m.sender_type === 'staff';
               return (
                 <div key={m.id ?? i} style={{ alignSelf: fromStaff ? 'flex-start' : 'flex-end', maxWidth: '80%', background: fromStaff ? 'var(--surface-2)' : 'var(--primary-soft)', borderRadius: 'var(--r-md)', padding: '10px 14px' }}>
-                  <p style={{ margin: 0, fontSize: 13.5 }}>{m.message ?? m.body ?? m.text}</p>
+                  {m.message && <p style={{ margin: 0, fontSize: 13.5, whiteSpace: "pre-wrap" }}>{m.message}</p>}
+                  {m.attachments?.map(file => (
+                    <div key={file.id}><button className="btn btn-ghost btn-sm" onClick={() => downloadSupportAttachment(file).catch(error => toast(messageFrom(error), "error"))}>{file.name || "Download attachment"}</button></div>
+                  ))}
                   <small className="muted" style={{ fontSize: 11 }}>{fmtDate(m.created_at)}</small>
                 </div>
               );
@@ -421,8 +525,9 @@ function TicketThread({ ticketId, onBack, onClosed }) {
       </div>
       {t.status !== 'closed' && (
         <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
-          <textarea rows="2" style={{ flex: 1 }} value={reply} onChange={e => setReply(e.target.value)} placeholder="Type a reply…" />
-          <button className="btn btn-primary" onClick={sendReply} disabled={sending || !reply.trim()}>{sending ? 'Sending…' : 'Send'}</button>
+          <textarea rows="2" maxLength={10000} style={{ flex: 1 }} value={reply} onChange={e => setReply(e.target.value)} placeholder="Type a reply…" />
+          <label className="adm-field"><span>Attach files</span><input ref={replyFilesInput} type="file" multiple accept={SUPPORT_FILE_TYPES} onChange={e => setReplyFiles(Array.from(e.target.files))} disabled={sending} /></label>
+          <button className="btn btn-primary" onClick={sendReply} disabled={sending || (!reply.trim() && !replyFiles.length)}>{sending ? 'Sending…' : 'Send'}</button>
         </div>
       )}
     </>
@@ -552,33 +657,25 @@ function Addresses() {
 }
 
 function Payments() {
-  const { cards, saveCard, removeCard, setPrimaryCard, user } = useStore();
-  const [editing, setEditing] = useState(null);
-  const close = () => setEditing(null);
+  const { cards, removeCard, setPrimaryCard, user } = useStore();
   return (
     <>
-      <div className="row between" style={{ marginBottom: 18 }}><h1 style={{ fontSize: 26 }}>Payment methods</h1><button className="btn btn-primary btn-sm" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> Add card</button></div>
+      <h1 style={{ fontSize: 26, marginBottom: 18 }}>Payment methods</h1>
+      <p className="muted" style={{ marginBottom: 18 }}>Cards authorized through the payment provider appear here.</p>
       <div className="pay-cards">
         {cards.map(c => (
-          <div key={c.id} className={'pay-card' + (c.brand === 'Visa' ? ' visa' : c.brand === 'Mastercard' ? ' mc' : ' other')}>
+          <div key={c.id} className="pay-card other">
             <div className="row between"><CardBrandMark brand={c.brand} />{c.primary && <span className="pay-default">Default</span>}</div>
             <div className="pay-num">•••• •••• •••• {c.last}</div>
             <div className="row between pay-foot"><span>{c.name || displayName(user)}</span><span>{c.exp}</span></div>
             <div className="pay-actions">
-              <button className="pay-act" onClick={() => setEditing(c)} title="Edit card"><Icon name="edit" size={15} /></button>
-              {!c.primary && <button className="pay-act" onClick={() => setPrimaryCard(c.id)} title="Set as default"><Icon name="check" size={15} stroke={3} /></button>}
-              {!c.primary && <button className="pay-act" onClick={() => removeCard(c.id)} title="Remove card"><Icon name="trash" size={15} /></button>}
+              {!c.primary && <button className="pay-act" onClick={() => setPrimaryCard(c.id)} aria-label="Set as default"><Icon name="check" size={15} stroke={3} /></button>}
+              <button className="pay-act" onClick={() => removeCard(c.id)} aria-label="Remove card"><Icon name="trash" size={15} /></button>
             </div>
           </div>
         ))}
-        <button className="addr-add" onClick={() => setEditing('new')} style={{ minHeight: 168 }}><Icon name="plus" size={26} /><span>Add new card</span></button>
       </div>
-      <p className="muted" style={{ fontSize: 13, marginTop: 18, display: 'flex', alignItems: 'center', gap: 8 }}><Icon name="lock" size={15} /> Your payment information is encrypted and stored securely.</p>
-      {editing && (
-        <Modal title={editing === 'new' ? 'Add a new card' : 'Edit card'} sub="Cards are stored securely for faster checkout." width={460} onClose={close}>
-          <CardForm initial={editing === 'new' ? null : editing} onSave={d => { saveCard(d); close(); }} onCancel={close} />
-        </Modal>
-      )}
+      {!cards.length && <EmptyState icon="card" title="No saved payment methods" body="Use the secure payment page at checkout to pay by card." />}
     </>
   );
 }
@@ -587,6 +684,16 @@ function Profile() {
   const { toast, go, user, refreshUser } = useStore();
   const [f, setF] = useState({ name: displayName(user), username: user?.username || '', email: user?.email || '', phone: user?.phone || '' });
   const [saving, setSaving] = useState(false);
+  const [consents, setConsents] = useState({ marketing_emails: false, analytics: false });
+  const [savingConsents, setSavingConsents] = useState(false);
+  useEffect(() => {
+    privacyApi.getConsents()
+      .then((res) => {
+        const c = res?.consents || res || {};
+        setConsents({ marketing_emails: Boolean(c.marketing_emails), analytics: Boolean(c.analytics) });
+      })
+      .catch(() => {});
+  }, []);
   const [channels, setChannels] = useState({
     app: { connected: true, value: 'iPhone · this device' },
     email: { connected: true, value: user?.email || '' },
@@ -631,9 +738,9 @@ function Profile() {
             <label>Username</label>
             <div className="input" style={{ display: 'flex', alignItems: 'center', padding: 0, overflow: 'hidden' }}>
               <span style={{ padding: '0 0 0 14px', color: 'var(--text-faint)', fontFamily: 'var(--font-display)', fontWeight: 600 }}>@</span>
-              <input value={f.username} onChange={e => setF(s => ({ ...s, username: e.target.value.replace(/[^a-z0-9_.]/gi, '').toLowerCase() }))} style={{ flex: 1, border: 'none', outline: 'none', background: 'none', padding: '13px 14px 13px 4px' }} placeholder="lucylimitra" />
+              <input value={f.username} onChange={e => setF(s => ({ ...s, username: e.target.value.replace(/[^a-z0-9_.]/gi, '').toLowerCase() }))} style={{ flex: 1, border: 'none', outline: 'none', background: 'none', padding: '13px 14px 13px 4px' }} placeholder="username" />
             </div>
-            <span className="muted" style={{ fontSize: 12, marginTop: 5, display: 'block' }}>limitra.ng/@{f.username || 'username'}</span>
+            <span className="muted" style={{ fontSize: 12, marginTop: 5, display: 'block' }}>@{f.username || 'username'}</span>
           </div>
           <Field label="Email address" full value={f.email} onChange={v => setF(s => ({ ...s, email: v }))} />
           <Field label="Phone number" full value={f.phone} onChange={v => setF(s => ({ ...s, phone: v }))} />
@@ -642,7 +749,7 @@ function Profile() {
       </div>
       <div className="acct-panel" style={{ maxWidth: 560, marginTop: 20 }}>
         <div className="row between" style={{ marginBottom: 4, alignItems: 'flex-start' }}>
-          <h3 style={{ marginBottom: 4 }}>Connected channels</h3>
+          <h3 id="connected-channels" style={{ marginBottom: 4 }}>Connected channels</h3>
           <button className="link-btn" onClick={() => go('channels')}>How it works</button>
         </div>
         <p className="muted" style={{ fontSize: 13.5, marginBottom: 18 }}>Link your channels to one account so your cart, wishlist and orders stay in sync everywhere you shop.</p>
@@ -673,20 +780,42 @@ function Profile() {
 
       <div className="acct-panel" style={{ maxWidth: 560, marginTop: 20 }}>
         <h3 style={{ marginBottom: 6 }}>Privacy &amp; Data</h3>
-        <p className="muted" style={{ fontSize: 13.5, marginBottom: 16 }}>Download a copy of your account data or request account deletion.</p>
+        <p className="muted" style={{ fontSize: 13.5, marginBottom: 14 }}>Manage your communication &amp; analytics consent, export your account data, or request account deletion.</p>
+        <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={consents.marketing_emails}
+              onChange={(e) => setConsents((c) => ({ ...c, marketing_emails: e.target.checked }))}
+            />
+            <span>Receive promotional and product-update emails</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={consents.analytics}
+              onChange={(e) => setConsents((c) => ({ ...c, analytics: e.target.checked }))}
+            />
+            <span>Allow analytics to improve product recommendations</span>
+          </label>
+        </div>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <button
             className="btn btn-outline btn-sm"
+            disabled={savingConsents}
             onClick={async () => {
+              setSavingConsents(true);
               try {
-                await privacyApi.updateConsents({ marketing_emails: true, analytics: true });
+                await privacyApi.updateConsents(consents);
                 toast('Privacy consents saved.');
               } catch (err) {
                 toast(messageFrom(err));
+              } finally {
+                setSavingConsents(false);
               }
             }}
           >
-            Save privacy consents
+            {savingConsents ? 'Saving…' : 'Save privacy consents'}
           </button>
           <button
             className="btn btn-outline btn-sm"
@@ -708,10 +837,18 @@ function Profile() {
                 const res = await privacyApi.exportData();
                 const expId = res?.id ?? res?.data?.id;
                 if (expId) {
-                  await privacyApi.getExport(expId).catch(() => {});
-                  window.open(privacyApi.downloadExportUrl(expId), '_blank', 'noopener');
+                  const statusRes = await privacyApi.getExport(expId).catch(() => null);
+                  if (statusRes?.status === 'completed' || statusRes?.status === 'ready') {
+                    const blob = await apiFetch(`/privacy/exports/${expId}/download`, { responseType: 'blob' });
+                    const dlUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = dlUrl;
+                    a.download = `limitra-data-export-${expId}.json`;
+                    a.click();
+                    URL.revokeObjectURL(dlUrl);
+                  }
                 }
-                toast(expId ? `Data export #${expId} queued.` : 'Data export requested.');
+                toast(expId ? `Data export #${expId} ready/queued.` : 'Data export requested.');
               } catch (err) {
                 toast(messageFrom(err));
               }
@@ -755,7 +892,7 @@ function Profile() {
 
 function Referrals() {
   const { referral, walletBalance, REFERRAL_REWARD, toast, go } = useStore();
-  const link = 'limitra.ng/r/' + referral.code;
+  const link = `https://limitra.com.ng/auth/signup?ref=${encodeURIComponent(referral.code || '')}`;
   const completed = referral.referrals.filter(r => r.status === 'Completed').length;
   const enc = encodeURIComponent;
   const msg = `Shop premium tech, fashion & beauty on Limitra! Use my link and we both win: ${link}`;
@@ -885,8 +1022,9 @@ function AccountWallet() {
     const ref = params.get('reference') || params.get('trxref');
     if (ref) {
       walletApi.verifyDeposit(ref)
-        .then(() => {
-          toast('Deposit verified');
+        .then((data) => {
+          const status = (data?.deposit ?? data)?.status;
+          toast(['success', 'successful', 'succeeded', 'completed', 'paid'].includes(status) ? 'Deposit verified' : status === 'failed' ? 'Deposit failed' : 'Deposit is pending');
           load();
           loadWallet?.();
         })
@@ -918,7 +1056,9 @@ function AccountWallet() {
       const url = dep?.authorization_url || dep?.url;
       const ref = dep?.reference;
       if (url) {
-        window.location.href = url;
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:') throw new Error('Invalid payment gateway URL.');
+        window.location.href = parsed.toString();
         return;
       }
       if (ref) await walletApi.verifyDeposit(ref);
@@ -944,7 +1084,7 @@ function AccountWallet() {
         {txs.length === 0 ? <p className="muted">No wallet transactions yet.</p> : txs.map((t, i) => (
           <div key={t.id || i} className="row between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
             <div><b>{t.description || t.type || 'Transaction'}</b><div className="muted" style={{ fontSize: 12 }}>{fmtDate(t.created_at)}</div></div>
-            <b>{naira(Number(t.amount || 0))}</b>
+            <b>{t.direction === 'debit' ? '−' : t.direction === 'credit' ? '+' : ''}{naira(Math.abs(Number(t.amount || 0)))}</b>
           </div>
         ))}
       </div>
@@ -1328,8 +1468,17 @@ export function TrackingPage({ id }) {
 
 /* ---------------- HELP CENTER ---------------- */
 export function HelpPage({ section }) {
+  const copy = usePageCopy('help');
   const { go, toast, isAuthenticated } = useStore();
   const [open, setOpen] = useState(0);
+  const [faqs, setFaqs] = useState(DEFAULT_FAQS);
+  useEffect(() => {
+    let active = true;
+    contentApi.page(HELP_FAQ_SLUG).then((entry) => {
+      if (active) setFaqs(parseHelpFaq(entry));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
   const [savingTicket, setSavingTicket] = useState(false);
@@ -1357,39 +1506,37 @@ export function HelpPage({ section }) {
     }
   }, [section]);
   const cats = [
-    ['package', 'Orders & delivery', 'Track, change or cancel orders'],
-    ['refresh', 'Returns & refunds', 'Return an item, refund status'],
-    ['card', 'Payments', 'Methods, promo codes, billing'],
-    ['user', 'Account', 'Login, profile, security'],
-    ['shield', 'Buyer protection', 'How you’re covered'],
-    ['store', 'Selling on Limitra', 'Become a verified seller'],
+    ['package', 'Orders', copy("cats.orders-delivery"), copy("cats.track-change-or-cancel-orders")],
+    ['refresh', 'Returns', copy("cats.returns-refunds"), copy("cats.return-an-item-refund-status")],
+    ['card', 'Payments', copy("cats.payments"), copy("cats.methods-promo-codes-billing")],
+    ['user', 'Account', copy("cats.account"), copy("cats.login-profile-security")],
+    ['shield', 'Buyer', copy("cats.buyer-protection"), copy("cats.how-you-re-covered")],
+    ['store', 'Selling', copy("cats.selling-on-limitra"), copy("cats.become-a-verified-seller")],
   ];
-  const faqs = [
-    ['How long does delivery take?', 'Delivery takes 10–14 days nationwide. You’ll get live tracking updates at every step.'],
-    ['What is Limitra’s return policy?', 'You can return most items within 7 days of delivery for a full refund, provided they’re in original condition. Some categories have specific terms shown on the product page.'],
-    ['How do I know a product is genuine?', 'Every Limitra seller is verified and products are quality-checked before dispatch. All orders are covered by our buyer-protection guarantee.'],
-    ['What payment methods are accepted?', 'We accept debit/credit cards, direct bank transfer, and pay-on-delivery in select cities. All payments are encrypted and secure.'],
-    ['Can I change my delivery address after ordering?', 'Yes, if your order hasn’t shipped yet, you can update the address from My Orders. Once shipped, contact support and we’ll do our best to help.'],
+  const contact = [
+    ['headset', 'live-support', 'chat-description', 'start-chat', startChat],
+    ['mail', 'email-us', 'email-description', 'send-email', () => { window.location.href = 'mailto:support@limitra.com.ng'; }],
+    ['phone', 'call-us', 'phone-description', 'call-now', () => { window.location.href = 'tel:+234700546487'; }],
   ];
   return (
     <div className="page page-fade">
       <div className="help-hero">
         <div className="wrap" style={{ textAlign: 'center' }}>
-          <span className="badge badge-soft" style={{ marginBottom: 16 }}><Icon name="headset" size={14} /> Help Center</span>
-          <h1 style={{ fontSize: 38, marginBottom: 10 }}>How can we help?</h1>
-          <p className="muted" style={{ fontSize: 16, marginBottom: 24 }}>Search our knowledge base or browse popular topics below.</p>
+          <span className="badge badge-soft" style={{ marginBottom: 16 }}><Icon name="headset" size={14} />{" " + copy("help-center")}</span>
+          <h1 style={{ fontSize: 38, marginBottom: 10 }}>{copy("how-can-we-help")}</h1>
+          <p className="muted" style={{ fontSize: 16, marginBottom: 24 }}>{copy("search-our-knowledge-base-or-browse-popular")}</p>
           <div className="help-search">
             <Icon name="search" size={20} className="muted" />
-            <input className="sb-input" placeholder="Search help articles…" value={q} onChange={e => setQ(e.target.value)} />
-            <button className="sb-btn" type="button" onClick={() => document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' })}>Search</button>
+            <input className="sb-input" placeholder={copy("placeholder.search-help-articles")} value={q} onChange={e => setQ(e.target.value)} />
+            <button className="sb-btn" type="button" onClick={() => document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' })}>{copy("search")}</button>
           </div>
         </div>
       </div>
 
       <div className="wrap">
         <div className="help-cats">
-          {cats.map(([ic, t, sub]) => (
-            <button key={t} className="help-cat card" onClick={() => { setQ(t.split(' ')[0]); document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' }); }}>
+          {cats.map(([ic, keyword, t, sub]) => (
+            <button key={ic} className="help-cat card" onClick={() => { setQ(keyword); document.getElementById('help-faq')?.scrollIntoView({ behavior: 'smooth' }); }}>
               <span className="help-cat-ic"><Icon name={ic} size={22} /></span>
               <b>{t}</b><small className="muted">{sub}</small>
             </button>
@@ -1397,8 +1544,8 @@ export function HelpPage({ section }) {
         </div>
 
         <div className="help-faq" id="help-faq">
-          <h2 style={{ fontSize: 26, marginBottom: 6, textAlign: 'center' }}>Frequently asked questions</h2>
-          <p className="muted" style={{ textAlign: 'center', marginBottom: 30 }}>Quick answers to the questions we hear most.</p>
+          <h2 style={{ fontSize: 26, marginBottom: 6, textAlign: 'center' }}>{copy("frequently-asked-questions")}</h2>
+          <p className="muted" style={{ textAlign: 'center', marginBottom: 30 }}>{copy("quick-answers-to-the-questions-we-hear")}</p>
           <div className="faq-list">
             {faqs.filter(([qq, a]) => !q.trim() || qq.toLowerCase().includes(q.toLowerCase()) || a.toLowerCase().includes(q.toLowerCase())).map(([qq, a], i) => (
               <div key={i} className={'faq-item' + (open === i ? ' open' : '')}>
@@ -1413,11 +1560,11 @@ export function HelpPage({ section }) {
         </div>
 
         <div className="help-contact" id="help-contact">
-          {[['headset', '24/7 support', 'Chat with our team any time', 'Start chat', startChat], ['mail', 'Email us', 'support@limitra.com.ng · replies in 2 hrs', 'Send email', () => { window.location.href = 'mailto:support@limitra.com.ng'; }], ['phone', 'Call us', '+234 700 LIMITRA · 8am–8pm', 'Call now', () => { window.location.href = 'tel:+234700546487'; }]].map(([ic, t, sub, cta, onClick]) => (
-            <div key={t} className="contact-card card">
+          {contact.map(([ic, t, sub, cta, onClick]) => (
+            <div key={ic} className="contact-card card">
               <span className="contact-ic"><Icon name={ic} size={22} /></span>
-              <b>{t}</b><small className="muted">{sub}</small>
-              <button className="btn btn-outline btn-sm" style={{ marginTop: 12 }} onClick={onClick}>{cta}</button>
+              <b>{copy(`contact.${t}`)}</b><small className="muted">{copy(`contact.${sub}`)}</small>
+              <button className="btn btn-outline btn-sm" style={{ marginTop: 12 }} onClick={onClick}>{copy(`contact.${cta}`)}</button>
             </div>
           ))}
         </div>

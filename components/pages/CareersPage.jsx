@@ -1,5 +1,6 @@
 'use client';
 /* LIMITRA, Careers — ported from legacy/pages-careers.jsx */
+import { usePageCopy } from '@/lib/usePageCopy';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
@@ -109,6 +110,7 @@ function ApplyJobForm({ job, onDone }) {
 }
 
 export function CareersPage() {
+  const copy = usePageCopy('careers');
   const [jobsList, setJobsList] = useState(JOBS);
   const [q, setQ] = useState('');
   const [dept, setDept] = useState('All departments');
@@ -156,21 +158,21 @@ export function CareersPage() {
   }, [q, dept, type, jobsList]);
 
   const benefits = [
-    ['dollar', 'Competitive pay & equity', 'Market-leading salary, performance bonus and share options so you own a piece of what you build.'],
-    ['shield', 'Health & wellness', 'Comprehensive private health insurance for you and your family, plus mental-wellness support.'],
-    ['spark', 'Learning & growth', 'An annual learning budget, mentorship and a clear path to grow your career with us.'],
-    ['refresh', 'Flexible & hybrid work', 'Hybrid schedules and fully-remote roles, with the tools to do your best work anywhere.'],
-    ['tag', 'Staff discount', 'Generous discounts across phones, beauty, hair, fashion and everything on Limitra.'],
-    ['gift', 'Time off & parental leave', 'Generous paid time off, public holidays and fully-paid parental leave for new parents.'],
+    ['dollar', copy("benefits.competitive-pay-equity"), copy("benefits.market-leading-salary-performance-bonus-and-share")],
+    ['shield', copy("benefits.health-wellness"), copy("benefits.comprehensive-private-health-insurance-for-you-and")],
+    ['spark', copy("benefits.learning-growth"), copy("benefits.an-annual-learning-budget-mentorship-and-a")],
+    ['refresh', copy("benefits.flexible-hybrid-work"), copy("benefits.hybrid-schedules-and-fully-remote-roles-with")],
+    ['tag', copy("benefits.staff-discount"), copy("benefits.generous-discounts-across-phones-beauty-hair-fashion")],
+    ['gift', copy("benefits.time-off-parental-leave"), copy("benefits.generous-paid-time-off-public-holidays-and")],
   ];
 
   return (
     <div className="page page-fade">
       <section className="help-hero careers-hero">
         <div className="wrap" style={{ textAlign: 'center' }}>
-          <span className="badge badge-soft" style={{ marginBottom: 16 }}><Icon name="spark" size={14} /> Careers at Limitra</span>
-          <h1 style={{ fontSize: 40, marginBottom: 10 }}>Build the future of shopping in Africa</h1>
-          <p className="muted" style={{ fontSize: 16, maxWidth: 600, marginInline: 'auto' }}>Join a team making quality products accessible, with secure shopping and reliable delivery for millions across Nigeria.</p>
+          <span className="badge badge-soft" style={{ marginBottom: 16 }}><Icon name="spark" size={14} />{" " + copy("careers-at-limitra")}</span>
+          <h1 style={{ fontSize: 40, marginBottom: 10 }}>{copy("build-the-future-of-shopping-in-africa")}</h1>
+          <p className="muted" style={{ fontSize: 16, maxWidth: 600, marginInline: 'auto' }}>{copy("join-a-team-making-quality-products-accessible")}</p>
         </div>
       </section>
 
@@ -178,9 +180,9 @@ export function CareersPage() {
         {/* our benefits */}
         <section className="benefits-sec">
           <div className="aff-sec-head">
-            <span className="eyebrow">Our Benefits</span>
-            <h2>Why you’ll love working here</h2>
-            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>We invest in our team the way we invest in our customers, generously, and for the long term.</p>
+            <span className="eyebrow">{copy("our-benefits")}</span>
+            <h2>{copy("why-you-ll-love-working-here")}</h2>
+            <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("we-invest-in-our-team-the-way")}</p>
           </div>
           <div className="benefits-grid">
             {benefits.map(([ic, t, s]) => (
@@ -195,18 +197,18 @@ export function CareersPage() {
 
         {/* open roles heading + search + filters */}
         <div className="careers-roles-head">
-          <span className="eyebrow">Open roles</span>
-          <h2>Find your next role</h2>
+          <span className="eyebrow">{copy("open-roles")}</span>
+          <h2>{copy("find-your-next-role")}</h2>
         </div>
         <div className="careers-toolbar">
           <div className="careers-searchbar">
             <Icon name="search" size={19} className="muted" />
-            <input placeholder="Search roles by title, location or keyword…" value={q} onChange={e => setQ(e.target.value)} />
+            <input placeholder={copy("placeholder.search-roles-by-title-location-or-keyword")} value={q} onChange={e => setQ(e.target.value)} />
             {q && <button className="sm-clear" onClick={() => setQ('')} aria-label="Clear"><Icon name="close" size={16} /></button>}
           </div>
           <div className="careers-selects">
             <div className="sel-field">
-              <label>Department</label>
+              <label>{copy("department")}</label>
               <Dropdown
                 value={dept}
                 onChange={setDept}
@@ -216,7 +218,7 @@ export function CareersPage() {
                 options={DEPTS} />
             </div>
             <div className="sel-field">
-              <label>Type</label>
+              <label>{copy("type")}</label>
               <Dropdown
                 value={type}
                 onChange={setType}
@@ -231,7 +233,7 @@ export function CareersPage() {
         <div className="careers-count">{results.length} {results.length === 1 ? 'open role' : 'open roles'}{dept !== 'All departments' ? ' in ' + dept : ''}</div>
 
         {results.length === 0 ? (
-          <EmptyState icon="search" title="No roles match your search" body="Try a different keyword or clear the filters, new roles open often." action="Clear filters" onAction={() => { setQ(''); setDept('All departments'); setType('All types'); }} />
+          <EmptyState icon="search" title={copy("title.no-roles-match-your-search")} body={copy("body.try-a-different-keyword-or-clear-the")} action="Clear filters" onAction={() => { setQ(''); setDept('All departments'); setType('All types'); }} />
         ) : (
           <div className="job-list">
             {results.map(j => (
@@ -251,7 +253,7 @@ export function CareersPage() {
                   </div>
                 </div>
                 <div className="job-action">
-                  <button className="btn btn-primary" onClick={() => setApplyJob(j)}>Apply <Icon name="arrowr" size={16} /></button>
+                  <button className="btn btn-primary" onClick={() => setApplyJob(j)}>{copy("apply") + " "}<Icon name="arrowr" size={16} /></button>
                 </div>
               </div>
             ))}
@@ -261,10 +263,10 @@ export function CareersPage() {
         {/* no-fit CTA */}
         <div className="careers-cta">
           <div>
-            <b>Don’t see the right role?</b>
-            <span className="muted">We’re always meeting great people. Send us your CV and we’ll reach out when something fits.</span>
+            <b>{copy("don-t-see-the-right-role")}</b>
+            <span className="muted">{copy("we-re-always-meeting-great-people-send")}</span>
           </div>
-          <button className="btn btn-outline" onClick={() => setApplyJob({ id: 'open', title: 'Open Application', dept: 'General', loc: 'Lagos / Remote', type: 'Full-time' })}>Send open application</button>
+          <button className="btn btn-outline" onClick={() => setApplyJob({ id: 'open', title: 'Open Application', dept: 'General', loc: 'Lagos / Remote', type: 'Full-time' })}>{copy("send-open-application")}</button>
         </div>
       </div>
 

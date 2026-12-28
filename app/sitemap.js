@@ -5,16 +5,29 @@ export const revalidate = 3600;
 const STATIC_PUBLIC_ROUTES = [
   { path: '/', changeFrequency: 'daily', priority: 1.0 },
   { path: '/shop/all', changeFrequency: 'daily', priority: 0.9 },
+  { path: '/shop/deals', changeFrequency: 'daily', priority: 0.8 },
+  { path: '/shop/new', changeFrequency: 'daily', priority: 0.8 },
+  { path: '/shop/trending', changeFrequency: 'daily', priority: 0.8 },
   { path: '/microstores', changeFrequency: 'daily', priority: 0.8 },
   { path: '/microstores/explore', changeFrequency: 'daily', priority: 0.8 },
   { path: '/celebrity-stores', changeFrequency: 'daily', priority: 0.8 },
+  { path: '/celebrity-stores/explore', changeFrequency: 'daily', priority: 0.8 },
   { path: '/videos', changeFrequency: 'weekly', priority: 0.7 },
   { path: '/blog', changeFrequency: 'daily', priority: 0.8 },
   { path: '/affiliate', changeFrequency: 'weekly', priority: 0.7 },
+  { path: '/become-affiliate', changeFrequency: 'weekly', priority: 0.7 },
+  { path: '/start-microstore', changeFrequency: 'weekly', priority: 0.7 },
+  { path: '/become-celebrity', changeFrequency: 'weekly', priority: 0.7 },
   { path: '/about', changeFrequency: 'monthly', priority: 0.6 },
   { path: '/careers', changeFrequency: 'weekly', priority: 0.6 },
   { path: '/channels', changeFrequency: 'monthly', priority: 0.5 },
   { path: '/help', changeFrequency: 'monthly', priority: 0.6 },
+  { path: '/pages/privacy-policy', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/terms-of-service', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/cookie-policy', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/returns-and-refunds', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/shipping-and-delivery', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/pages/buyer-protection', changeFrequency: 'monthly', priority: 0.4 },
 ];
 
 function safeDate(value) {
@@ -24,7 +37,6 @@ function safeDate(value) {
 }
 
 export default async function sitemap() {
-  const now = new Date();
   const entries = new Map();
 
   const addEntry = (path, opts = {}) => {
@@ -32,7 +44,7 @@ export default async function sitemap() {
     if (!entries.has(url)) {
       entries.set(url, {
         url,
-        lastModified: opts.lastModified || now,
+        ...(opts.lastModified ? { lastModified: opts.lastModified } : {}),
         changeFrequency: opts.changeFrequency || 'weekly',
         priority: opts.priority ?? 0.7,
         ...(opts.images?.length ? { images: opts.images } : {}),
@@ -42,16 +54,16 @@ export default async function sitemap() {
 
   for (const route of STATIC_PUBLIC_ROUTES) {
     addEntry(route.path, {
-      lastModified: now,
       changeFrequency: route.changeFrequency,
       priority: route.priority,
     });
   }
 
-  const [categoriesData, products, microstores, blogPosts] = await Promise.all([
+  const [categoriesData, products, microstores, celebrityStores, blogPosts] = await Promise.all([
     fetchApiJson('/categories', { revalidate }),
-    fetchPaginatedAll('/products', { perPage: 100, maxPages: 100, revalidate }),
+    fetchPaginatedAll('/products', { perPage: 100, maxPages: 150, revalidate }),
     fetchPaginatedAll('/microstores', { perPage: 50, maxPages: 50, revalidate }),
+    fetchPaginatedAll('/celebrity-stores', { perPage: 50, maxPages: 50, revalidate }),
     fetchPaginatedAll('/blog/posts', { perPage: 50, maxPages: 50, revalidate }),
   ]);
 
@@ -64,7 +76,7 @@ export default async function sitemap() {
   for (const cat of categories) {
     if (!cat?.slug) continue;
     addEntry(`/shop/${encodeURIComponent(cat.slug)}`, {
-      lastModified: safeDate(cat.updated_at) || now,
+      lastModified: safeDate(cat.updated_at),
       changeFrequency: 'daily',
       priority: 0.85,
     });
@@ -72,7 +84,7 @@ export default async function sitemap() {
     for (const sub of subs) {
       if (!sub?.slug) continue;
       addEntry(`/shop/${encodeURIComponent(cat.slug)}/${encodeURIComponent(sub.slug)}`, {
-        lastModified: safeDate(sub.updated_at) || safeDate(cat.updated_at) || now,
+        lastModified: safeDate(sub.updated_at) || safeDate(cat.updated_at),
         changeFrequency: 'daily',
         priority: 0.8,
       });
@@ -90,31 +102,33 @@ export default async function sitemap() {
       : [];
 
     addEntry(`/product/${encodeURIComponent(identifier)}`, {
-      lastModified: safeDate(product.updated_at || product.created_at) || now,
+      lastModified: safeDate(product.updated_at || product.created_at),
       changeFrequency: 'daily',
       priority: 0.9,
       images: productImages,
     });
   }
 
-  for (const store of microstores) {
-    if (!store?.slug) continue;
-    const storeImages = [store.avatar_url, store.banner_url].filter(
-      (src) => typeof src === 'string' && /^https?:\/\//i.test(src)
-    );
-    addEntry(`/microstores/${encodeURIComponent(store.slug)}`, {
-      lastModified: safeDate(store.updated_at || store.created_at) || now,
-      changeFrequency: 'weekly',
-      priority: 0.75,
-      images: storeImages,
-    });
+  for (const [base, stores] of [['/microstores', microstores], ['/celebrity-stores', celebrityStores]]) {
+    for (const store of stores) {
+      if (!store?.slug) continue;
+      const storeImages = [store.avatar_url, store.banner_url].filter(
+        (src) => typeof src === 'string' && /^https?:\/\//i.test(src)
+      );
+      addEntry(`${base}/${encodeURIComponent(store.slug)}`, {
+        lastModified: safeDate(store.updated_at || store.created_at),
+        changeFrequency: 'weekly',
+        priority: 0.75,
+        images: storeImages,
+      });
+    }
   }
 
   for (const post of blogPosts) {
     const slug = post?.slug || post?.id;
     if (!slug) continue;
     addEntry(`/blog/${encodeURIComponent(slug)}`, {
-      lastModified: safeDate(post.updated_at || post.published_at || post.created_at) || now,
+      lastModified: safeDate(post.updated_at || post.published_at || post.created_at),
       changeFrequency: 'weekly',
       priority: 0.75,
     });

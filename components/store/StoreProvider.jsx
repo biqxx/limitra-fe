@@ -2,33 +2,39 @@
 /* LIMITRA store — global cart/wishlist/theme/etc state, ported from legacy/store.jsx.
    Routing changes from a hash router to next/navigation; everything else is unchanged. */
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
-import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setSubcatIds, setProducts, unitPriceOf, CAT_TINTS, mapProduct } from '@/lib/data';
+import { useRouter, usePathname } from 'next/navigation';
+import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setSubcatIds, setProducts, unitPriceOf } from '@/lib/data';
 import { applyStoredVariants } from '@/lib/variantsStore';
+import { CAT_TINTS, mapStorefrontProduct } from '@/lib/productMapper';
 import { routeFor, parseRoute } from '@/lib/routes';
-import { getToken, clearTokens } from '@/lib/auth';
+import { getToken, clearTokens, getStoredUser } from '@/lib/auth';
 import { authApi, profileApi, cartApi, cartItemsApi, favoritesApi, categoriesApi, productsApi, addressesApi, walletApi, referralsApi, publicSettingsApi, analyticsApi, savedCardsApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
 import { hasAnyAdminAccess } from '@/lib/auth/permissions';
+import { hasAnalyticsConsent } from '@/components/ui/CookieConsent';
 import { messageFrom } from '@/lib/api/errors';
 
 const StoreCtx = createContext(null);
 export const useStore = () => useContext(StoreCtx);
 
 const CATALOG_TTL_MS = 60 * 1000;
-const CATALOG_CACHE_KEY = 'lim_catalog_cache_v1';
+const CATALOG_CACHE_KEY = 'lim_catalog_cache_v4';
 let _catalogFetchedAt = 0;
 let _catalogPromise = null;
 
 function needsCatalogOnRoute(pathname) {
-  if (!pathname || pathname.startsWith('/admin')) return false;
-  if (pathname === '/') return true;
-  return ['/shop', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstores', '/microstore', '/celebrity-stores', '/celebrity-store', '/store'].some(
+  if (!pathname) return false;
+  if (pathname === '/' || pathname.startsWith('/admin')) return true;
+  return ['/shop', '/search', '/checkout', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-store', '/store'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
 
 function defaultVariantFor(product) {
-  const list = Array.isArray(product?.variants) ? product.variants : [];
+  const list = Array.isArray(product?.rawVariants)
+    ? product.rawVariants
+    : Array.isArray(product?.variants)
+      ? product.variants
+      : [];
   if (!list.length) return null;
   return list.find(v => (v.status ?? 'active') === 'active' && (v.stock ?? 1) > 0) || list[0];
 }
@@ -36,8 +42,7 @@ function defaultVariantFor(product) {
 export function StoreProvider({ children }) {
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const route = useMemo(() => parseRoute(pathname, searchParams), [pathname, searchParams]);
+  const route = useMemo(() => parseRoute(pathname), [pathname]);
 
   const [theme, setTheme] = useState('light');
   /* guest cart/wishlist — localStorage-backed. Once signed in, the backend cart
@@ -52,15 +57,13 @@ export function StoreProvider({ children }) {
   const [favorites, setFavorites] = useState([]); // [{id, product_id, ...}], signed-in users only
   const favoritesRef = useRef(favorites);
   const [addresses, setAddresses] = useState([]);
-  const [cards, setCards] = useState([]);
-  const cardsRef = useRef(cards);
+  const [savedCards, setCards] = useState(null);
   useEffect(() => {
     localCartRef.current = localCart;
     localWishRef.current = localWish;
     remoteCartRef.current = remoteCart;
     favoritesRef.current = favorites;
-    cardsRef.current = cards;
-  }, [localCart, localWish, remoteCart, favorites, cards]);
+  }, [localCart, localWish, remoteCart, favorites]);
   const [toasts, setToasts] = useState([]);
   const [query, setQuery] = useState('');
   const [searchHistory, setSearchHistory] = useState([]);
@@ -69,6 +72,7 @@ export function StoreProvider({ children }) {
   const [promo, setPromo] = useState(null); // applied promo code (in-memory: never auto-applies on reload)
   const [spinUsed, setSpinUsed] = useState(false);
   const [user, setUser] = useState(null);
+  const cards = savedCards?.userId === user?.id ? savedCards?.items ?? [] : [];
   const isAuthenticated = !!user;
   const [authLoading, setAuthLoading] = useState(true);
   // Flips true as soon as we know *who* is signed in (right after authApi.me()
@@ -97,7 +101,7 @@ export function StoreProvider({ children }) {
     try { setTheme(localStorage.getItem('lim_theme') || 'light'); } catch (e) {}
     try { setLocalCart(JSON.parse(localStorage.getItem('lim_cart') || '[]')); } catch (e) {}
     try { setLocalWish(JSON.parse(localStorage.getItem('lim_wish') || '[]')); } catch (e) {}
-    try { setCards(JSON.parse(localStorage.getItem('lim_cards') || '[]')); } catch (e) {}
+
     try { setSearchHistory(JSON.parse(localStorage.getItem('lim_search') || '[]')); } catch (e) {}
     try {
       const saved = JSON.parse(localStorage.getItem('lim_referral') || 'null');
@@ -118,7 +122,17 @@ export function StoreProvider({ children }) {
   const [publicSettings, setPublicSettings] = useState(null);
 
   const trackEvent = useCallback((event, payload = {}) => {
+    if (!hasAnalyticsConsent()) return;
     analyticsApi.track({ events: [{ type: event, page: pathname || '/', properties: payload }] }).catch(() => {});
+    try {
+      if (typeof window !== 'undefined' && typeof window.gtag === 'function') {
+        window.gtag('event', event, payload);
+      }
+      if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+        const fbMap = { view_item: 'ViewContent', add_to_cart: 'AddToCart', begin_checkout: 'InitiateCheckout', purchase: 'Purchase' };
+        if (fbMap[event]) window.fbq('track', fbMap[event], payload);
+      }
+    } catch {}
   }, [pathname]);
 
   useEffect(() => {
@@ -126,7 +140,9 @@ export function StoreProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (pathname) analyticsApi.track({ events: [{ type: 'page_view', page: pathname }] }).catch(() => {});
+    if (pathname && hasAnalyticsConsent()) {
+      analyticsApi.track({ events: [{ type: 'page_view', page: pathname }] }).catch(() => {});
+    }
   }, [pathname]);
 
   const loadCartAndFavorites = useCallback(async () => {
@@ -280,25 +296,48 @@ export function StoreProvider({ children }) {
       ]);
       return resolved;
     } catch (e) {
-      setUser(null); clearTokens();
+      if (e?.status === 401 || e?.status === 403) {
+        clearTokens();
+        setUser(null);
+        setRemoteCart(null);
+        setFavorites([]);
+        setAddresses([]);
+        setWallet(null);
+        setHasMicrostore(false);
+        setHasCelebrityStore(false);
+        setUserResolved(true);
+        return null;
+      }
+      const stored = getStoredUser();
+      if (getToken() && stored) setUser(stored);
       setUserResolved(true);
-      return null;
+      return stored;
     } finally {
       setAuthLoading(false);
     }
   }, [loadCartAndFavorites, loadAddresses, loadWallet, loadReferral, loadHasMicrostore, loadHasCelebrityStore]);
   useEffect(() => { refreshUser(); }, [refreshUser]);
+  useEffect(() => {
+    const clearSession = () => refreshUser();
+    window.addEventListener('limitra-session-cleared', clearSession);
+    return () => window.removeEventListener('limitra-session-cleared', clearSession);
+  }, [refreshUser]);
 
   const logout = useCallback(async () => {
     try { await authApi.logout(); } catch (e) {}
     clearTokens();
+    setCards(null);
     setUser(null);
     setRemoteCart(null);
     setFavorites([]);
     setAddresses([]);
     setWallet(null);
+    setPromo(null);
     setHasMicrostore(false);
     setHasCelebrityStore(false);
+    try {
+      ['lim_use_credit', 'lim_referral', 'lim_rewards', 'lim_spin_used', 'lim_search'].forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
   }, []);
 
   /* catalog — categories + products, both public (no auth) endpoints. Mutates
@@ -337,7 +376,7 @@ export function StoreProvider({ children }) {
       }
     });
 
-    const mappedProducts = rawProducts.map(p => mapProduct(p, catsById));
+    const mappedProducts = rawProducts.map(p => mapStorefrontProduct(p, catsById));
 
     setCategories(mappedCats);
     setSubcats(subcats);
@@ -370,15 +409,19 @@ export function StoreProvider({ children }) {
       // via useProductSearch (lib/hooks/useProductSearch.js) instead of relying
       // on this. Kept small so it doesn't block page load: per_page:100 here
       // measured 5-8s/~580KB against the live API; per_page:30 is ~2s.
+      // main (biqxx/main) briefly changed this to walk every page of the
+      // real catalog (11,000+ products, ~111 pages at per_page:100) on every
+      // qualifying route — measured live at ~8s/page, so a full walk is
+      // minutes, not seconds. Deliberately NOT taken: kept this capped to one
+      // small page instead (see the comment above loadCatalog).
       if (!_catalogPromise || force) {
         _catalogPromise = Promise.all([
           categoriesApi.list().catch(() => []),
           productsApi.list({ per_page: 30 }).catch(() => null),
         ]).finally(() => { _catalogPromise = null; });
       }
-      const [rawCats, rawProductsRes] = await _catalogPromise;
+      const [rawCats, rawProducts] = await _catalogPromise;
       const catList = Array.isArray(rawCats) ? rawCats : rawCats?.items || rawCats?.data || [];
-      const rawProducts = Array.isArray(rawProductsRes) ? rawProductsRes : rawProductsRes?.items || rawProductsRes?.data || [];
       _catalogFetchedAt = Date.now();
       if (typeof window !== 'undefined') {
         try {
@@ -449,7 +492,7 @@ export function StoreProvider({ children }) {
      pre-hydration default never gets written back over real stored data. */
   useEffect(() => { if (!hydrated) return; try { localStorage.setItem('lim_cart', JSON.stringify(localCart)); } catch (e) {} }, [localCart, hydrated]);
   useEffect(() => { if (!hydrated) return; try { localStorage.setItem('lim_wish', JSON.stringify(localWish)); } catch (e) {} }, [localWish, hydrated]);
-  useEffect(() => { if (!hydrated) return; try { localStorage.setItem('lim_cards', JSON.stringify(cards)); } catch (e) {} }, [cards, hydrated]);
+
   useEffect(() => { if (!hydrated) return; try { localStorage.setItem('lim_search', JSON.stringify(searchHistory)); } catch (e) {} }, [searchHistory, hydrated]);
   useEffect(() => { if (!hydrated) return; try { localStorage.setItem('lim_referral', JSON.stringify(referral)); } catch (e) {} }, [referral, hydrated]);
   useEffect(() => { if (!hydrated) return; try { localStorage.setItem('lim_rewards', JSON.stringify(rewards)); } catch (e) {} }, [rewards, hydrated]);
@@ -481,12 +524,12 @@ export function StoreProvider({ children }) {
       if (id) {
         const updated = await addressesApi.update(id, payload);
         const merged = { id, ...payload, ...updated };
-        setAddresses(list => list.map(a => a.id === id ? merged : (payload.is_default ? { ...a, is_default: false } : a)));
+        setAddresses(list => list.map(a => a.id === id ? merged : (merged.is_default && a.type === merged.type ? { ...a, is_default: false } : a)));
         toast('Address updated');
         return merged;
       }
       const created = await addressesApi.create(payload);
-      setAddresses(list => payload.is_default ? [...list.map(a => ({ ...a, is_default: false })), created] : [...list, created]);
+      setAddresses(list => created.is_default ? [...list.map(a => a.type === created.type ? { ...a, is_default: false } : a), created] : [...list, created]);
       toast('Address added');
       return created;
     } catch (e) {
@@ -506,32 +549,37 @@ export function StoreProvider({ children }) {
   const setPrimaryAddress = useCallback(async (id) => {
     try {
       await addressesApi.setDefault(id);
-      setAddresses(list => list.map(a => ({ ...a, is_default: a.id === id })));
+      setAddresses(list => {
+        const target = list.find(a => a.id === id);
+        return target ? list.map(a => a.type === target.type ? { ...a, is_default: a.id === id } : a) : list;
+      });
       toast('Default address updated');
     } catch (e) {
       toast(messageFrom(e), 'error');
     }
   }, [toast]);
 
-  /* saved cards — also client-local. savedCardsApi is live, but creating a real
-     card needs a payment-gateway tokenization step (card_token) that doesn't
-     exist in this app yet — HANDOFF.md is explicit a raw PAN must never reach
-     the backend, so this stays local until that gateway is wired in. */
-  const saveCard = useCallback((data) => {
-    setCards(list => {
-      const exists = data.id && list.some(c => c.id === data.id);
-      const makeP = !!data.primary;
-      if (exists) {
-        return list.map(c => c.id === data.id ? { ...c, ...data, primary: makeP ? true : c.primary } : (makeP ? { ...c, primary: false } : c));
-      }
-      const next = { ...data, id: data.id || Date.now() };
-      const base = makeP ? list.map(c => ({ ...c, primary: false })) : list;
-      return [...base, next];
-    });
-    toast(data.id && cardsRef.current.some(c => c.id === data.id) ? 'Card updated' : 'Card saved');
-  }, [toast]);
-  const removeCard = useCallback((id) => { setCards(list => list.filter(c => c.id !== id)); toast('Card removed'); }, [toast]);
-  const setPrimaryCard = useCallback((id) => { setCards(list => list.map(c => ({ ...c, primary: c.id === id }))); toast('Default card updated'); }, [toast]);
+  const loadCards = useCallback(async () => {
+    const userId = user?.id;
+    if (userId == null) return;
+    const list = await savedCardsApi.list();
+    const items = (Array.isArray(list) ? list : list?.items || []).map(card => ({
+      ...card, last: card.last4, exp: [card.expiry_month, String(card.expiry_year ?? '').slice(-2)].filter(Boolean).join('/'),
+      name: card.cardholder_name, primary: card.is_default,
+    }));
+    setCards({ userId, items });
+  }, [user?.id]);
+
+  useEffect(() => { loadCards().catch(() => {}); }, [loadCards]);
+
+  const removeCard = useCallback(async (id) => {
+    try { await savedCardsApi.remove(id); await loadCards(); toast('Card removed'); }
+    catch (e) { toast(messageFrom(e), 'error'); }
+  }, [loadCards, toast]);
+  const setPrimaryCard = useCallback(async (id) => {
+    try { await savedCardsApi.setDefault(id); await loadCards(); toast('Default card updated'); }
+    catch (e) { toast(messageFrom(e), 'error'); }
+  }, [loadCards, toast]);
 
   /* cart ops — guests stay fully local; signed-in users hit the real backend and
      re-fetch the active cart afterward rather than trust each endpoint's response
@@ -543,13 +591,20 @@ export function StoreProvider({ children }) {
      guest-cart line so a later price change doesn't retroactively reprice
      something already sitting in someone's cart — see unitPriceOf() in lib/data.js. */
   const addToCart = useCallback(async (product, opts = {}, qty = 1) => {
-    const fallbackVariant = opts.variantId == null ? defaultVariantFor(product) : null;
+    let fallbackVariant = opts.variantId == null ? defaultVariantFor(product) : null;
+    if (opts.variantId == null && !fallbackVariant && (product?.variantsCount || 0) > 0) {
+      try {
+        const detail = await productsApi.get(product.id);
+        fallbackVariant = defaultVariantFor({ rawVariants: Array.isArray(detail?.variants) ? detail.variants : [] });
+      } catch {}
+    }
     const variants = opts.variants || {};
     const variantId = opts.variantId ?? fallbackVariant?.id ?? null;
     const selectedOptions = (opts.selectedOptions && Object.keys(opts.selectedOptions).length > 0)
       ? opts.selectedOptions
       : (fallbackVariant?.attributes || {});
     const unitPrice = opts.unitPrice ?? fallbackVariant?.price ?? product.price;
+    const compareAtPrice = opts.compareAtPrice ?? Number(fallbackVariant?.compare_at_price ?? product.was ?? 0);
 
     if (!isAuthenticated) {
       const variantKey = Object.keys(variants).sort().map(k => `${k}:${variants[k].label}`).join('|');
@@ -557,10 +612,18 @@ export function StoreProvider({ children }) {
       setLocalCart(c => {
         const ex = c.find(i => i.key === key);
         if (ex) return c.map(i => i.key === key ? { ...i, qty: i.qty + qty } : i);
-        return [...c, { key, id: product.id, qty, variants, unitPrice, variantId, selectedOptions }];
+        return [...c, {
+          key, id: product.id, qty, variants, unitPrice, compareAtPrice, variantId, selectedOptions,
+          product: {
+            id: product.id,
+            name: product.name,
+            images: Array.isArray(product.images) ? product.images.slice(0, 1) : undefined,
+          },
+        }];
       });
       toast(`Added to cart · ${product.name.split(',')[0]}`);
-      return;
+      trackEvent('add_to_cart', { item_id: product.id, item_name: product.name, value: Number(unitPrice || 0) * qty, quantity: qty, currency: 'NGN' });
+      return true;
     }
 
     const prevCart = remoteCartRef.current;
@@ -580,12 +643,12 @@ export function StoreProvider({ children }) {
             selected_options: selectedOptions,
             quantity: qty,
             unit_price: unitPrice,
+            compare_at_price: compareAtPrice > unitPrice ? compareAtPrice : null,
             price: unitPrice,
             product,
           },
         ];
     setRemoteCart({ ...(prevCart || {}), items: nextItems });
-    toast(`Added to cart · ${product.name.split(',')[0]}`);
 
     try {
       const payload = { product_id: product.id, quantity: qty };
@@ -597,11 +660,15 @@ export function StoreProvider({ children }) {
       } else {
         await refreshRemoteCart();
       }
+      toast(`Added to cart · ${product.name.split(',')[0]}`);
+      trackEvent('add_to_cart', { item_id: product.id, item_name: product.name, value: Number(unitPrice || 0) * qty, quantity: qty, currency: 'NGN' });
+      return true;
     } catch (e) {
       setRemoteCart(prevCart);
       toast(messageFrom(e), 'error');
+      return false;
     }
-  }, [isAuthenticated, toast, refreshRemoteCart]);
+  }, [isAuthenticated, toast, refreshRemoteCart, trackEvent]);
 
   const setQty = useCallback(async (key, qty) => {
     if (!isAuthenticated) {
@@ -739,6 +806,7 @@ export function StoreProvider({ children }) {
           qty: it.quantity,
           variants,
           unitPrice: Number(it.unit_price ?? it.price ?? p?.price ?? 0),
+          compareAtPrice: Number(it.compare_at_price ?? p?.compare_at_price ?? 0),
           product: p ? {
             id: p.id,
             slug: p.slug || `product-${p.id}`,
@@ -770,10 +838,10 @@ export function StoreProvider({ children }) {
     theme, toggleTheme, route, go,
     user, isAuthenticated, authLoading, userResolved, logout, refreshUser,
     catalogLoading, catalogVersion, loadCatalog,
-    cart, addToCart, setQty, removeItem, clearCart, cartCount, cartTotal, cartId,
+    cart, addToCart, setQty, removeItem, clearCart, refreshCart: loadCartAndFavorites, cartCount, cartTotal, cartId,
     wish, toggleWish,
     addresses, addressesLoading, loadAddresses, saveAddress, removeAddress, setPrimaryAddress,
-    cards, saveCard, removeCard, setPrimaryCard,
+    cards, removeCard, setPrimaryCard,
     wallet, walletBalance, loadWallet,
     hasMicrostore, hasCelebrityStore,
     toasts, toast,
@@ -787,10 +855,10 @@ export function StoreProvider({ children }) {
     theme, toggleTheme, route, go,
     user, isAuthenticated, authLoading, userResolved, logout, refreshUser,
     catalogLoading, catalogVersion, loadCatalog,
-    cart, addToCart, setQty, removeItem, clearCart, cartCount, cartTotal, cartId,
+    cart, addToCart, setQty, removeItem, clearCart, loadCartAndFavorites, cartCount, cartTotal, cartId,
     wish, toggleWish,
     addresses, addressesLoading, loadAddresses, saveAddress, removeAddress, setPrimaryAddress,
-    cards, saveCard, removeCard, setPrimaryCard,
+    cards, removeCard, setPrimaryCard,
     wallet, walletBalance, loadWallet,
     hasMicrostore, hasCelebrityStore,
     toasts, toast,

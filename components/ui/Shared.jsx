@@ -1,7 +1,8 @@
 'use client';
 /* LIMITRA shared atoms — ported from legacy/components.jsx */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { naira, CATEGORIES, REAL_IMG } from '@/lib/data';
@@ -20,7 +21,9 @@ export function Placeholder({ product, label }) {
 
 /* real-image-or-placeholder thumb */
 export function Thumb({ product, src }) {
-  if (src) return <img src={src} alt={product?.name || ''} loading="lazy" />;
+  const firstImage = product?.images?.[0];
+  const image = src || (typeof firstImage === 'string' ? firstImage : firstImage?.url || firstImage?.path);
+  if (image) return <img src={image} alt={product?.name || ''} loading="lazy" />;
   return <Placeholder product={product} />;
 }
 
@@ -145,12 +148,15 @@ export function Price({ now, was, size }) {
   );
 }
 
-export function ProductCard({ product, compact }) {
+export function ProductCard({ product, compact, onOpen, onAdd }) {
   const { go, addToCart, toggleWish, wish } = useStore();
   const [quick, setQuick] = useState(false);
   if (!product) return null;
   const faved = wish.includes(product.id);
-  const open = () => go('product', product.slug || product.id);
+  const open = () => {
+    onOpen?.(product.id);
+    go('product', product.slug || product.id);
+  };
   return (
     <article className="pcard" onClick={open} style={{ cursor: 'pointer' }}>
       <div className="thumb">
@@ -170,7 +176,7 @@ export function ProductCard({ product, compact }) {
           </button>
         </div>
         <button className="pc-add" title="Add to cart"
-          onClick={e => { e.stopPropagation(); addToCart(product); }}>
+          onClick={e => { e.stopPropagation(); onAdd?.(product.id); addToCart(product); }}>
           <Icon name="plus" size={20} />
         </button>
       </div>
@@ -181,13 +187,13 @@ export function ProductCard({ product, compact }) {
           <span className="pc-rate"><Stars value={product.rating} /> {product.rating} · {product.reviews.toLocaleString()}</span>
         )}
         <Price now={product.price} was={product.was} />
-        {(product.discountEndsAt || product.discount_ends_at) && (
+        {(product.discountActive || product.was > product.price) && (product.discountEndsAt || product.discount_ends_at) && (
           <div style={{ marginTop: 4 }}>
             <DiscountTimer endsAt={product.discountEndsAt || product.discount_ends_at} remainingSeconds={product.discountRemainingSeconds ?? product.discount_remaining_seconds} compact />
           </div>
         )}
       </div>
-      {quick && <QuickView product={product} onClose={() => setQuick(false)} />}
+      {quick && <QuickView product={product} onAdd={onAdd} onClose={() => setQuick(false)} />}
     </article>
   );
 }
@@ -197,19 +203,45 @@ function productBlurb(p) {
   return `Authentic ${p.brand} ${p.name} — a ${cat.toLowerCase()} pick rated ${p.rating}★ by ${p.reviews.toLocaleString()} verified shoppers. Quality-checked and covered by Limitra buyer protection with fast nationwide delivery.`;
 }
 
-function QuickView({ product, onClose }) {
+function QuickView({ product, onClose, onAdd }) {
   const { go, addToCart, toggleWish, wish } = useStore();
+  const modalRef = useRef(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
-    const k = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
+    const node = modalRef.current;
+    if (!node) return;
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    node.querySelector('button')?.focus();
+    const handleKey = (event) => {
+      if (event.key === 'Escape') closeRef.current();
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(node.querySelectorAll('button:not([disabled]), a[href], input:not([disabled])'));
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (event.shiftKey && (document.activeElement === first || !node.contains(document.activeElement))) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !node.contains(document.activeElement))) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
     document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', k); document.body.style.overflow = ''; };
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = overflow;
+      if (previous?.isConnected) previous.focus();
+    };
+  }, []);
   if (!product) return null;
   const faved = wish.includes(product.id);
   return createPortal(
     <div className="qv-overlay" onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
-      <div className="qv-modal" onClick={e => e.stopPropagation()}>
+      <div ref={modalRef} className="qv-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={e => e.stopPropagation()}>
         <button className="qv-x" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
         <div className="qv-media">
           <Thumb product={product} src={REAL_IMG[product.id]} />
@@ -221,17 +253,17 @@ function QuickView({ product, onClose }) {
         </div>
         <div className="qv-info">
           <span className="pc-brand">{product.brand}</span>
-          <h3 className="qv-name">{product.name}</h3>
+          <h3 id={titleId} className="qv-name">{product.name}</h3>
           <div className="qv-rate"><Stars value={product.rating} /> <span className="muted">{product.rating} · {product.reviews.toLocaleString()} reviews</span></div>
           <Price now={product.price} was={product.was} />
-          {(product.discountEndsAt || product.discount_ends_at) && (
+          {(product.discountActive || product.was > product.price) && (product.discountEndsAt || product.discount_ends_at) && (
             <div style={{ marginTop: 6 }}>
               <DiscountTimer endsAt={product.discountEndsAt || product.discount_ends_at} remainingSeconds={product.discountRemainingSeconds ?? product.discount_remaining_seconds} />
             </div>
           )}
           <p className="qv-desc">{productBlurb(product)}</p>
           <div className="qv-actions">
-            <button className="btn btn-primary" onClick={() => { addToCart(product); onClose(); }}><Icon name="cart" size={17} /> Add to cart</button>
+            <button className="btn btn-primary" onClick={() => { onAdd?.(product.id); addToCart(product); onClose(); }}><Icon name="cart" size={17} /> Add to cart</button>
             <button className="btn btn-outline" onClick={() => { onClose(); go('product', product.slug || product.id); }}>View details</button>
           </div>
         </div>
@@ -241,13 +273,13 @@ function QuickView({ product, onClose }) {
   );
 }
 
-export function QtyStepper({ value, onChange, size = 'md' }) {
+export function QtyStepper({ value, onChange, size = 'md', min, max }) {
   const pad = size === 'sm' ? '6px' : '9px';
   return (
     <div className="row" style={{ border: '1.5px solid var(--border)', borderRadius: 'var(--r-pill)', overflow: 'hidden', background: 'var(--surface)' }}>
-      <button style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value - 1)} aria-label="decrease"><Icon name="minus" size={16} /></button>
+      <button type="button" disabled={min != null && value <= min} style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value - 1)} aria-label="decrease"><Icon name="minus" size={16} /></button>
       <span style={{ minWidth: 30, textAlign: 'center', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 15 }}>{value}</span>
-      <button style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value + 1)} aria-label="increase"><Icon name="plus" size={16} /></button>
+      <button type="button" disabled={max != null && value >= max} style={{ padding: pad + ' 12px', color: 'var(--text-muted)' }} onClick={() => onChange(value + 1)} aria-label="increase"><Icon name="plus" size={16} /></button>
     </div>
   );
 }
@@ -281,14 +313,16 @@ export function EmptyState({ icon = 'package', title, body, action, onAction }) 
   );
 }
 
-export function SectionHead({ eyebrow, title, onSeeAll, seeAllLabel, seeAllShort }) {
+export function SectionHead({ eyebrow, title, onSeeAll, seeAllHref, seeAllLabel, seeAllShort }) {
+  const seeAll = <>{seeAllShort ? <><span className="sa-full">{seeAllLabel || 'See all'}</span><span className="sa-short">{seeAllShort}</span></> : (seeAllLabel || 'See all')} <Icon name="arrowr" size={15} /></>;
   return (
     <div className="sec-head">
       <div>
         {eyebrow && <div className="eyebrow">{eyebrow}</div>}
         <h2>{title}</h2>
       </div>
-      {onSeeAll && <a className="see-all" onClick={onSeeAll} style={{ cursor: 'pointer' }}>{seeAllShort ? <><span className="sa-full">{seeAllLabel || 'See all'}</span><span className="sa-short">{seeAllShort}</span></> : (seeAllLabel || 'See all')} <Icon name="arrowr" size={15} /></a>}
+      {seeAllHref ? <Link className="see-all" href={seeAllHref}>{seeAll}</Link>
+        : onSeeAll && <a className="see-all" onClick={onSeeAll} style={{ cursor: 'pointer' }}>{seeAll}</a>}
     </div>
   );
 }
@@ -296,7 +330,7 @@ export function SectionHead({ eyebrow, title, onSeeAll, seeAllLabel, seeAllShort
 export function Toasts() {
   const { toasts } = useStore();
   return (
-    <div className="toast-wrap">
+    <div className="toast-wrap" role="status" aria-live="polite">
       {toasts.map(t => (
         <div className="toast" key={t.id}>
           <span className="tdot" style={{ background: t.kind === 'ok' ? 'var(--success)' : t.kind === 'error' ? 'var(--red)' : 'var(--accent)' }}>

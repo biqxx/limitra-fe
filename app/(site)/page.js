@@ -8,7 +8,7 @@ const DESCRIPTION =
 // Title/description are used verbatim (bypassing buildMetadata's brand-suffix
 // template and 160-char truncation) since the exact copy above is what should
 // show in link previews (WhatsApp, etc.) — not a truncated/suffixed variant.
-const base = buildMetadata({ path: '/' });
+const base = buildMetadata({ path: '/', images: '/assets/img/hero-shop3d.png' });
 
 export const metadata = {
   ...base,

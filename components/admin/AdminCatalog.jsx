@@ -8,15 +8,17 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';
 import { useStore } from '@/components/store/StoreProvider';
-import { naira, PRODUCTS, CATEGORIES } from '@/lib/data';
+import { naira, CATEGORIES } from '@/lib/data';
 import { getVariants, setVariants, applyStoredVariants } from '@/lib/variantsStore';
 import { cartesianCombos, defaultSku, groupsFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
-import { productsApi, categoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
+import { productsApi, adminCategoriesApi, adminProductsApi, sourcingApi, adminOrdersApi, adminProcurementApi, adminPromotionsApi, adminInventoryApi } from '@/lib/api/endpoints';
+import { downloadCsv } from '@/lib/download';
 import { hasPermission } from '@/lib/auth/permissions';
 import { messageFrom } from '@/lib/api/errors';
 import { Kpi } from '@/components/charts/Charts';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, Pager, usePager, AdmSelect, AdmDate, useHighlight, SkeletonRows } from './AdminShared';
+import { PriceBreakdown } from './PriceBreakdown';
 import { buildThermalReceiptHtml, printThermalReceipt, downloadThermalReceipt, buildShippingLabelHtml, printShippingLabel, downloadShippingLabel } from './ThermalReceipt';
 
 // Confirmed by the spec's own enum (GET /admin/orders' `status` param) — unlike
@@ -47,6 +49,7 @@ function normalizeAdminOrder(o) {
     date: o.created_at ?? o.date,
     itemCount,
     total: Number(o.order_total ?? (Number(o.total ?? o.total_amount ?? o.grand_total ?? o.amount ?? 0) + Number(o.credit_total ?? 0))),
+    procurementSummary: o.procurement_summary || null,
     raw: o,
   };
 }
@@ -72,8 +75,26 @@ let ADMIN_EXTRA_CATS = [];
 // by comboKey() so it survives regardless of group ordering. saveAdminProduct
 // cross-multiplies the groups with variantStock to build the flat payload the
 // backend actually validates.
+const normalizeCreator = (p) => {
+  if (!p) return null;
+  if (p.creator && typeof p.creator === 'object') {
+    return {
+      id: p.creator.id ?? p.created_by ?? null,
+      username: p.creator.username || '',
+      name: p.creator.name || p.creator.username || '',
+      email: p.creator.email || '',
+      role: p.creator.role || '',
+    };
+  }
+  if (p.created_by != null) {
+    return { id: p.created_by, username: '', name: `User #${p.created_by}`, email: '', role: '' };
+  }
+  return null;
+};
+
 export const mapAdminProduct = (p) => {
   const flatVariants = Array.isArray(p.variants) ? p.variants.filter(v => v && typeof v === 'object') : [];
+  const backendGroups = groupsFromFlatVariants(flatVariants, Number(p.price) || 0);
   const localGroups = getVariants(p.id);
   const firstImg = Array.isArray(p.images) ? p.images[0] : null;
   const imageUrl = typeof firstImg === 'string' ? firstImg : firstImg?.url || firstImg?.path;
@@ -90,11 +111,19 @@ export const mapAdminProduct = (p) => {
     discountStartsAt: p.discount_starts_at || null,
     discountEndsAt: p.discount_ends_at || null,
     stock: p.stock ?? 0,
-    category: p.category?.slug || 'all',
+    category: p.category?.slug || '',
+    categoryId: p.category?.id ?? p.category_id ?? null,
+    categoryName: p.category?.name || '',
+    subcategoryId: p.subcategory?.id ?? p.subcategory_id ?? null,
+    subcategoryName: p.subcategory?.name || '',
     status: p.status || 'draft',
     desc: p.description || '',
-    variants: localGroups.length ? localGroups : groupsFromFlatVariants(flatVariants),
+    variants: backendGroups.length ? backendGroups : localGroups,
+    variantsCount: Number(p.variants_count ?? flatVariants.length) || 0,
+    sourcesCount: Number(p.sources_count ?? (Array.isArray(p.sources) ? p.sources.length : 0)) || 0,
     variantStock: stockMapFromFlatVariants(flatVariants),
+    creator: normalizeCreator(p),
+    createdAt: p.created_at || null,
     _raw: p,
   };
 };
@@ -105,11 +134,17 @@ export const productToDraft = (p) => ({
   brand: p.brand,
   price: p.price,
   category: p.category,
+  categoryId: p.categoryId ?? p._raw?.category?.id ?? p._raw?.category_id ?? null,
+  subcategoryId: p.subcategoryId ?? p._raw?.subcategory?.id ?? p._raw?.subcategory_id ?? null,
+  subcategoryName: p.subcategoryName || p._raw?.subcategory?.name || '',
   status: p.status,
   desc: p.desc,
   _stock: p.stock,
   variants: p.variants,
+  variantsCount: p.variantsCount,
   variantStock: p.variantStock,
+  creator: p.creator || null,
+  createdAt: p.createdAt || null,
   _raw: p._raw,
 });
 
@@ -143,23 +178,73 @@ const pricingIssueMessage = (source) => {
 // do next (close a drawer, reload a list, etc.), this never does either.
 function invalidateStorefrontCatalogCache() {
   if (typeof window === 'undefined') return;
-  try { sessionStorage.removeItem('lim_catalog_cache_v1'); } catch (e) {}
+  try {
+    sessionStorage.removeItem('lim_catalog_cache_v1');
+    sessionStorage.removeItem('lim_catalog_cache_v2');
+    sessionStorage.removeItem('lim_catalog_cache_v3');
+    sessionStorage.removeItem('lim_catalog_cache_v4');
+  } catch (e) {}
   window.dispatchEvent(new Event('lim:catalog-dirty'));
+}
+
+function editableVariantCombos(groups, variantStock) {
+  const combos = cartesianCombos(groups);
+  const existing = Object.values(variantStock || {}).filter((record) => record.id);
+  if (!existing.length) return combos;
+
+  const knownOptions = new Map();
+  for (const record of existing) {
+    for (const [name, value] of Object.entries(record.attributes || {})) {
+      if (!knownOptions.has(name)) knownOptions.set(name, new Set());
+      knownOptions.get(name).add(String(value));
+    }
+  }
+
+  return combos.filter(({ key, attributes }) => variantStock[key] !== undefined
+    || Object.entries(attributes).some(([name, value]) => !knownOptions.get(name)?.has(String(value)))
+    || existing.some((record) => Object.keys(record.attributes || {}).length > Object.keys(attributes).length
+      && Object.entries(attributes).every(([name, value]) => String(record.attributes[name]) === String(value))));
 }
 
 export async function saveAdminProduct(d, toast) {
   const catObj = [...CATEGORIES, ...ADMIN_EXTRA_CATS].find(c => c.slug === d.category);
   const sources = d._raw?.sources || [];
   const sourced = Boolean(sources.length);
-  const variantsPayload = cartesianCombos(d.variants).map(c => {
+  const optionPriceFor = (groupName, optLabel) => {
+    const grp = (d.variants || []).find(g => g?.name === groupName);
+    if (!grp) return null;
+    const opt = (grp.options || []).find(o => (grp.type === 'color' ? o.name : o.label) === optLabel);
+    return opt?.price != null && Number(opt.price) > 0 ? Number(opt.price) : null;
+  };
+  const basePrice = Number(d.price) || 0;
+  const variantsPayload = editableVariantCombos(d.variants, d.variantStock).map(c => {
     const rec = d.variantStock?.[c.key] || {};
-    return {
+    let resolvedPrice = rec.price != null && Number(rec.price) > 0 ? Number(rec.price) : null;
+    Object.entries(c.attributes || {}).forEach(([gName, optVal]) => {
+      const op = optionPriceFor(gName, optVal);
+      if (op != null && op > 0) resolvedPrice = op;
+    });
+    if (resolvedPrice == null && basePrice > 0) resolvedPrice = basePrice;
+
+    const item = {
+      ...(rec.id != null && { id: rec.id }),
       sku: String(rec.sku || defaultSku(d.name, c.attributes)).trim(),
       attributes: c.attributes,
-      stock: Math.max(0, Number(rec.stock) || 0),
+      price: resolvedPrice,
+      stock: rec.stock !== '' && rec.stock != null ? Math.max(0, Number(rec.stock) || 0) : Math.max(0, Number(d._stock) || 0),
     };
+    if (Array.isArray(rec.images) && rec.images.length) {
+      item.images = rec.images.map(img => (typeof img === 'string' ? img : img?.url || img?.path)).filter(Boolean);
+    }
+    return item;
   });
-  const body = { category_id: catObj?.id ?? d._raw?.category?.id, name: d.name.trim(), brand: d.brand.trim(), description: d.desc || '', stock: Number(d._stock) || 0, status: d.status || 'draft', variants: variantsPayload };
+  const categoryId = d.categoryId != null && d.categoryId !== ''
+    ? Number(d.categoryId)
+    : (catObj?.id ?? d._raw?.category?.id);
+  const subcategoryId = d.subcategoryId != null && d.subcategoryId !== ''
+    ? Number(d.subcategoryId)
+    : null;
+  const body = { category_id: categoryId, subcategory_id: subcategoryId, name: d.name.trim(), brand: d.brand.trim(), description: d.desc || '', stock: Number(d._stock) || 0, status: d.status || 'draft', variants: variantsPayload };
   if (!sourced) body.price = Number(d.price) || 0;
 
   let productId = d.id;
@@ -195,16 +280,93 @@ export function AdminProducts({ editId }) {
   const router = useRouter();
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [categories, setCategories] = useState([]);
   const [q, setQ] = useState('');
-  const [cat, setCat] = useState('all');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [categoryId, setCategoryId] = useState('all');
+  const [subcategoryId, setSubcategoryId] = useState('all');
   const [sort, setSort] = useState('featured');
   const [stat, setStat] = useState('All status');
   const [stockStat, setStockStat] = useState('All stock');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [pagination, setPagination] = useState({
+    current_page: 1,
+    last_page: 1,
+    total_pages: 1,
+    per_page: 10,
+    total: 0,
+    from: 0,
+    to: 0,
+  });
   const [editing, setEditing] = useState(null); // product being edited
   const [bulk, setBulk] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
+  const [selectedMap, setSelectedMap] = useState(() => new Map());
+  const [selectingAll, setSelectingAll] = useState(false);
   const [bulkDiscount, setBulkDiscount] = useState(null);
+  const [bulkStatus, setBulkStatus] = useState(null);
+  const [bulkRecalc, setBulkRecalc] = useState(null);
+  const requestIdRef = useRef(0);
   const t = (m) => addToast(m);
+
+  const loadCategories = useCallback(async () => {
+    try {
+      const res = await adminCategoriesApi.list();
+      const list = Array.isArray(res) ? res : res?.items || res?.data || [];
+      setCategories(list);
+    } catch {
+      setCategories([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
+
+  const firstDebounce = useRef(true);
+  useEffect(() => {
+    if (firstDebounce.current) {
+      firstDebounce.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedQ(q);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  const buildQueryParams = useCallback((overridePage, overridePerPage) => {
+    const sortMap = {
+      featured: { sort_by: 'created_at', sort_dir: 'desc' },
+      'price-low': { sort_by: 'price', sort_dir: 'asc' },
+      'price-high': { sort_by: 'price', sort_dir: 'desc' },
+      'name-az': { sort_by: 'name', sort_dir: 'asc' },
+      'stock-low': { sort_by: 'stock', sort_dir: 'asc' },
+      'stock-high': { sort_by: 'stock', sort_dir: 'desc' },
+    };
+    const stockMap = {
+      'In stock': 'in_stock',
+      'Low stock': 'low_stock',
+      'Out of stock': 'out_of_stock',
+    };
+    const chosenSort = sortMap[sort] || sortMap.featured;
+    const useRelevance = Boolean(debouncedQ.trim()) && sort === 'featured';
+    const params = {
+      page: overridePage ?? page,
+      per_page: overridePerPage ?? perPage,
+      sort_by: useRelevance ? 'relevance' : chosenSort.sort_by,
+      ...(useRelevance ? {} : { sort_dir: chosenSort.sort_dir }),
+    };
+    if (debouncedQ.trim()) params.q = debouncedQ.trim();
+    if (categoryId !== 'all') params.category_id = Number(categoryId);
+    if (subcategoryId !== 'all') params.subcategory_id = Number(subcategoryId);
+    if (stat !== 'All status') params.status = stat.toLowerCase();
+    if (stockMap[stockStat]) params.stock_status = stockMap[stockStat];
+    return params;
+  }, [page, perPage, sort, debouncedQ, categoryId, subcategoryId, stat, stockStat]);
 
   // The admin's OWN catalog, not the storefront's — productsApi.list() (what
   // StoreProvider's catalog loader feeds PRODUCTS from) always filters to
@@ -212,16 +374,38 @@ export function AdminProducts({ editId }) {
   // token. A freshly created product defaults to "draft" and would never show
   // up there — this is why a just-created product "disappeared" on refresh.
   const loadProducts = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setLoading(true);
     try {
-      const res = await adminProductsApi.list({ per_page: 100 });
-      const raw = Array.isArray(res) ? res : res?.items || res?.data || [];
-      setItems(raw.map(mapAdminProduct));
+      const res = await adminProductsApi.list(buildQueryParams());
+      if (reqId !== requestIdRef.current) return;
+      const raw = Array.isArray(res) ? res : res?.items || res?.data?.items || res?.data || [];
+      const mapped = raw.map(mapAdminProduct);
+      setItems(mapped);
+      const pg = res?.pagination || res?.data?.pagination || {};
+      const total = Number(pg.total ?? mapped.length) || 0;
+      const currentPer = Number(pg.per_page ?? perPage) || perPage;
+      const totalPages = Math.max(1, Number(pg.total_pages ?? pg.last_page ?? Math.ceil(total / currentPer)) || 1);
+      const currentPage = Math.max(1, Number(pg.current_page ?? page) || 1);
+      setPagination({
+        current_page: currentPage,
+        last_page: totalPages,
+        total_pages: totalPages,
+        per_page: currentPer,
+        total,
+        from: Number(pg.from ?? 0) || 0,
+        to: Number(pg.to ?? 0) || 0,
+      });
+      if (page > totalPages) setPage(totalPages);
     } catch (e) {
-      t(messageFrom(e));
+      if (reqId === requestIdRef.current) t(messageFrom(e));
     } finally {
-      setLoaded(true);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [buildQueryParams, page, perPage]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadProducts(); }, [loadProducts]);
 
   // Always fetch the detail record for an editor deep link. List records do not
@@ -255,62 +439,143 @@ export function AdminProducts({ editId }) {
     }
   };
 
-  const cats = ['all', ...new Set(items.map(p => p.category))];
   const stockStatusOf = (s) => s === 0 ? 'Out of stock' : s < 10 ? 'Low stock' : 'In stock';
-  let list = items.filter(p =>
-    (cat === 'all' || p.category === cat) &&
-    (!q || p.name.toLowerCase().includes(q.toLowerCase())) &&
-    (stat === 'All status' || p.status === stat.toLowerCase()) &&
-    (stockStat === 'All stock' || stockStatusOf(p.stock) === stockStat)
-  );
-  list = [...list].sort((a, b) => {
-    if (sort === 'price-low') return a.price - b.price;
-    if (sort === 'price-high') return b.price - a.price;
-    if (sort === 'name-az') return a.name.localeCompare(b.name);
-    if (sort === 'stock-low') return a.stock - b.stock;
-    if (sort === 'stock-high') return b.stock - a.stock;
-    return 0;
-  });
-  const { shown: pShown, pagerProps: pPager } = usePager(list, q + cat + sort + stat + stockStat);
-  const toggleSelected = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const pageAllSelected = pShown.length > 0 && pShown.every(p => selected.has(p.id));
-  const toggleSelectPage = () => setSelected(s => {
-    const n = new Set(s);
-    pShown.forEach(p => pageAllSelected ? n.delete(p.id) : n.add(p.id));
-    return n;
-  });
+  const selectedCatObj = categories.find(c => String(c.id) === String(categoryId)) || null;
+  const activeSubcategories = Array.isArray(selectedCatObj?.subcategories) ? selectedCatObj.subcategories : [];
+  const hasActiveFilters = Boolean(debouncedQ.trim() || categoryId !== 'all' || subcategoryId !== 'all' || stat !== 'All status' || stockStat !== 'All stock');
+  const subTitle = hasActiveFilters
+    ? `${pagination.total.toLocaleString()} matching product${pagination.total === 1 ? '' : 's'}`
+    : `${pagination.total.toLocaleString()} product${pagination.total === 1 ? '' : 's'} across ${categories.length} categor${categories.length === 1 ? 'y' : 'ies'}`;
+
+  const toggleSelected = (product) => {
+    setSelected(s => {
+      const n = new Set(s);
+      n.has(product.id) ? n.delete(product.id) : n.add(product.id);
+      return n;
+    });
+    setSelectedMap(m => {
+      const n = new Map(m);
+      n.has(product.id) ? n.delete(product.id) : n.set(product.id, product);
+      return n;
+    });
+  };
+  const pageAllSelected = items.length > 0 && items.every(p => selected.has(p.id));
+  const toggleSelectPage = () => {
+    setSelected(s => {
+      const n = new Set(s);
+      items.forEach(p => pageAllSelected ? n.delete(p.id) : n.add(p.id));
+      return n;
+    });
+    setSelectedMap(m => {
+      const n = new Map(m);
+      items.forEach(p => pageAllSelected ? n.delete(p.id) : n.set(p.id, p));
+      return n;
+    });
+  };
+  const selectedProducts = [...selected].map(id => selectedMap.get(id)).filter(Boolean);
+  const allFilteredSelected = pagination.total > 0 && selected.size >= pagination.total && items.every(p => selected.has(p.id));
+  const selectAllFiltered = async () => {
+    if (pagination.total <= items.length) {
+      setSelected(s => {
+        const n = new Set(s);
+        items.forEach(p => n.add(p.id));
+        return n;
+      });
+      setSelectedMap(m => {
+        const n = new Map(m);
+        items.forEach(p => n.set(p.id, p));
+        return n;
+      });
+      return;
+    }
+    setSelectingAll(true);
+    try {
+      const baseParams = buildQueryParams(1, 100);
+      const firstRes = await adminProductsApi.list(baseParams);
+      const firstRaw = Array.isArray(firstRes) ? firstRes : firstRes?.items || firstRes?.data?.items || firstRes?.data || [];
+      const pg = firstRes?.pagination || firstRes?.data?.pagination || {};
+      const lastPage = Math.max(1, Number(pg.total_pages ?? pg.last_page ?? 1) || 1);
+      const allMapped = firstRaw.map(mapAdminProduct);
+      for (let pgNum = 2; pgNum <= lastPage; pgNum++) {
+        const pageRes = await adminProductsApi.list({ ...baseParams, page: pgNum });
+        const pageRaw = Array.isArray(pageRes) ? pageRes : pageRes?.items || pageRes?.data?.items || pageRes?.data || [];
+        allMapped.push(...pageRaw.map(mapAdminProduct));
+      }
+      setSelected(s => {
+        const n = new Set(s);
+        allMapped.forEach(p => n.add(p.id));
+        return n;
+      });
+      setSelectedMap(m => {
+        const n = new Map(m);
+        allMapped.forEach(p => n.set(p.id, p));
+        return n;
+      });
+    } catch (e) {
+      t(messageFrom(e));
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSelectedMap(new Map());
+  };
   return (
     <>
-      <AdmHead title="Products" sub={`${items.length} products across ${cats.length - 1} categories`}>
+      <AdmHead title="Products" sub={subTitle}>
         <button className="adm-btn ghost" onClick={() => setBulk(true)}><Icon name="download" size={15} /> Bulk upload</button>
-        <button className="adm-btn primary" onClick={() => setEditing({ id: 'new', name: '', brand: '', price: 0, category: cats[1] || 'phones', status: 'draft', desc: '', _stock: 20, _new: true })}><Icon name="plus" size={15} /> Add product</button>
+        <button className="adm-btn primary" onClick={() => setEditing({ id: 'new', name: '', brand: '', price: 0, category: categories[0]?.slug || 'phones', categoryId: categories[0]?.id ?? null, subcategoryId: null, subcategoryName: '', status: 'draft', desc: '', _stock: 20, _new: true })}><Icon name="plus" size={15} /> Add product</button>
       </AdmHead>
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search products…" value={q} onChange={e => setQ(e.target.value)} /></div>
-        {cats.slice(0, 6).map(c => <button key={c} className={'adm-chip' + (cat === c ? ' on' : '')} onClick={() => setCat(c)}>{c === 'all' ? 'All' : (CATEGORIES.find(x => x.slug === c)?.name || c)}</button>)}
+        <AdmSelect
+          title="Filter by category"
+          value={categoryId}
+          options={[{ value: 'all', label: 'All categories' }, ...categories.map(c => ({ value: String(c.id), label: c.name }))]}
+          onChange={v => { setCategoryId(v); setSubcategoryId('all'); setPage(1); }}
+        />
+        {activeSubcategories.length > 0 && (
+          <AdmSelect
+            title="Filter by subcategory"
+            value={subcategoryId}
+            options={[{ value: 'all', label: 'All subcategories' }, ...activeSubcategories.map(s => ({ value: String(s.id), label: s.name }))]}
+            onChange={v => { setSubcategoryId(v); setPage(1); }}
+          />
+        )}
         <div className="adm-filters-r">
-          <AdmSelect compact icon="filter" title="Filter by catalog status" value={stat} options={['All status', 'Draft', 'Active', 'Archived']} onChange={setStat} />
-          <AdmSelect compact icon="filter" title="Filter by stock" value={stockStat} options={['All stock', 'In stock', 'Low stock', 'Out of stock']} onChange={setStockStat} />
-          <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'featured', label: 'Featured' }, { value: 'price-low', label: 'Price: Low → High' }, { value: 'price-high', label: 'Price: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }, { value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }]} onChange={setSort} />
+          <AdmSelect compact icon="filter" title="Filter by catalog status" value={stat} options={['All status', 'Draft', 'Active', 'Archived']} onChange={v => { setStat(v); setPage(1); }} />
+          <AdmSelect compact icon="filter" title="Filter by stock" value={stockStat} options={['All stock', 'In stock', 'Low stock', 'Out of stock']} onChange={v => { setStockStat(v); setPage(1); }} />
+          <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'featured', label: 'Featured' }, { value: 'price-low', label: 'Price: Low → High' }, { value: 'price-high', label: 'Price: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }, { value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }]} onChange={v => { setSort(v); setPage(1); }} />
         </div>
       </div>
       <div className="panel" style={{ padding: 0 }}>
         {selected.size > 0 && (
-          <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-            <small><b>{selected.size}</b> product{selected.size === 1 ? '' : 's'} selected</small>
+          <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
+            <div className="row" style={{ gap: 10 }}>
+              <small><b>{selected.size}</b> product{selected.size === 1 ? '' : 's'} selected</small>
+              {pagination.total > items.length && !allFilteredSelected && (
+                <button type="button" className="adm-btn ghost" style={{ padding: '3px 10px', fontSize: 12 }} disabled={selectingAll} onClick={selectAllFiltered}>
+                  {selectingAll ? 'Selecting…' : `Select all ${pagination.total.toLocaleString()} matching`}
+                </button>
+              )}
+            </div>
             <div className="row" style={{ gap: 8 }}>
+              <button className="adm-btn ghost" onClick={() => setBulkStatus({ status: 'active' })}><Icon name="edit" size={14} /> Change status</button>
+              <button className="adm-btn ghost" onClick={() => setBulkRecalc({ autoApprove: true })}><Icon name="refresh" size={14} /> Recalculate price</button>
               <button className="adm-btn primary" onClick={() => setBulkDiscount({ mode: 'pct', value: '', startsAt: '', endsAt: '' })}><Icon name="tag" size={14} /> Apply discount</button>
-              <button className="adm-btn ghost" onClick={() => setSelected(new Set())}>Clear</button>
+              <button className="adm-btn ghost" onClick={clearSelection}>Clear</button>
             </div>
           </div>
         )}
+        {!loaded ? <SkeletonRows rows={6} /> : (
         <div className="adm-table-wrap"><table className="adm-table">
           <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} aria-label="Select all on this page" /></th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Variations</th><th>Status</th><th></th></tr></thead>
-          <tbody>{pShown.map(p => (
+          <tbody style={loading ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>{items.map(p => (
             <tr key={p.id}>
-              <td><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p.id)} aria-label={`Select ${p.name}`} /></td>
-              <td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b><small>{p.brand ? p.brand + ' · ' : ''}{p.slug}</small></div></div></td>
-              <td>{CATEGORIES.find(x => x.slug === p.category)?.name || p.category}</td>
+              <td><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleSelected(p)} aria-label={`Select ${p.name}`} /></td>
+              <td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b><small>{p.brand ? p.brand + ' · ' : ''}{p.slug}</small>{p.creator && <small style={{ display: 'block', marginTop: 2 }} title={p.creator.email || p.creator.name}>Added by <b>{p.creator.username || p.creator.name}</b>{p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString()}` : ''}</small>}</div></div></td>
+              <td>{p.categoryName || CATEGORIES.find(x => x.slug === p.category)?.name || p.category || 'Uncategorized'}{p.subcategoryName ? <small className="muted" style={{ display: 'block', fontSize: 11 }}>{p.subcategoryName}</small> : null}</td>
               <td>
                 <b>{naira(p.price)}</b>
                 {p.was > p.price && (
@@ -321,23 +586,36 @@ export function AdminProducts({ editId }) {
                 )}
               </td>
               <td>{p.stock}</td>
-              <td>{p.variants?.length
-                ? <span className="adm-pill ok">{p.variants.map(g => g.name).filter(Boolean).join(', ') || `${p.variants.length} set`}</span>
-                : <span className="adm-pill muted">None</span>}</td>
-              <td className="row" style={{ gap: 6 }}>
+              <td>{(() => {
+                if (p.variants?.length) {
+                  const label = `${p.variants.map(g => g.name).filter(Boolean).join(', ') || `${p.variants.length} set`}${p.variantsCount > 0 ? ` (${p.variantsCount})` : ''}`;
+                  return <span className="adm-pill ok adm-pill-trunc" title={label}><span className="adm-pill-txt">{label}</span></span>;
+                }
+                return p.variantsCount > 0
+                  ? <span className="adm-pill ok">{p.variantsCount} variation{p.variantsCount === 1 ? '' : 's'}</span>
+                  : <span className="adm-pill muted">None</span>;
+              })()}</td>
+              <td><div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                 <span className={'adm-pill ' + (p.stock === 0 ? 'bad' : p.stock < 10 ? 'warn' : 'ok')}>{stockStatusOf(p.stock)}</span>
                 <span className={'adm-pill ' + (p.status === 'active' ? 'ok' : p.status === 'draft' ? 'warn' : 'muted')}>{p.status === 'active' ? 'Active' : p.status === 'archived' ? 'Archived' : 'Draft'}</span>
-              </td>
+              </div></td>
               <td><div className="adm-rowact"><button title="Edit" onClick={() => openEditor(p)}><Icon name="edit" size={15} /></button><button className="del" title="Delete" onClick={async () => {
                 try { await adminProductsApi.remove(p.id); } catch (e) { t(messageFrom(e)); return; }
-                setItems(list => list.filter(x => x.id !== p.id));
+                setSelected(s => { const n = new Set(s); n.delete(p.id); return n; });
+                setSelectedMap(m => { const n = new Map(m); n.delete(p.id); return n; });
                 t('Product deleted');
+                if (items.length <= 1 && page > 1) {
+                  setPage(page - 1);
+                } else {
+                  await loadProducts();
+                }
               }}><Icon name="trash" size={15} /></button></div></td>
             </tr>
           ))}</tbody>
-        </table>{loaded && list.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager {...pPager} /></div>
+        </table>{loaded && !loading && items.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager page={pagination.current_page} pages={pagination.total_pages} total={pagination.total} perPage={perPage} onPage={(nextPage) => setPage(nextPage)} onPerPage={(nextPer) => { setPerPage(nextPer); setPage(1); }} /></div>
+        )}
       </div>
-      {editing && <ProductEditDrawer key={`${editing.id}:${(editing._raw?.sources || []).map(source => source.id).join(',')}`} draft={editing} onClose={closeEditing} onMutated={loadProducts} onSave={async (d) => {
+      {editing && <ProductEditDrawer key={`${editing.id}:${(editing._raw?.sources || []).map(source => source.id).join(',')}`} draft={editing} categories={categories} onCategoriesChanged={loadCategories} onClose={closeEditing} onMutated={loadProducts} onSave={async (d) => {
         try {
           const productId = await saveAdminProduct(d, t);
           if (productId == null) return; // blocked (pricing issue) — leave the drawer open
@@ -362,11 +640,91 @@ export function AdminProducts({ editId }) {
             if (bulkDiscount.endsAt) payload.discount_ends_at = new Date(bulkDiscount.endsAt).toISOString();
             const ids = [...selected];
             const results = await Promise.allSettled(ids.map(id => adminProductsApi.applyDiscount(id, payload)));
+            results.forEach((result, idx) => {
+              if (result.status !== 'fulfilled') return;
+              const updated = result.value?.data ?? result.value;
+              if (updated) {
+                const remapped = mapAdminProduct(updated);
+                setVariants(ids[idx], remapped.variants || []);
+              }
+            });
             const failed = results.filter(r => r.status === 'rejected').length;
+            invalidateStorefrontCatalogCache();
             t(failed === 0 ? `Discount applied to ${ids.length} product${ids.length === 1 ? '' : 's'}` : `Applied to ${ids.length - failed} of ${ids.length} — ${failed} failed`);
             setBulkDiscount(null);
-            setSelected(new Set());
+            clearSelection();
             await loadProducts();
+          }}
+        />
+      )}
+      {bulkStatus && (
+        <BulkStatusModal
+          products={selectedProducts}
+          selectedCount={selected.size}
+          draft={bulkStatus}
+          onChange={(patch) => setBulkStatus(s => ({ ...s, ...patch }))}
+          onClose={() => setBulkStatus(null)}
+          onApply={async () => {
+            try {
+              const res = await adminProductsApi.bulkStatus([...selected], bulkStatus.status);
+              const data = res?.data ?? res;
+              const updatedCount = Number(data?.updated_count ?? 0);
+              const unchangedCount = Number(data?.unchanged_count ?? 0);
+              const failed = Array.isArray(data?.failed) ? data.failed : [];
+              if (updatedCount > 0) invalidateStorefrontCatalogCache();
+              await loadProducts();
+              if (failed.length === 0) {
+                const parts = [`${updatedCount} product${updatedCount === 1 ? '' : 's'} set to ${bulkStatus.status}`];
+                if (unchangedCount > 0) parts.push(`${unchangedCount} already ${bulkStatus.status}`);
+                t(parts.join(' · '));
+                clearSelection();
+                setBulkStatus(null);
+                return null;
+              }
+              const failedSet = new Set(failed.map(f => f.id).filter(Boolean));
+              setSelected(failedSet);
+              setSelectedMap(m => new Map([...m].filter(([id]) => failedSet.has(id))));
+              t(`${updatedCount} updated, ${failed.length} skipped`);
+              return data;
+            } catch (e) {
+              t(messageFrom(e));
+              return null;
+            }
+          }}
+        />
+      )}
+      {bulkRecalc && (
+        <BulkRecalculatePriceModal
+          products={selectedProducts}
+          selectedCount={selected.size}
+          draft={bulkRecalc}
+          onChange={(patch) => setBulkRecalc(s => ({ ...s, ...patch }))}
+          onClose={() => setBulkRecalc(null)}
+          onApply={async () => {
+            try {
+              const res = await adminProductsApi.bulkRecalculatePrice([...selected], { autoApprove: bulkRecalc.autoApprove });
+              const data = res?.data ?? res;
+              const recalcCount = Number(data?.recalculated_count ?? 0);
+              const skippedCount = Number(data?.skipped_count ?? 0);
+              const failed = Array.isArray(data?.failed) ? data.failed : [];
+              if (recalcCount > 0) invalidateStorefrontCatalogCache();
+              await loadProducts();
+              if (failed.length > 0) {
+                const failedSet = new Set(failed.map(f => f.id).filter(Boolean));
+                setSelected(failedSet);
+                setSelectedMap(m => new Map([...m].filter(([id]) => failedSet.has(id))));
+              } else {
+                clearSelection();
+              }
+              const parts = [`${recalcCount} recalculated`];
+              if (skippedCount > 0) parts.push(`${skippedCount} skipped`);
+              if (failed.length > 0) parts.push(`${failed.length} failed`);
+              t(parts.join(' · '));
+              return data;
+            } catch (e) {
+              t(messageFrom(e));
+              return null;
+            }
           }}
         />
       )}
@@ -499,6 +857,202 @@ function BulkDiscountModal({ count, draft, onChange, onClose, onDone }) {
   );
 }
 
+const STATUS_META = {
+  active: { label: 'Active', pill: 'ok', hint: 'Visible and purchasable on the storefront.' },
+  draft: { label: 'Draft', pill: 'warn', hint: 'Hidden from shoppers while you review or edit.' },
+  archived: { label: 'Archived', pill: 'muted', hint: 'Retired from the storefront while preserving order history.' },
+};
+
+function BulkStatusModal({ products, selectedCount, draft, onChange, onClose, onApply }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const count = selectedCount || products.length;
+  const counts = products.reduce((acc, p) => {
+    const key = p.status === 'active' || p.status === 'archived' ? p.status : 'draft';
+    acc[key] += 1;
+    return acc;
+  }, { draft: 0, active: 0, archived: 0 });
+  const targetMeta = STATUS_META[draft.status] || STATUS_META.active;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const res = await onApply();
+      if (res) setResult(res);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-drawer-scrim" onClick={onClose} />
+      <div className="adm-modal" role="dialog" aria-label="Change status of selected products">
+        <div className="adm-drawer-h">
+          <h3>Change status · {count} product{count === 1 ? '' : 's'}</h3>
+          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </div>
+        <div className="adm-drawer-body">
+          {!result ? (
+            <>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                <small className="muted">Selected:</small>
+                {counts.active > 0 && <span className="adm-pill ok">{counts.active} Active</span>}
+                {counts.draft > 0 && <span className="adm-pill warn">{counts.draft} Draft</span>}
+                {counts.archived > 0 && <span className="adm-pill muted">{counts.archived} Archived</span>}
+              </div>
+              <label className="adm-field">
+                <span>New catalog status</span>
+                <select value={draft.status} onChange={e => onChange({ status: e.target.value })}>
+                  <option value="active">Active</option>
+                  <option value="draft">Draft</option>
+                  <option value="archived">Archived</option>
+                </select>
+                <small className="muted" style={{ marginTop: 4 }}>{targetMeta.hint}</small>
+              </label>
+              {draft.status === 'active' && (
+                <div className="adm-note" style={{ marginTop: 12 }}>
+                  <Icon name="info" size={15} /> Sourced products without an approved supplier price cannot be activated and will be skipped safely.
+                </div>
+              )}
+            </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className="adm-pill ok">{result.updated_count || 0} updated</span>
+                {(result.unchanged_count || 0) > 0 && <span className="adm-pill muted">{result.unchanged_count} already {result.status}</span>}
+                <span className="adm-pill bad">{result.failed?.length || 0} skipped</span>
+              </div>
+              <div className="panel" style={{ padding: 12, maxHeight: 220, overflowY: 'auto' }}>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(result.failed || []).map((f, idx) => (
+                    <li key={f.id || idx}>
+                      <b>{f.name || `Product #${f.id}`}</b>: <span style={{ color: 'var(--red)' }}>{f.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="adm-drawer-f">
+          {result ? (
+            <button className="adm-btn primary" onClick={onClose}>Done</button>
+          ) : (
+            <>
+              <button className="adm-btn ghost" onClick={onClose}>Cancel</button>
+              <button className="adm-btn primary" disabled={busy || count === 0} onClick={submit}>
+                {busy ? 'Updating…' : `Set ${count} product${count === 1 ? '' : 's'} to ${targetMeta.label}`}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function BulkRecalculatePriceModal({ products, selectedCount, draft, onChange, onClose, onApply }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const count = selectedCount || products.length;
+  const sourcedCount = products.filter(p => p.sourcesCount > 0).length;
+  const manualCount = Math.max(0, products.length - sourcedCount);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const res = await onApply();
+      if (res) setResult(res);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-drawer-scrim" onClick={onClose} />
+      <div className="adm-modal" role="dialog" aria-label="Recalculate price of selected products">
+        <div className="adm-drawer-h">
+          <h3>Recalculate price · {count} product{count === 1 ? '' : 's'}</h3>
+          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </div>
+        <div className="adm-drawer-body">
+          {!result ? (
+            <>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                <small className="muted">Selected:</small>
+                {sourcedCount > 0 && <span className="adm-pill ok">{sourcedCount} Sourced</span>}
+                {manualCount > 0 && <span className="adm-pill muted">{manualCount} Manual (will be skipped)</span>}
+              </div>
+              <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.autoApprove)}
+                  onChange={e => onChange({ autoApprove: e.target.checked })}
+                  style={{ marginTop: 3 }}
+                />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <b style={{ fontSize: 13.5 }}>Auto-approve &amp; apply recalculated prices immediately</b>
+                  <small className="muted">
+                    {draft.autoApprove
+                      ? 'Updates live product and variant prices right away.'
+                      : 'Creates pending quotes for review without changing active storefront prices yet.'}
+                  </small>
+                </span>
+              </label>
+              <div className="adm-note" style={{ marginTop: 12 }}>
+                <Icon name="info" size={15} /> Recalculates from each product&apos;s supplier price using current FX rates, category/global markups, cargo, customs, and variant prices.
+              </div>
+            </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className="adm-pill ok">{result.recalculated_count || 0} recalculated</span>
+                {(result.approved_count || 0) > 0 && <span className="adm-pill ok">{result.approved_count} approved</span>}
+                {(result.skipped_count || 0) > 0 && <span className="adm-pill muted">{result.skipped_count} skipped</span>}
+                {(result.failed_count || 0) > 0 && <span className="adm-pill bad">{result.failed_count} failed</span>}
+              </div>
+              <div className="panel" style={{ padding: 12, maxHeight: 240, overflowY: 'auto' }}>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(result.recalculated || []).map((item, idx) => (
+                    <li key={`rec-${item.id || idx}`}>
+                      <b>{item.name || `Product #${item.id}`}</b>:{' '}
+                      {item.approved
+                        ? <>{naira(item.previous_price)} → <b>{naira(item.new_price)}</b></>
+                        : <>Proposed <b>{naira(item.proposed_price)}</b> · <span className="muted">Pending approval</span></>}
+                    </li>
+                  ))}
+                  {(result.skipped || []).map((s, idx) => (
+                    <li key={`skip-${s.id || idx}`}>
+                      <b>{s.name || `Product #${s.id}`}</b>: <span className="muted">{s.reason}</span>
+                    </li>
+                  ))}
+                  {(result.failed || []).map((f, idx) => (
+                    <li key={`fail-${f.id || idx}`}>
+                      <b>{f.name || `Product #${f.id}`}</b>: <span style={{ color: 'var(--red)' }}>{f.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="adm-drawer-f">
+          {result ? (
+            <button className="adm-btn primary" onClick={onClose}>Done</button>
+          ) : (
+            <>
+              <button className="adm-btn ghost" onClick={onClose}>Cancel</button>
+              <button className="adm-btn primary" disabled={busy || count === 0} onClick={submit}>
+                {busy ? 'Recalculating…' : `Recalculate ${count} product${count === 1 ? '' : 's'}`}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
 /* Per-product variations (colour, storage, size, …) — the uploader defines
    whichever groups actually apply to this product; ProductPage only renders
    the ones present, so nothing shows for products with none. */
@@ -577,9 +1131,27 @@ function VariantsEditor({ variants, onChange }) {
   );
 }
 
-export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
+export function ProductEditDrawer({ draft, categories: propCategories, onCategoriesChanged, onClose, onSave, onMutated }) {
   const addToast = useAdminToast();
   const [f, setF] = useState({ ...draft, variants: draft.variants || [], variantStock: draft.variantStock || {} });
+  const [catList, setCatList] = useState(() => (Array.isArray(propCategories) ? propCategories : []));
+  useEffect(() => {
+    if (Array.isArray(propCategories) && propCategories.length > 0) {
+      setCatList(propCategories);
+    }
+  }, [propCategories]);
+  useEffect(() => {
+    if (Array.isArray(propCategories) && propCategories.length > 0) return undefined;
+    let cancelled = false;
+    adminCategoriesApi.list()
+      .then(res => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.items || res?.data || [];
+        setCatList(list);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [propCategories]);
   const [pricingBusy, setPricingBusy] = useState(false);
   const toLocalDt = (iso) => {
     if (!iso) return '';
@@ -604,20 +1176,142 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
   const [, force] = useState(0);
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
   const setComboField = (key, field, value) => setF(s => ({ ...s, variantStock: { ...s.variantStock, [key]: { ...(s.variantStock?.[key] || {}), [field]: value } } }));
-  const combos = cartesianCombos(f.variants);
+  const combos = editableVariantCombos(f.variants, f.variantStock);
   const source = f._raw?.sources?.[0] || null;
   const quote = source?.current_price_quote;
   const sourced = Boolean(source);
   const pricingApproved = source?.pricing_status === 'approved';
-  const cats = [...CATEGORIES, ...ADMIN_EXTRA_CATS];
+  const creator = f.creator || normalizeCreator(f._raw);
+  const createdAt = f.createdAt || f._raw?.created_at || null;
+  const allCategories = catList.length > 0 ? catList : [...CATEGORIES, ...ADMIN_EXTRA_CATS];
+  const selectedCategory =
+    (f.categoryId != null && f.categoryId !== ''
+      ? allCategories.find(c => String(c.id) === String(f.categoryId))
+      : null) ||
+    allCategories.find(c => c.slug === f.category) ||
+    null;
+
+  const categoryOptions = allCategories
+    .filter(c => c?.id != null || c?.slug)
+    .map(c => ({
+      value: c.id != null ? String(c.id) : String(c.slug),
+      label: c.name,
+    }));
+  const categorySelectValue = selectedCategory?.id != null
+    ? String(selectedCategory.id)
+    : (f.categoryId != null && f.categoryId !== ''
+      ? String(f.categoryId)
+      : (selectedCategory?.slug || f.category || ''));
+  if (categorySelectValue && !categoryOptions.some(o => o.value === categorySelectValue)) {
+    categoryOptions.unshift({
+      value: categorySelectValue,
+      label: f._raw?.category?.name || f.category || `Category #${categorySelectValue}`,
+    });
+  }
+
+  const handleCategoryChange = (v) => {
+    const nextCat = allCategories.find(c => (c.id != null ? String(c.id) : String(c.slug)) === String(v)) || null;
+    const nextSubs = Array.isArray(nextCat?.subcategories) ? nextCat.subcategories : [];
+    const keepsSub = f.subcategoryId != null && nextSubs.some(sub => String(sub.id) === String(f.subcategoryId));
+    setF(s => ({
+      ...s,
+      category: nextCat?.slug || '',
+      categoryId: nextCat?.id ?? (/^\d+$/.test(String(v)) ? Number(v) : null),
+      ...(keepsSub ? {} : { subcategoryId: null, subcategoryName: '' }),
+    }));
+  };
+
+  const subcategoriesForSelected = Array.isArray(selectedCategory?.subcategories) ? selectedCategory.subcategories : [];
+  const subcategoryOptions = [
+    { value: '', label: 'None' },
+    ...subcategoriesForSelected.map(sub => ({ value: String(sub.id), label: sub.name })),
+  ];
+  const subcategorySelectValue = f.subcategoryId != null && f.subcategoryId !== '' ? String(f.subcategoryId) : '';
+  if (subcategorySelectValue && !subcategoryOptions.some(o => o.value === subcategorySelectValue)) {
+    subcategoryOptions.push({
+      value: subcategorySelectValue,
+      label: f.subcategoryName || f._raw?.subcategory?.name || `Subcategory #${subcategorySelectValue}`,
+    });
+  }
+
+  const handleSubcategoryChange = (v) => {
+    if (!v) {
+      setF(s => ({ ...s, subcategoryId: null, subcategoryName: '' }));
+      return;
+    }
+    const matched = subcategoriesForSelected.find(sub => String(sub.id) === String(v));
+    setF(s => ({
+      ...s,
+      subcategoryId: Number(v),
+      subcategoryName: matched?.name || '',
+    }));
+  };
+
   const addCat = async (name) => {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    if (cats.some(c => c.slug === slug)) { set('category', slug); return; }
+    const existing = allCategories.find(c => c.slug === slug);
+    if (existing) {
+      handleCategoryChange(existing.id != null ? String(existing.id) : existing.slug);
+      return;
+    }
     try {
-      const created = await categoriesApi.create({ name });
-      ADMIN_EXTRA_CATS.push({ slug, name, id: created?.id });
-      set('category', slug); force(n => n + 1);
+      const res = await adminCategoriesApi.create({ name });
+      const created = res?.data ?? res;
+      const newEntry = {
+        id: created?.id ?? null,
+        slug: created?.slug || slug,
+        name: created?.name || name,
+        subcategories: Array.isArray(created?.subcategories) ? created.subcategories : [],
+      };
+      if (newEntry.id != null) {
+        setCatList(prev => [...prev, newEntry]);
+      } else {
+        ADMIN_EXTRA_CATS.push(newEntry);
+        force(n => n + 1);
+      }
+      setF(s => ({
+        ...s,
+        category: newEntry.slug,
+        categoryId: newEntry.id,
+        subcategoryId: null,
+        subcategoryName: '',
+      }));
+      onCategoriesChanged?.();
       addToast('Category “' + name + '” added');
+    } catch (e) {
+      addToast(messageFrom(e));
+    }
+  };
+
+  const addSubcat = async (name) => {
+    if (!selectedCategory?.id) {
+      addToast('Select a category first');
+      return;
+    }
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const existing = subcategoriesForSelected.find(sub => sub.slug === slug || sub.name?.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      setF(s => ({ ...s, subcategoryId: existing.id, subcategoryName: existing.name }));
+      return;
+    }
+    try {
+      const res = await adminCategoriesApi.create({ name, parent_id: selectedCategory.id });
+      const created = res?.data ?? res;
+      const newSub = {
+        id: created?.id,
+        slug: created?.slug || slug,
+        name: created?.name || name,
+      };
+      if (newSub.id != null) {
+        setCatList(prev => prev.map(c => (
+          String(c.id) === String(selectedCategory.id)
+            ? { ...c, subcategories: [...(Array.isArray(c.subcategories) ? c.subcategories : []), newSub] }
+            : c
+        )));
+        setF(s => ({ ...s, subcategoryId: newSub.id, subcategoryName: newSub.name }));
+      }
+      onCategoriesChanged?.();
+      addToast('Subcategory “' + name + '” added');
     } catch (e) {
       addToast(messageFrom(e));
     }
@@ -628,7 +1322,15 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
       price: Number(updated.final_price_ngn || updated.current_price_quote?.proposed_price_ngn || current.price) || 0,
       _raw: {
         ...current._raw,
-        price: updated.product?.price || current._raw?.price,
+        ...(updated.product ? {
+          price: updated.product.price ?? current._raw?.price,
+          compare_at_price: updated.product.compare_at_price ?? null,
+          discount_active: Boolean(updated.product.discount_active),
+          discount_percentage: updated.product.discount_percentage ?? 0,
+          discount_starts_at: updated.product.discount_starts_at ?? null,
+          discount_ends_at: updated.product.discount_ends_at ?? null,
+          status: updated.product.status ?? current._raw?.status,
+        } : {}),
         sources: [updated, ...(current._raw?.sources || []).filter(item => item.id !== updated.id)],
       },
     }));
@@ -671,7 +1373,7 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
         <div className="adm-drawer-h">
           <div>
             <h3>{f._new ? 'Add product' : 'Edit product'}</h3>
-            {!f._new && f.id && <small className="muted">Product #{f.id}{source ? ` · ${source.supplier}` : ''}</small>}
+            {!f._new && f.id && <small className="muted">Product #{f.id}{source ? ` · ${source.supplier}` : ''}{creator ? ` · Added by ${creator.username || creator.name}` : ''}</small>}
           </div>
           <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
         </div>
@@ -704,7 +1406,18 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
               )}
 
               <label className="adm-field"><span>Category</span>
-                <AdmSelect value={f.category} options={cats.map(c => ({ value: c.slug, label: c.name }))} onChange={v => set('category', v)} creatable onCreate={addCat} />
+                <AdmSelect value={categorySelectValue} options={categoryOptions} onChange={handleCategoryChange} creatable onCreate={addCat} />
+              </label>
+
+              <label className="adm-field"><span>Subcategory</span>
+                <AdmSelect
+                  value={subcategorySelectValue}
+                  options={subcategoryOptions}
+                  onChange={handleSubcategoryChange}
+                  creatable={Boolean(selectedCategory?.id)}
+                  createLabel="subcategory"
+                  onCreate={addSubcat}
+                />
               </label>
 
               <label className="adm-field"><span>Catalog status</span>
@@ -712,6 +1425,27 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                 {sourced && source.pricing_status === 'pending_approval' && <small className="muted">Saving as Active will approve the displayed price and publish the product.</small>}
                 {sourced && !pricingApproved && source.pricing_status !== 'pending_approval' && <small className="muted">{pricingIssueMessage(source)} Update the pricing inputs or pricing settings, then recalculate.</small>}
               </label>
+
+              {!f._new && (
+                <div className="panel" style={{ padding: 12 }}>
+                  <div className="row between" style={{ marginBottom: 4, gap: 8 }}>
+                    <small className="muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', fontSize: 11 }}>Uploaded by</small>
+                    {creator?.role && <span className="adm-pill muted" style={{ fontSize: 10.5, padding: '2px 8px' }}>{creator.role}</span>}
+                  </div>
+                  {creator ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <b style={{ fontSize: 13.5 }}>
+                        {creator.name || creator.username}
+                        {creator.username && creator.name && creator.name !== creator.username ? <span className="muted" style={{ fontWeight: 500 }}> (@{creator.username})</span> : null}
+                      </b>
+                      {creator.email && <small className="muted">{creator.email}</small>}
+                      {createdAt && <small className="muted">{new Date(createdAt).toLocaleString()}</small>}
+                    </div>
+                  ) : (
+                    <small className="muted">Unknown</small>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="adm-prod-modal-main">
@@ -776,11 +1510,18 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                           if (discEndsAt) payload.discount_ends_at = new Date(discEndsAt).toISOString();
                           const res = await adminProductsApi.applyDiscount(f.id, payload);
                           const updated = res?.data ?? res;
-                          setF(curr => ({
-                            ...curr,
-                            price: Number(updated?.price ?? curr.price),
-                            _raw: updated ? { ...curr._raw, ...updated, sources: updated.sources ?? curr._raw?.sources } : curr._raw,
-                          }));
+                          if (updated) {
+                            const mergedRaw = { ...f._raw, ...updated, sources: updated.sources ?? f._raw?.sources };
+                            const remapped = mapAdminProduct(mergedRaw);
+                            setVariants(f.id, remapped.variants || []);
+                            setF(curr => ({
+                              ...curr,
+                              price: remapped.price,
+                              variants: remapped.variants,
+                              variantStock: remapped.variantStock,
+                              _raw: remapped._raw,
+                            }));
+                          }
                           invalidateStorefrontCatalogCache();
                           onMutated?.();
                           addToast('Discount applied');
@@ -807,11 +1548,18 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                             setDiscValue('');
                             setDiscStartsAt('');
                             setDiscEndsAt('');
-                            setF(curr => ({
-                              ...curr,
-                              price: Number(updated?.price ?? curr.price),
-                              _raw: updated ? { ...curr._raw, ...updated, sources: updated.sources ?? curr._raw?.sources } : curr._raw,
-                            }));
+                            if (updated) {
+                              const mergedRaw = { ...f._raw, ...updated, sources: updated.sources ?? f._raw?.sources };
+                              const remapped = mapAdminProduct(mergedRaw);
+                              setVariants(f.id, remapped.variants || []);
+                              setF(curr => ({
+                                ...curr,
+                                price: remapped.price,
+                                variants: remapped.variants,
+                                variantStock: remapped.variantStock,
+                                _raw: remapped._raw,
+                              }));
+                            }
                             invalidateStorefrontCatalogCache();
                             onMutated?.();
                             addToast('Discount removed');
@@ -853,20 +1601,12 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
                   {quote?.missing_inputs?.length > 0 && <div className="adm-note"><Icon name="info" size={14} /> Missing: {quote.missing_inputs.join(', ').replaceAll('_', ' ')}</div>}
                   {quote?.blocked_reasons?.length > 0 && <div className="adm-note" style={{ color: 'var(--red)' }}><Icon name="info" size={14} /> Blocked: {quote.blocked_reasons.join(', ').replaceAll('_', ' ')}</div>}
 
-                  {quote?.proposed_price_ngn && (
-                    <div className="adm-supplier-quote">
-                      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="muted" style={{ fontSize: 13 }}>Proposed selling price</span>
-                        <b style={{ fontSize: 17, fontFamily: 'var(--font-display)' }}>{naira(Number(quote.proposed_price_ngn))}</b>
-                      </div>
-                      {quote.cost_breakdown && (
-                        <div className="adm-supplier-metrics">
-                          <div><span>Landed cost</span><b>{naira(Number(quote.cost_breakdown.total_cost_ngn || 0))}</b></div>
-                          <div><span>Profit</span><b>{naira(Number(quote.cost_breakdown.profit_ngn || 0))}</b></div>
-                          <div><span>FX rate</span><b>{Number(quote.cost_breakdown.supplier_effective_rate_ngn || 0).toLocaleString('en-NG')} ₦/{source.supplier_currency}</b></div>
-                        </div>
-                      )}
-                    </div>
+                  {(quote?.proposed_price_ngn || quote?.cost_breakdown || source?.cost_breakdown || source?.final_price_ngn) && (
+                    <PriceBreakdown
+                      quote={quote || source?.approved_price_quote || null}
+                      source={source}
+                      product={f._raw}
+                    />
                   )}
 
                   <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
@@ -880,18 +1620,19 @@ export function ProductEditDrawer({ draft, onClose, onSave, onMutated }) {
               <VariantsEditor variants={f.variants} onChange={v => set('variants', v)} />
               {combos.length > 0 && (
                 <div className="adm-field">
-                  <span>Variant stock &amp; SKU</span>
+                  <span>Variant pricing, stock &amp; SKU ({combos.length})</span>
                   {combos.map(c => {
                     const rec = f.variantStock?.[c.key] || {};
                     return (
-                      <div key={c.key} className="adm-field-row-3" style={{ alignItems: 'flex-end' }}>
+                      <div key={c.key} className="adm-field-row" style={{ alignItems: 'flex-end', display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr 0.7fr', gap: 8 }}>
                         <div style={{ paddingBottom: 10, minWidth: 0 }}><small className="muted">{Object.entries(c.attributes).map(([k, v]) => `${k}: ${v}`).join(' · ')}</small></div>
+                        <label className="adm-field"><span>Price (₦)</span><input type="number" min="0" step="100" value={rec.price ?? ''} placeholder={String(f.price || 'Base price')} onChange={e => setComboField(c.key, 'price', e.target.value === '' ? null : Number(e.target.value))} /></label>
                         <label className="adm-field"><span>SKU</span><input value={rec.sku ?? ''} placeholder={defaultSku(f.name, c.attributes)} onChange={e => setComboField(c.key, 'sku', e.target.value)} /></label>
                         <label className="adm-field"><span>Stock</span><input type="number" min="0" value={rec.stock ?? ''} onChange={e => setComboField(c.key, 'stock', e.target.value)} /></label>
                       </div>
                     );
                   })}
-                  <p className="muted" style={{ fontSize: 11.5, marginTop: -4 }}>Each variation combination needs its own stock count. Leave SKU blank to use the auto-generated placeholder shown.</p>
+                  <p className="muted" style={{ fontSize: 11.5, marginTop: -4 }}>Each variation combination can have its own price, SKU, and stock count. Leave Price blank to use the product&apos;s base price.</p>
                 </div>
               )}
             </div>
@@ -1023,12 +1764,18 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
   const [dispatching, setDispatching] = useState(false);
   const labelHtml = buildShippingLabelHtml(labelOrder);
   const hasTracking = !!labelOrder?.tracking?.tracking_number;
+  const isRedStar = (labelOrder?.delivery_method ?? order.raw?.delivery_method) === 'redstar';
+  const carrierName = isRedStar ? 'Red Star Logistics' : 'GIG Logistics';
+  const tracking = labelOrder?.tracking ?? order.raw?.tracking;
+  const needsGigRetry = !isRedStar && (tracking?.needs_retry || (!hasTracking && ['confirmed', 'processing'].includes(labelOrder?.status ?? order.status) && (labelOrder?.payment_status ?? order.paymentStatus) === 'paid'));
 
-  const registerRedStar = async () => {
+  const registerShipment = async () => {
     setDispatching(true);
     try {
-      await adminOrdersApi.shipRedStar(order.id, {});
-      addToast(`Order #${order.id} registered with Red Star Logistics`);
+      const dispatch = isRedStar ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
+      const payload = !isRedStar && tracking?.booking_status === 'booking' ? { force_retry: true } : {};
+      await dispatch(order.id, payload);
+      addToast(`Order #${order.id} registered with ${carrierName}`);
       await reload();
       onDispatched?.();
     } catch (error) {
@@ -1049,19 +1796,24 @@ function ShippingLabelModal({ order, onClose, onDispatched }) {
         <div className="adm-drawer-body">
           <div className="row between" style={{ marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
             <span className="muted" style={{ fontSize: 12.5 }}>
-              4×6″ (100×150mm) thermal shipping label · {hasTracking ? `RedStar ID: ${labelOrder.tracking.tracking_number}` : 'Not yet registered with Red Star'}
+              4×6″ (100×150mm) thermal shipping label · {hasTracking ? `Waybill: ${labelOrder.tracking.tracking_number}` : `Not yet registered with ${carrierName}`}
             </span>
             {!loading && !hasTracking && (
               <button
                 type="button"
                 className="adm-btn primary"
                 disabled={dispatching}
-                onClick={registerRedStar}
+                onClick={registerShipment}
               >
-                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : 'Register with Red Star'}
+                <Icon name="truck" size={14} /> {dispatching ? 'Registering…' : (needsGigRetry ? 'Retry GIG booking' : `Register with ${carrierName}`)}
               </button>
             )}
           </div>
+          {!loading && !hasTracking && tracking?.booking_error && (
+            <div className="adm-note" style={{ marginBottom: 12 }}>
+              <Icon name="info" size={15} /> {tracking.booking_error}
+            </div>
+          )}
 
           {loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--surface-2)', padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
@@ -1130,16 +1882,219 @@ function OrderDrawer({ title, sub, saving, canSave, onClose, onSave, saveLabel, 
 // The generic status-update endpoint's own enum only covers
 // processing/in_transit/delivered — "shipped" is set via the dedicated
 // /ship action below instead (it needs courier/tracking_number, not just
+function renderProcurementPill(order, onClick) {
+  const summary = order.procurementSummary;
+  if (!summary || order.status === 'cancelled' || order.paymentStatus !== 'paid') {
+    return <span className="muted" style={{ fontSize: 12 }}>—</span>;
+  }
+  const { status, bought_items: bought = 0, total_items: total = 0 } = summary;
+  const cls = status === 'bought' ? 'ok' : status === 'partially_bought' ? 'warn' : 'muted';
+  const label =
+    status === 'bought'
+      ? `Bought (${bought}/${total})`
+      : status === 'partially_bought'
+        ? `Partial (${bought}/${total})`
+        : 'Not bought';
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`adm-pill ${cls}`}
+      style={{ border: 'none', cursor: 'pointer' }}
+      title="View item supplier purchase status"
+    >
+      {label}
+    </button>
+  );
+}
+
+function OrderProcurementDrawer({ order, canPurchase, onClose, onUpdated }) {
+  const toast = useAdminToast();
+  const { detail, loading, reload } = useOrderDetail(order);
+  const [extRef, setExtRef] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busyId, setBusyId] = useState(null);
+
+  const items = Array.isArray(detail?.items) ? detail.items : [];
+  const unboughtIds = items.filter((it) => !it?.procurement?.purchased).map((it) => it.id);
+  const isPaidActive = detail?.payment_status === 'paid' && ['confirmed', 'processing'].includes(String(detail?.status || '').toLowerCase());
+
+  const markItems = async (itemIds) => {
+    if (!itemIds.length) return;
+    setBusyId(itemIds.length > 1 ? 'all' : itemIds[0]);
+    try {
+      await adminProcurementApi.markPurchased({
+        order_item_ids: itemIds,
+        external_supplier_order_id: extRef.trim() || null,
+        notes: notes.trim() || null,
+        source_channel: 'admin_web',
+      });
+      toast(`Marked ${itemIds.length} item${itemIds.length === 1 ? '' : 's'} as bought`);
+      setExtRef('');
+      setNotes('');
+      await reload();
+      await onUpdated?.();
+    } catch (err) {
+      toast(messageFrom(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const unmarkItem = async (itemId) => {
+    setBusyId(itemId);
+    try {
+      await adminProcurementApi.unmarkPurchased({
+        order_item_ids: [itemId],
+        reason: 'Reverted from Admin Orders drawer',
+      });
+      toast('Item reverted to Not Bought');
+      await reload();
+      await onUpdated?.();
+    } catch (err) {
+      toast(messageFrom(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <>
+      <div className="adm-drawer-scrim" onClick={onClose} />
+      <div className="adm-drawer" role="dialog" aria-label="Supplier purchase status">
+        <div className="adm-drawer-h">
+          <h3>Supplier Purchase Status · #{order.id}</h3>
+          <button className="adm-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={20} /></button>
+        </div>
+        <div className="adm-drawer-body">
+          {loading ? (
+            <SkeletonRows rows={4} />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="row between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className="muted" style={{ fontSize: 12.5 }}>
+                  Order <b>{detail?.number || `#${order.id}`}</b> · {items.length} line item{items.length === 1 ? '' : 's'}
+                </span>
+                {canPurchase && isPaidActive && unboughtIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="adm-btn primary"
+                    disabled={busyId !== null}
+                    onClick={() => markItems(unboughtIds)}
+                  >
+                    <Icon name="check" size={14} /> {busyId === 'all' ? 'Saving…' : `Mark All Bought (${unboughtIds.length})`}
+                  </button>
+                )}
+              </div>
+
+              {canPurchase && isPaidActive && unboughtIds.length > 0 && (
+                <div className="panel" style={{ padding: 12, background: 'var(--surface-2)', display: 'grid', gap: 8 }}>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Supplier Order # (optional)</span>
+                    <input value={extRef} onChange={(e) => setExtRef(e.target.value)} placeholder="e.g. Amazon 112-8941234-5521009" />
+                  </label>
+                  <label className="adm-field" style={{ margin: 0 }}>
+                    <span>Note (optional)</span>
+                    <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Purchased via Limitra account" />
+                  </label>
+                </div>
+              )}
+
+              {items.map((it) => {
+                const proc = it.procurement || {};
+                const opts = Object.entries(it.selected_options || {});
+                return (
+                  <div key={it.id} className="panel" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="row between" style={{ gap: 8, alignItems: 'flex-start' }}>
+                      <div>
+                        <b>{it.name}</b>
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          Qty ×{it.quantity} {it.sku ? `· SKU ${it.sku}` : ''}
+                        </div>
+                      </div>
+                      <span className={`adm-pill ${proc.purchased ? 'ok' : 'warn'}`}>
+                        {proc.purchased ? 'Bought' : 'Not bought'}
+                      </span>
+                    </div>
+
+                    {opts.length > 0 && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {opts.map(([k, v]) => (
+                          <span key={k} className="adm-pill muted" style={{ fontSize: 11 }}>{k}: {String(v)}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {proc.purchased ? (
+                      <div className="row between" style={{ gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                        <span className="muted">
+                          Supplier: <b style={{ textTransform: 'capitalize' }}>{proc.supplier || '—'}</b>
+                          {proc.external_supplier_order_id ? ` · Ref #${proc.external_supplier_order_id}` : ''}
+                          {proc.purchased_by?.email ? ` · by ${proc.purchased_by.email}` : ''}
+                          {proc.purchased_at ? ` · ${fmtOrderDate(proc.purchased_at)}` : ''}
+                        </span>
+                        <div className="row" style={{ gap: 6 }}>
+                          {proc.supplier_product_url && (
+                            <a href={proc.supplier_product_url} target="_blank" rel="noopener noreferrer" className="adm-btn ghost" style={{ padding: '4px 8px', fontSize: 12 }}>
+                              Supplier ↗
+                            </a>
+                          )}
+                          {canPurchase && (
+                            <button
+                              type="button"
+                              className="adm-btn ghost"
+                              style={{ padding: '4px 8px', fontSize: 12 }}
+                              disabled={busyId !== null}
+                              onClick={() => unmarkItem(it.id)}
+                            >
+                              {busyId === it.id ? '…' : 'Undo'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      canPurchase && isPaidActive && (
+                        <div className="row" style={{ justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="adm-btn ghost"
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            disabled={busyId !== null}
+                            onClick={() => markItems([it.id])}
+                          >
+                            <Icon name="check" size={13} /> {busyId === it.id ? 'Saving…' : 'Mark Bought'}
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="adm-drawer-foot">
+          <button className="adm-btn ghost" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
 // a status string).
 const STATUS_UPDATE_OPTIONS = ['processing', 'in_transit', 'delivered'];
 
 export function AdminOrders() {
+  const { user } = useStore();
+  const canPurchase = hasPermission(user, 'procurement.purchase');
   const highlight = useSearchParams().get('highlight');
   useHighlight(highlight);
   const toast = useAdminToast();
   const [orders, setOrders] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState('All');
+  const [procFilter, setProcFilter] = useState('all');
+  const [procOrder, setProcOrder] = useState(null);
   const [shippingLabel, setShippingLabel] = useState(null);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('recent');
@@ -1150,6 +2105,7 @@ export function AdminOrders() {
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [bulkStatus, setBulkStatus] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   const loadOrders = useCallback(async () => {
     try {
@@ -1169,15 +2125,51 @@ export function AdminOrders() {
 
   const tabs = ['All', ...ORDER_STATUSES];
   const O = orders;
-  let list = O.filter(o => (status === 'All' || o.status === status) && (!q || String(o.id).toLowerCase().includes(q.toLowerCase()) || (o.customer || '').toLowerCase().includes(q.toLowerCase())));
-  list = [...list].sort((a, b) => {
+  const matchesOrder = (o) => {
+    if (status !== 'All' && o.status !== status) return false;
+    if (procFilter !== 'all') {
+      const pStatus = o.procurementSummary?.status || 'unbought';
+      if (o.paymentStatus !== 'paid' || o.status === 'cancelled') return false;
+      if (pStatus !== procFilter) return false;
+    }
+    if (q && !String(o.id).toLowerCase().includes(q.toLowerCase()) && !(o.customer || '').toLowerCase().includes(q.toLowerCase()) && !String(o.raw?.number || '').toLowerCase().includes(q.toLowerCase())) {
+      return false;
+    }
+    return true;
+  };
+  const sortOrder = (a, b) => {
     if (sort === 'total-high') return b.total - a.total;
     if (sort === 'total-low') return a.total - b.total;
     if (sort === 'items') return b.itemCount - a.itemCount;
     if (sort === 'oldest') return new Date(a.date) - new Date(b.date);
     return new Date(b.date) - new Date(a.date);
-  });
-  const { shown: oShown, pagerProps: oPager } = usePager(list, q + status + sort);
+  };
+  const list = O.filter(matchesOrder).sort(sortOrder);
+  const exportOrders = async () => {
+    setExporting(true);
+    try {
+      const rows = [];
+      let page = 1;
+      let lastPage;
+      do {
+        const response = await adminOrdersApi.list({ page, per_page: 100, status: status === 'All' ? undefined : status });
+        rows.push(...response.items.map(normalizeAdminOrder));
+        lastPage = response.pagination.last_page;
+        page++;
+      } while (page <= lastPage);
+      downloadCsv([
+        ['Order ID', 'Order number', 'Customer', 'Status', 'Payment status', 'Date', 'Items', 'Total'],
+        ...rows.filter(matchesOrder).sort(sortOrder).map((order) => [
+          order.id, order.raw.number, order.customer, order.status, order.paymentStatus, order.date, order.itemCount, order.total,
+        ]),
+      ], 'limitra-orders.csv');
+    } catch (error) {
+      toast(messageFrom(error));
+    } finally {
+      setExporting(false);
+    }
+  };
+  const { shown: oShown, pagerProps: oPager } = usePager(list, q + status + procFilter + sort);
   const toggleSelected = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const pageAllSelected = oShown.length > 0 && oShown.every(o => selected.has(o.id));
   const toggleSelectPage = () => setSelected(s => {
@@ -1238,12 +2230,13 @@ export function AdminOrders() {
   return (
     <>
       <AdmHead title="Orders" sub={`${O.length} total orders`}>
-        <button className="adm-btn ghost"><Icon name="download" size={15} /> Export CSV</button>
+        <button className="adm-btn ghost" onClick={exportOrders} disabled={exporting}><Icon name="download" size={15} /> {exporting ? 'Exporting…' : 'Export filtered CSV'}</button>
       </AdmHead>
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search order # or customer…" value={q} onChange={e => setQ(e.target.value)} /></div>
         {tabs.map(t => <button key={t} className={'adm-chip' + (status === t ? ' on' : '')} onClick={() => setStatus(t)}>{t === 'All' ? 'All' : (ORDER_STATUS_LABEL[t] || t)}</button>)}
-        <div className="adm-filters-r">
+        <div className="adm-filters-r" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <AdmSelect compact icon="bag" title="Supplier status" value={procFilter} options={[{ value: 'all', label: 'Supplier: All' }, { value: 'unbought', label: 'Supplier: Not bought' }, { value: 'partially_bought', label: 'Supplier: Partial' }, { value: 'bought', label: 'Supplier: Bought' }]} onChange={setProcFilter} />
           <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'recent', label: 'Most recent' }, { value: 'oldest', label: 'Oldest first' }, { value: 'total-high', label: 'Total: High → Low' }, { value: 'total-low', label: 'Total: Low → High' }, { value: 'items', label: 'Most items' }]} onChange={setSort} />
         </div>
       </div>
@@ -1261,14 +2254,31 @@ export function AdminOrders() {
           )}
           <div className="adm-table-wrap">
             <table className="adm-table">
-              <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} aria-label="Select all on this page" /></th><th>Order</th><th>Customer</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th><th></th></tr></thead>
+              <thead><tr><th style={{ width: 36 }}><input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} aria-label="Select all on this page" /></th><th>Order</th><th>Customer</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th><th>Supplier</th><th></th></tr></thead>
               <tbody>{oShown.map(o => (
                 <tr key={o.id} data-hlkey={o.id + ' ' + (o.customer || '')}>
                   <td><input type="checkbox" checked={selected.has(o.id)} onChange={() => toggleSelected(o.id)} aria-label={`Select order #${o.id}`} /></td>
                   <td><b style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13.5 }}>#{o.id}</b></td>
                   <td>{o.customer}</td><td className="muted">{fmtOrderDate(o.date)}</td><td>{o.itemCount}</td><td><b>{naira(o.total)}</b></td>
-                  <td><span className={'adm-pill ' + (ORDER_STATUS_CLS[o.status] || 'muted')}>{ORDER_STATUS_LABEL[o.status] || o.status}</span></td>
+                  <td>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                      <span className={'adm-pill ' + (ORDER_STATUS_CLS[o.status] || 'muted')}>{ORDER_STATUS_LABEL[o.status] || o.status}</span>
+                      {o.paymentStatus === 'paid' && o.status !== 'cancelled' && o.raw?.delivery_method === 'gig' && (o.raw?.tracking?.needs_retry || (!o.raw?.tracking?.tracking_number && ['confirmed', 'processing'].includes(o.status))) && (
+                        <button
+                          type="button"
+                          className="adm-pill warn"
+                          style={{ border: 'none', cursor: 'pointer', fontSize: 11 }}
+                          title={o.raw?.tracking?.booking_error || 'Retry booking delivery on GIG Logistics'}
+                          onClick={() => setShipDraft({ order: o, courier: 'GIG Logistics', tracking_number: '' })}
+                        >
+                          Retry GIG
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                  <td>{renderProcurementPill(o, () => setProcOrder(o))}</td>
                   <td><div className="adm-rowact">
+                    <button title="Supplier purchase details" onClick={() => setProcOrder(o)}><Icon name="bag" size={15} /></button>
                     <button title="Thermal receipt / invoice" onClick={() => setInvoice(o)}><Icon name="eye" size={15} /></button>
                     <button title="Shipping label" onClick={() => setShippingLabel(o)}><Icon name="tag" size={15} /></button>
                     <button title="Update status" onClick={() => setStatusDraft({ order: o, status: STATUS_UPDATE_OPTIONS[0], note: '' })}><Icon name="edit" size={15} /></button>
@@ -1284,6 +2294,7 @@ export function AdminOrders() {
           </>
         )}
       </div>
+      {procOrder && <OrderProcurementDrawer order={procOrder} canPurchase={canPurchase} onClose={() => setProcOrder(null)} onUpdated={loadOrders} />}
       {invoice && <InvoiceModal order={invoice} onClose={() => setInvoice(null)} />}
       {shippingLabel && <ShippingLabelModal order={shippingLabel} onClose={() => setShippingLabel(null)} onDispatched={loadOrders} />}
 
@@ -1310,13 +2321,19 @@ export function AdminOrders() {
         </OrderDrawer>
       )}
 
-      {shipDraft && (
+      {shipDraft && (() => {
+        const isRedStar = shipDraft.order.raw?.delivery_method === 'redstar';
+        const tracking = shipDraft.order.raw?.tracking;
+        const needsRetry = !isRedStar && !!tracking?.needs_retry;
+        return (
         <OrderDrawer title={`Mark as shipped · #${shipDraft.order.id}`} saving={saving} canSave={!!(shipDraft.courier.trim() && shipDraft.tracking_number.trim())} onClose={() => setShipDraft(null)} onSave={submitShip} saveLabel="Mark as shipped">
           <div className="panel" style={{ padding: 12, marginBottom: 14, background: 'var(--surface-2)' }}>
             <div className="row between" style={{ gap: 10, flexWrap: 'wrap' }}>
               <div>
-                <b>Red Star Logistics</b>
-                <div className="muted" style={{ fontSize: 12 }}>Register shipment with Red Star &amp; generate tracking ID automatically.</div>
+                <b>{isRedStar ? 'Red Star Logistics' : 'GIG Logistics'}</b>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {needsRetry ? 'Delivery booking is pending retry. Order remains paid and confirmed.' : 'Register the shipment and generate a waybill.'}
+                </div>
               </div>
               <button
                 type="button"
@@ -1325,21 +2342,29 @@ export function AdminOrders() {
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    await adminOrdersApi.shipRedStar(shipDraft.order.id, {});
-                    toast('Order dispatched to Red Star Logistics');
+                    const dispatch = isRedStar ? adminOrdersApi.shipRedStar : adminOrdersApi.shipGig;
+                    const payload = !isRedStar && tracking?.booking_status === 'booking' ? { force_retry: true } : {};
+                    await dispatch(shipDraft.order.id, payload);
+                    toast('Shipment registered');
                     setShipDraft(null);
                     await loadOrders();
                   } catch (error) { toast(messageFrom(error)); } finally { setSaving(false); }
                 }}
               >
-                <Icon name="truck" size={14} /> Dispatch via Red Star
+                <Icon name="truck" size={14} /> {needsRetry ? 'Retry GIG booking' : 'Register shipment'}
               </button>
             </div>
+            {tracking?.booking_error && (
+              <div className="adm-note" style={{ marginTop: 10 }}>
+                <Icon name="info" size={15} /> {tracking.booking_error}
+              </div>
+            )}
           </div>
-          <label className="adm-field"><span>Courier (manual override)</span><input value={shipDraft.courier} onChange={e => setShipDraft(c => ({ ...c, courier: e.target.value }))} placeholder="e.g. Red Star Express" autoFocus /></label>
+          <label className="adm-field"><span>Courier (manual override)</span><input value={shipDraft.courier} onChange={e => setShipDraft(c => ({ ...c, courier: e.target.value }))} placeholder="e.g. GIG Logistics" autoFocus /></label>
           <label className="adm-field"><span>Tracking number</span><input value={shipDraft.tracking_number} onChange={e => setShipDraft(c => ({ ...c, tracking_number: e.target.value }))} /></label>
         </OrderDrawer>
-      )}
+        );
+      })()}
 
       {refundDraft && (
         <OrderDrawer title={`Refund · #${refundDraft.order.id}`} saving={saving} canSave={!!(Number(refundDraft.amount) > 0 && refundDraft.reason.trim())} onClose={() => setRefundDraft(null)} onSave={submitRefund} saveLabel="Submit refund">
@@ -1514,13 +2539,15 @@ function CouponModal({ draft, onClose, onSave }) {
 /* ---------- INVENTORY ---------- */
 export function AdminInventory() {
   const addToast = useAdminToast();
-  useStore();
   const highlight = useSearchParams().get('highlight');
   useHighlight(highlight);
   const [q, setQ] = useState('');
   const [stat, setStat] = useState('All');
   const [sort, setSort] = useState('stock-low');
-  const [invItems, setInvItems] = useState(null);
+  const [invItems, setInvItems] = useState([]);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [inventoryError, setInventoryError] = useState(null);
+  const inventoryRequest = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [adjustments, setAdjustments] = useState([]);
 
@@ -1549,31 +2576,46 @@ export function AdminInventory() {
   };
 
   const loadInventory = useCallback(async () => {
+    const request = ++inventoryRequest.current;
+    setInventoryLoading(true);
+    setInventoryError(null);
     try {
-      const res = await adminInventoryApi.list({ per_page: 200 });
-      const list = res?.items ?? res?.data?.items ?? res?.data ?? [];
-      if (Array.isArray(list) && list.length > 0) {
-        setInvItems(list.map((it) => ({
-          id: it.product_id ?? it.id,
-          name: it.name || it.product_name || `Product #${it.product_id ?? it.id}`,
-          slug: it.sku || it.slug || String(it.product_id ?? it.id),
-          stock: Number(it.stock ?? it.quantity ?? it.available_stock ?? 0),
-          threshold: Number(it.low_stock_threshold ?? 6),
-        })));
-      }
-    } catch {
-      // Fallback to store PRODUCTS if /admin/inventory fails
+      const items = [];
+      let page = 1;
+      let lastPage;
+      do {
+        const response = await adminInventoryApi.list({ per_page: 100, page });
+        if (inventoryRequest.current !== request) return;
+        items.push(...response.items);
+        lastPage = response.pagination.last_page;
+        page += 1;
+      } while (page <= lastPage);
+
+      setInvItems(items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        slug: item.sku || item.slug || String(item.id),
+        stock: Number(item.stock),
+        threshold: Number(item.low_stock_threshold),
+      })));
+    } catch (error) {
+      if (inventoryRequest.current === request) setInventoryError(messageFrom(error));
+    } finally {
+      if (inventoryRequest.current === request) setInventoryLoading(false);
     }
   }, []);
 
-  useEffect(() => { loadInventory(); }, [loadInventory]);
+  useEffect(() => {
+    loadInventory();
+    return () => { inventoryRequest.current += 1; };
+  }, [loadInventory]);
 
-  const sourceList = invItems || PRODUCTS;
+  const sourceList = invItems;
   const stk = (p) => p.stock ?? 0;
   const statusOf = (p) => {
     const s = stk(p);
     const th = p.threshold ?? 6;
-    return s === 0 ? 'Out of stock' : s < th ? 'Low stock' : 'In stock';
+    return s === 0 ? 'Out of stock' : s <= th ? 'Low stock' : 'In stock';
   };
   let low = sourceList.filter(p => (!q || p.name.toLowerCase().includes(q.toLowerCase()) || String(p.slug || '').toLowerCase().includes(q.toLowerCase())) && (stat === 'All' || statusOf(p) === stat));
   low = [...low].sort((a, b) => {
@@ -1601,7 +2643,7 @@ export function AdminInventory() {
     <>
       <AdmHead title="Inventory" sub="Stock levels & alerts">
         <button className="adm-btn ghost" onClick={loadAdjustments}><Icon name="clock" size={14} /> Adjustment history</button>
-        <button className="adm-btn ghost" onClick={loadInventory}><Icon name="refresh" size={14} /> Refresh</button>
+        <button className="adm-btn ghost" onClick={loadInventory} disabled={inventoryLoading}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
         <Kpi ic="package" tint="#0438B6" label="SKUs tracked" val={sourceList.length} delta="" up />
@@ -1624,11 +2666,11 @@ export function AdminInventory() {
               <td className="muted">{String(p.slug || '').slice(0, 12).toUpperCase()}</td><td>{s}</td>
               <td><span className={'adm-pill ' + (s === 0 ? 'bad' : st === 'Low stock' ? 'warn' : 'ok')}>{st}</span></td>
               <td><div className="adm-rowact">
-                <button title="Set low-stock threshold" onClick={() => setThreshold(p)}><Icon name="edit" size={15} /></button>
-                <button title="Adjust stock" onClick={() => adjustStock(p)}><Icon name="plus" size={15} /></button>
+                <button title="Set low-stock threshold" disabled={inventoryLoading || !!inventoryError} onClick={() => setThreshold(p)}><Icon name="edit" size={15} /></button>
+                <button title="Adjust stock" disabled={inventoryLoading || !!inventoryError} onClick={() => adjustStock(p)}><Icon name="plus" size={15} /></button>
               </div></td></tr>
           ); })}</tbody>
-        </table>{low.length === 0 && <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>No products match your filters.</div>}<Pager {...invPager} /></div>
+        </table>{(inventoryLoading || inventoryError || low.length === 0) && <div role={inventoryError ? "alert" : "status"} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>{inventoryLoading ? "Loading inventory..." : inventoryError || "No products match your filters."}</div>}<Pager {...invPager} /></div>
       </div>
       {historyOpen && (
         <>

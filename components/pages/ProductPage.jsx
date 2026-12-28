@@ -1,21 +1,101 @@
 'use client';
 /* LIMITRA, Product details — ported from legacy/pages-product.jsx */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { Thumb, REAL_IMG, Placeholder, Stars, QtyStepper, Breadcrumbs, SectionHead, ProductCard, EmptyState, DiscountTimer, Skel, SkeletonLines } from '@/components/ui/Shared';
 import { ShareButton } from '@/components/share/Share';
-import { VideoStage, VID_POSTER, VIDEOS } from '@/components/video/Video';
-import { CATEGORIES, naira, byId, bySlug, byCat, effectivePrice } from '@/lib/data';
-import { productsApi, reviewsApi } from '@/lib/api/endpoints';
+import { VideoStage, normalizeVideo } from '@/components/video/Video';
+import { CATEGORIES, naira, byId, bySlug, byCat, effectivePrice, effectiveCompareAtPrice } from '@/lib/data';
+import { productsApi, reviewsApi, videosApi } from '@/lib/api/endpoints';
 import { comboKey, groupsFromFlatVariants, imageMapFromFlatVariants, stockMapFromFlatVariants } from '@/lib/variants';
 
-function mapProductDetails(product) {
+function optionValue(group, option) {
+  if (option == null) return '';
+  if (typeof option === 'string') return option;
+  return group?.type === 'color'
+    ? (option.name ?? option.label ?? '')
+    : (option.label ?? option.name ?? '');
+}
+
+const VISIBLE_VARIATION_OPTIONS = 6;
+
+function VariationGroup({ group, selected, productPrice, onSelect }) {
+  const [expanded, setExpanded] = useState(false);
+  const optionsId = useId();
+  const options = group.options || [];
+  const selectedLabel = optionValue(group, selected);
+  const selectedIndex = options.findIndex(option => optionValue(group, option) === selectedLabel);
+  const canExpand = options.length > VISIBLE_VARIATION_OPTIONS;
+  let visible = options;
+  if (canExpand && !expanded) {
+    visible = selectedIndex >= VISIBLE_VARIATION_OPTIONS
+      ? [...options.slice(0, VISIBLE_VARIATION_OPTIONS - 1), options[selectedIndex]]
+      : options.slice(0, VISIBLE_VARIATION_OPTIONS);
+  }
+
+  const isColor = group.type === 'color';
+  return (
+    <div className="variant">
+      <div className="v-label">{group.name}: <b>{selectedLabel}</b></div>
+      <div id={optionsId} className={isColor ? 'swatches' : 'row'} style={{ flexWrap: 'wrap', ...(!isColor && { gap: 8 }) }}>
+        {visible.map(option => {
+          const label = optionValue(group, option);
+          const isSelected = label !== '' && label === selectedLabel;
+          const priceLabel = option.price > 0 ? naira(option.price) : '';
+          const showChipPrice = priceLabel && (options.some(other => other.price && Math.abs(other.price - option.price) >= 1) || Math.abs(option.price - productPrice) >= 1);
+          return isColor ? (
+            <button key={label} type="button" className={'swatch' + (isSelected ? ' on' : '')} style={{ '--sw': option.hex }} title={priceLabel ? `${label} · ${priceLabel}` : label} aria-label={label} aria-pressed={isSelected} onClick={() => onSelect(group, option)}>
+              <span style={{ background: option.hex }} />
+            </button>
+          ) : (
+            <button key={label} type="button" className={'chip' + (isSelected ? ' on' : '')} aria-pressed={isSelected} onClick={() => onSelect(group, option)}>
+              {label}{showChipPrice && <small className={isSelected ? '' : 'muted'} style={{ marginLeft: 5, opacity: isSelected ? 0.9 : undefined }}>{priceLabel}</small>}
+            </button>
+          );
+        })}
+      </div>
+      {canExpand && (
+        <button type="button" className="link-btn" style={{ display: 'block', marginTop: 10 }} aria-expanded={expanded} aria-controls={optionsId} aria-label={expanded ? `Collapse ${group.name} options` : `Show all ${options.length} ${group.name} options`} onClick={() => setExpanded(value => !value)}>
+          {expanded ? 'Collapse' : `Show all (${options.length})`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function availableVariant(variant) {
+  return (!variant.status || variant.status === 'active') && variant.available !== false && Number(variant.stock) > 0;
+}
+
+function computeDefaultSelected(product) {
+  const groups = Array.isArray(product?.variants) ? product.variants : [];
+  if (!groups.length) return {};
+
+  const stockEntries = Object.values(product?.variantStock || {}).filter(e => e && e.attributes);
+  const preferredEntry =
+    stockEntries.find(e => e.is_default && availableVariant(e)) ||
+    stockEntries.find(e => availableVariant(e) && e.price != null && Math.abs(Number(e.price) - Number(product?.price)) < 1) ||
+    stockEntries.find(availableVariant) ||
+    stockEntries.find(e => e.is_default) ||
+    stockEntries[0] ||
+    null;
+
+  const next = {};
+  groups.forEach(g => {
+    if (!g.options?.length) return;
+    const prefAttr = preferredEntry?.attributes?.[g.name];
+    const matchedPref = prefAttr != null ? g.options.find(o => optionValue(g, o) === String(prefAttr)) : null;
+    next[g.name] = matchedPref || g.options[0];
+  });
+  return next;
+}
+
+function mapProductDetails(product, registerImage = true) {
   const imageUrls = Array.isArray(product.images)
     ? product.images.map(img => (typeof img === 'string' ? img : img?.url || img?.path)).filter(Boolean)
     : [];
-  const imageUrl = imageUrls[0];
   // The real backend returns `variants` as a flat array of per-SKU records
   // ({sku, attributes, stock}, confirmed live via a 422 on product creation)
   // — NOT the {name,type,options} "attribute group" shape this page renders
@@ -23,14 +103,17 @@ function mapProductDetails(product) {
   // records so a product with real backend variants actually shows them;
   // variantStock keeps the per-combination stock for availability checks.
   const flatVariants = Array.isArray(product.variants) ? product.variants.filter(v => v && typeof v === 'object') : [];
-  const variants = groupsFromFlatVariants(flatVariants);
-  const variantStock = stockMapFromFlatVariants(flatVariants);
-  const variantImages = imageMapFromFlatVariants(flatVariants);
+  const isAlreadyGrouped = flatVariants.length > 0 && Array.isArray(flatVariants[0]?.options);
+  const variants = isAlreadyGrouped
+    ? flatVariants
+    : groupsFromFlatVariants(flatVariants, Number(product.price) || 0);
+  const variantStock = isAlreadyGrouped ? (product.variantStock || {}) : stockMapFromFlatVariants(flatVariants);
+  const variantImages = isAlreadyGrouped ? (product.variantImages || null) : imageMapFromFlatVariants(flatVariants);
   const specs = Array.isArray(product.specifications)
     ? product.specifications.filter(spec => spec?.name).map(spec => [spec.name, spec.value ?? ''])
     : [];
 
-  if (imageUrl) REAL_IMG[product.id] = imageUrl;
+  if (registerImage && imageUrls[0]) REAL_IMG[product.id] = imageUrls[0];
 
   return {
     id: product.id,
@@ -48,7 +131,7 @@ function mapProductDetails(product) {
     stock: Number(product.stock) || 0,
     desc: product.description || '',
     description: product.description || '',
-    store: product.creator?.name || product.creator?.username || 'Limitra',
+    store: 'Limitra',
     rating: Number(product.average_rating ?? product.rating) || 0,
     reviews: Number(product.review_count ?? product.reviews_count ?? product.reviews) || 0,
     bestseller: Boolean(product.is_bestseller),
@@ -57,14 +140,23 @@ function mapProductDetails(product) {
     variants,
     variantStock,
     variantImages,
+    rawVariants: isAlreadyGrouped ? (product.rawVariants || []) : flatVariants,
   };
 }
 
-function Gallery({ product, variantKey, activeImages }) {
+function Gallery({ product, variantKey, activeImages, discountPct = 0 }) {
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(false);
   const [pos, setPos] = useState({ x: 50, y: 50 });
   const [lightbox, setLightbox] = useState(false);
+  const [taggedVideo, setTaggedVideo] = useState(null);
+  useEffect(() => {
+    let active = true;
+    videosApi.list({ product_id: product.id, per_page: 1 }).then((result) => {
+      if (active) setTaggedVideo({ productId: product.id, video: normalizeVideo(result?.items?.[0]) });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [product.id]);
   const isMobile = () => window.matchMedia('(max-width: 767px)').matches;
   const real = REAL_IMG[product.id];
   const gImgs = Array.isArray(activeImages) && activeImages.length > 0
@@ -74,8 +166,8 @@ function Gallery({ product, variantKey, activeImages }) {
       : (real ? [real] : null));
   const angles = ['front', 'back', 'side', 'detail'];
   const thumbItems = gImgs || angles;
-  const vid = (VIDEOS || []).find(v => (v.products || []).includes(product.id));
-  const VIDEO_TAB = thumbItems.length; // index for the video view
+  const vid = taggedVideo?.productId === product.id ? taggedVideo.video : null;
+  const VIDEO_TAB = 'video';
   useEffect(() => { setActive(0); }, [variantKey]);
   useEffect(() => { if (active >= thumbItems.length) setActive(0); }, [thumbItems.length, active]);
   const move = e => {
@@ -99,23 +191,23 @@ function Gallery({ product, variantKey, activeImages }) {
         ))}
         {vid && (
           <button className={'g-thumb video-thumb' + (active === VIDEO_TAB ? ' on' : '')} onClick={() => setActive(VIDEO_TAB)} aria-label="Watch video">
-            <img src={VID_POSTER[vid.id]} alt="Video demo" />
+            {vid.poster ? <img src={vid.poster} alt="" /> : <Icon name="play" size={20} />}
           </button>
         )}
       </div>
       {active === VIDEO_TAB && vid ? (
         <div className="g-main g-video"><VideoStage video={vid} /></div>
       ) : (
-      <div className={'g-main g-clickable' + (gImgs ? ' g-main-contain' : '')} onClick={() => setLightbox(true)}>
-        <div className="thumb-badges">
-          {product.off > 0 && <span className="badge badge-sale">-{product.off}%</span>}
-          {product.badges?.includes('new') && <span className="badge badge-new">New</span>}
+        <div className={'g-main g-clickable' + (gImgs ? ' g-main-contain' : '')} onClick={() => setLightbox(true)}>
+          <div className="thumb-badges">
+            {(discountPct > 0 || product.off > 0) && <span className="badge badge-sale">-{discountPct || product.off}%</span>}
+            {product.badges?.includes('new') && <span className="badge badge-new">New</span>}
+          </div>
+          {gImgs
+            ? <img src={gImgs[active] || gImgs[0]} alt={product.name} className="g-img g-img-contain" />
+            : <div className="g-img"><Placeholder product={product} label={angles[active] || angles[0]} /></div>}
+          <span className="g-zoom-hint"><Icon name="zoom" size={15} /> Tap to view</span>
         </div>
-        {gImgs
-          ? <img src={gImgs[active] || gImgs[0]} alt={product.name} className="g-img g-img-contain" />
-          : <div className="g-img"><Placeholder product={product} label={angles[active] || angles[0]} /></div>}
-        <span className="g-zoom-hint"><Icon name="zoom" size={15} /> Tap to view</span>
-      </div>
       )}
       {lightbox && createPortal((
         <div className="g-lightbox" onClick={() => setLightbox(false)}>
@@ -150,23 +242,34 @@ function ReviewBreakdown({ product }) {
   );
 }
 
-export function ProductPage({ id }) {
-  const { go, addToCart, toggleWish, wish, catalogLoading, isAuthenticated, toast } = useStore();
+export function ProductPage({ id, initialProduct }) {
+  const { go, addToCart, toggleWish, wish, catalogLoading, isAuthenticated, toast, trackEvent } = useStore();
   const catalogProduct = bySlug(id) || byId(id);
-  const [productDetails, setProductDetails] = useState(null);
+  const [productDetails, setProductDetails] = useState(() => initialProduct ? mapProductDetails(initialProduct, false) : null);
   const [detailLoading, setDetailLoading] = useState(true);
   const product = useMemo(() => {
     if (catalogProduct && productDetails && (productDetails.id === catalogProduct.id || productDetails.slug === catalogProduct.slug)) {
       return { ...catalogProduct, ...productDetails };
     }
-    return productDetails || catalogProduct || null;
+    if (productDetails) return productDetails;
+    if (catalogProduct) {
+      const isFlat = Array.isArray(catalogProduct.variants) && catalogProduct.variants.some(v => v && !Array.isArray(v.options));
+      return isFlat ? {
+        ...catalogProduct,
+        variants: groupsFromFlatVariants(catalogProduct.variants, Number(catalogProduct.price) || 0),
+        variantStock: catalogProduct.variantStock || stockMapFromFlatVariants(catalogProduct.variants),
+        variantImages: catalogProduct.variantImages || imageMapFromFlatVariants(catalogProduct.variants),
+      } : catalogProduct;
+    }
+    return null;
   }, [catalogProduct, productDetails]);
   // Variation groups are defined per-product by whoever uploaded it (admin ->
   // AdminCatalog's ProductEditDrawer) — a group only renders when the product
   // actually has one, so a plain accessory with no colour/size shows none.
   // `selected` maps group name -> the chosen option (the {name,hex} object for
   // a 'color' group, or the plain string for a 'text' group).
-  const [selected, setSelected] = useState({});
+  const [selected, setSelected] = useState(() => computeDefaultSelected(product));
+  const prevProductIdRef = useRef(product?.id ?? id ?? null);
   const [qty, setQty] = useState(1);
   const [tab, setTab] = useState('desc');
   const [reviewsList, setReviewsList] = useState([]);
@@ -183,7 +286,7 @@ export function ProductPage({ id }) {
         const items = res?.items ?? res?.data?.items ?? res?.data ?? [];
         setReviewsList(Array.isArray(items) ? items : []);
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => { if (!cancelled) setReviewsLoaded(true); });
     return () => { cancelled = true; };
   }, [tab, product?.id]);
@@ -213,7 +316,7 @@ export function ProductPage({ id }) {
     try {
       await reviewsApi.helpful(revId);
       setReviewsList((prev) => prev.map((r) => (r.id === revId ? { ...r, helpful_count: Number(r.helpful_count || 0) + 1 } : r)));
-    } catch {}
+    } catch { }
   };
   const [relatedRemote, setRelatedRemote] = useState([]);
   const [alternativesRemote, setAlternativesRemote] = useState([]);
@@ -231,11 +334,11 @@ export function ProductPage({ id }) {
       .finally(() => { if (!cancelled) setDetailLoading(false); });
 
     productsApi.related(id)
-      .then(res => { if (!cancelled) setRelatedRemote((Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []).map(mapProductDetails)); })
-      .catch(() => {});
+      .then(res => { if (!cancelled) setRelatedRemote((Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []).map(product => mapProductDetails(product))); })
+      .catch(() => { });
     productsApi.alternatives(id)
-      .then(res => { if (!cancelled) setAlternativesRemote((Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []).map(mapProductDetails)); })
-      .catch(() => {});
+      .then(res => { if (!cancelled) setAlternativesRemote((Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []).map(product => mapProductDetails(product))); })
+      .catch(() => { });
 
     return () => { cancelled = true; };
   }, [id]);
@@ -243,18 +346,72 @@ export function ProductPage({ id }) {
     ? relatedRemote.slice(0, 5)
     : (product ? byCat(product.category).filter(p => p.id !== product.id).slice(0, 5) : []);
   const faved = !!product && wish.includes(product.id);
+  const variantsSignature = (product?.variants || [])
+    .map(g => `${g.name}:${(g.options || []).map(o => o.name ?? o.label).join(',')}`)
+    .join('|');
+
   useEffect(() => {
-    if (!product) return;
-    const defaults = {};
-    (product.variants || []).forEach(g => { if (g.options?.length) defaults[g.name] = g.options[0]; });
-    setSelected(defaults);
     setQty(1);
     setTab('desc');
-    // `product.variants` only arrives once the async productsApi.get(id) detail
-    // fetch resolves (see mapProductDetails) — product?.id is unchanged when that
-    // happens, so it must be its own dependency or the real variants never get a
-    // default selection and every swatch/chip shows as unselected until clicked.
-  }, [id, product?.id, product?.variants?.length]);
+  }, [id]);
+
+  useEffect(() => {
+    if (!product?.id) return;
+    trackEvent?.('view_item', {
+      item_id: product.id,
+      item_name: product.name,
+      value: Number(product.price || 0),
+      currency: 'NGN',
+    });
+  }, [product?.id, product?.name, product?.price, trackEvent]);
+
+  useEffect(() => {
+    if (!product) return;
+    const groups = Array.isArray(product.variants) ? product.variants : [];
+    const currentPid = product.id ?? id ?? null;
+    const productChanged = prevProductIdRef.current !== currentPid;
+    prevProductIdRef.current = currentPid;
+
+    if (!groups.length) {
+      setSelected({});
+      return;
+    }
+
+    setSelected(prev => {
+      const defaults = computeDefaultSelected(product);
+      if (productChanged) return defaults;
+
+      const next = {};
+      groups.forEach(g => {
+        if (!g.options?.length) return;
+        const prevVal = optionValue(g, prev?.[g.name]);
+        const matchedPrev = prevVal ? g.options.find(o => optionValue(g, o) === prevVal) : null;
+        next[g.name] = matchedPrev || defaults[g.name] || g.options[0];
+      });
+      return next;
+    });
+  }, [id, product?.id, variantsSignature]);
+
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  const defaultSelected = useMemo(() => computeDefaultSelected(product), [product]);
+  const effectiveSelected = useMemo(() => {
+    if (!variants.length) return {};
+    const out = {};
+    variants.forEach(g => {
+      if (!g.options?.length) return;
+      const curVal = optionValue(g, selected[g.name]);
+      const matched = curVal ? g.options.find(o => optionValue(g, o) === curVal) : null;
+      out[g.name] = matched || defaultSelected[g.name] || g.options[0];
+    });
+    return out;
+  }, [variants, selected, defaultSelected]);
+  const variantKey = JSON.stringify(effectiveSelected);
+  const selectedAttributes = {};
+  variants.forEach(g => {
+    const sel = effectiveSelected[g.name];
+    const val = optionValue(g, sel);
+    if (val) selectedAttributes[g.name] = val;
+  });
 
   if (!product && (catalogLoading || detailLoading)) {
     return (
@@ -283,49 +440,103 @@ export function ProductPage({ id }) {
   }
 
   const specs = Array.isArray(product.specs) ? product.specs : [];
-  const variants = Array.isArray(product.variants) ? product.variants : [];
-  const variantKey = JSON.stringify(selected);
-  const price = effectivePrice(product, selected);
-  // Real per-combination stock (e.g. "Red / 256GB" sold out while "Blue / 256GB"
-  // isn't) only exists once every group has a selection — falls back to the
-  // product's overall stock otherwise, same as before this existed.
-  const selectedAttributes = {};
-  variants.forEach(g => {
-    const sel = selected[g.name];
-    if (sel != null) selectedAttributes[g.name] = g.type === 'color' ? sel.name : sel.label;
-  });
-  const comboStockRec = variants.length && Object.keys(selectedAttributes).length === variants.length
+  const condition = specs.find(([name, value]) => /^condition$/i.test(name?.trim()) && value)?.[1];
+  const price = effectivePrice(product, effectiveSelected);
+  const exactComboRec = variants.length && Object.keys(selectedAttributes).length === variants.length
     ? product.variantStock?.[comboKey(selectedAttributes)]
     : null;
-  const comboStock = comboStockRec ? Number(comboStockRec.stock) || 0 : null;
-  const comboOutOfStock = comboStock != null && comboStock <= 0;
-  const outOfStock = comboOutOfStock || (!variants.length && product.stock <= 0);
+  const fallbackComboRec = !exactComboRec && product.variantStock && Object.keys(selectedAttributes).length > 0
+    ? Object.values(product.variantStock).find(rec =>
+        rec?.attributes && Object.entries(selectedAttributes).every(([k, v]) => rec.attributes[k] === v)
+      ) || null
+    : null;
+  const comboStockRec = exactComboRec || fallbackComboRec;
+  const compareAt = comboStockRec?.compare_at_price != null && Number(comboStockRec.compare_at_price) > 0
+    ? Number(comboStockRec.compare_at_price)
+    : effectiveCompareAtPrice(product, effectiveSelected);
+  const hasDiscount = compareAt > price;
+  const discountPct = hasDiscount
+    ? (comboStockRec?.discount_percentage || product.off || Math.round(((compareAt - price) / compareAt) * 100))
+    : 0;
+  const comboStock = comboStockRec && comboStockRec.stock !== '' && comboStockRec.stock != null ? Number(comboStockRec.stock) : null;
+  const maxQty = variants.length ? Math.max(0, comboStock ?? 0) : Math.max(0, Number(product.stock) || 0);
+  const outOfStock = maxQty === 0 || (variants.length > 0 && (!comboStockRec || !availableVariant(comboStockRec)));
+  const selectedQty = Math.min(qty, Math.max(1, maxQty));
 
-  const activeVariantImages = useMemo(() => {
-    const map = product.variantImages;
-    if (!map) return null;
-    const exact = map.byCombo?.[comboKey(selectedAttributes)];
-    if (Array.isArray(exact) && exact.length) return exact;
-    for (const [k, val] of Object.entries(selectedAttributes)) {
-      const optImgs = map.byOption?.[`${k.toLowerCase()}:${String(val).toLowerCase()}`];
-      if (Array.isArray(optImgs) && optImgs.length) return optImgs;
-    }
-    return null;
-  }, [product.variantImages, variantKey]);
+    const activeVariantImages = (() => {
+      const map = product.variantImages;
+      if (!map) return null;
+      const exact = map.byCombo?.[comboKey(selectedAttributes)];
+      if (Array.isArray(exact) && exact.length) return exact;
+      for (const [k, val] of Object.entries(selectedAttributes)) {
+        const optImgs = map.byOption?.[`${k.toLowerCase()}:${String(val).toLowerCase()}`];
+        if (Array.isArray(optImgs) && optImgs.length) return optImgs;
+      }
+      return null;
+  })();
+
+  const handleSelectOption = (group, option) => {
+    const optValue = group.type === 'color' ? option.name : option.label;
+    setQty(1);
+    setSelected(curr => {
+      const next = { ...curr, [group.name]: option };
+      const stockMap = product.variantStock || {};
+      const stockEntries = Object.values(stockMap).filter(e => e && e.attributes);
+      if (!stockEntries.length || variants.length <= 1) return next;
+
+      const candidateAttrs = {};
+      variants.forEach(g => {
+        const s = next[g.name];
+        if (s != null) candidateAttrs[g.name] = g.type === 'color' ? s.name : s.label;
+      });
+
+      if (stockMap[comboKey(candidateAttrs)]) {
+        return next;
+      }
+
+      // Snap any incompatible dimensions to the closest valid variant combination
+      const matchingEntries = stockEntries.filter(e => e.attributes[group.name] === optValue);
+      if (!matchingEntries.length) return next;
+
+      let bestEntry = matchingEntries[0];
+      let bestScore = -1;
+      for (const entry of matchingEntries) {
+        let score = availableVariant(entry) ? 1 : 0;
+        for (const [k, v] of Object.entries(candidateAttrs)) {
+          if (k !== group.name && entry.attributes[k] === v) score += 10;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestEntry = entry;
+        }
+      }
+
+      const snapped = { ...next };
+      variants.forEach(g => {
+        const targetVal = bestEntry.attributes[g.name];
+        if (targetVal == null) return;
+        const foundOpt = (g.options || []).find(o => (g.type === 'color' ? o.name : o.label) === String(targetVal));
+        if (foundOpt) snapped[g.name] = foundOpt;
+      });
+      return snapped;
+    });
+  };
   const buy = async (checkout) => {
+    if (outOfStock) return;
     const selectedVariants = {};
     variants.forEach(g => {
-      const sel = selected[g.name];
+      const sel = effectiveSelected[g.name];
       if (sel == null) return;
-      selectedVariants[g.name] = g.type === 'color' ? { label: sel.name, hex: sel.hex } : { label: sel.label };
+      selectedVariants[g.name] = g.type === 'color' ? { label: sel.name, hex: sel.hex } : { label: optionValue(g, sel) };
     });
-    await addToCart(product, {
+    const added = await addToCart(product, {
       variants: selectedVariants,
       unitPrice: price,
+      compareAtPrice: hasDiscount ? compareAt : 0,
       variantId: comboStockRec?.id ?? null,
       selectedOptions: selectedAttributes,
-    }, qty);
-    if (checkout) go('cart');
+    }, selectedQty);
+    if (checkout && added) go('cart');
   };
 
   return (
@@ -333,31 +544,32 @@ export function ProductPage({ id }) {
       <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: CATEGORIES.find(c => c.slug === product.category)?.name, to: ['shop', product.category] }, { label: product.brand }]} />
 
       <div className="pdp">
-        <Gallery product={product} variantKey={variantKey} activeImages={activeVariantImages} />
+        <Gallery product={product} variantKey={variantKey} activeImages={activeVariantImages} discountPct={discountPct} />
         <div className="pdp-info">
           <div className="row between">
-            <span className="pc-brand" style={{ fontSize: 13 }}>{product.brand} · <span style={{ color: 'var(--text-muted)' }}>{product.store}</span></span>
+            <span className="pc-brand" style={{ fontSize: 13 }}>{product.brand || 'Limitra'}</span>
             <button className={'icon-btn fav' + (faved ? ' on' : '')} onClick={() => toggleWish(product.id)}><Icon name="heart" size={17} fill={faved ? 'currentColor' : 'none'} /></button>
           </div>
           <h1 style={{ fontSize: 28, margin: '8px 0 12px', lineHeight: 1.15 }}>{product.name}</h1>
+          {condition && <p><strong>Condition</strong> {condition}</p>}
           <div className="row" style={{ gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
             <span className="pc-rate"><Stars value={product.rating} size={15} /> {product.rating}</span>
             <span className="muted" style={{ fontSize: 13 }}>·</span>
             <a className="link-btn" onClick={() => setTab('reviews')}>{product.reviews.toLocaleString()} reviews</a>
             <span className="muted" style={{ fontSize: 13 }}>·</span>
-            <span className="row" style={{ gap: 5, color: comboOutOfStock ? 'var(--red)' : 'var(--success)', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13 }}><Icon name="check" size={14} stroke={3} /> {comboOutOfStock ? 'Out of stock for this option' : product.stock > 0 ? 'In stock' : 'Out of stock'}</span>
+            <span className="row" style={{ gap: 5, color: outOfStock ? 'var(--red)' : 'var(--success)', fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 13 }}><Icon name={outOfStock ? 'info' : 'check'} size={14} stroke={3} /> {outOfStock ? 'Unavailable' : 'In stock'}</span>
           </div>
 
           <div className="pdp-price" style={{ flexWrap: 'wrap', gap: 10 }}>
             <span className="now">{naira(price)}</span>
-            {product.was > price && (
+            {hasDiscount && (
               <>
-                <span className="was">{naira(product.was)}</span>
-                <span className="badge badge-sale">-{product.off || Math.round(((product.was - price) / product.was) * 100)}%</span>
-                <span className="badge badge-sale">Save {naira(product.was - price)}</span>
+                <span className="was">{naira(compareAt)}</span>
+                <span className="badge badge-sale">-{discountPct}%</span>
+                <span className="badge badge-sale">Save {naira(compareAt - price)}</span>
               </>
             )}
-            {(product.discountEndsAt || product.discount_ends_at) && (
+            {(product.discountActive || hasDiscount) && (product.discountEndsAt || product.discount_ends_at) && (
               <DiscountTimer
                 endsAt={product.discountEndsAt || product.discount_ends_at}
                 remainingSeconds={product.discountRemainingSeconds ?? product.discount_remaining_seconds}
@@ -365,55 +577,29 @@ export function ProductPage({ id }) {
             )}
           </div>
 
-          {variants.length ? variants.map(g => (
-            <div className="variant" key={g.name}>
-              {g.type === 'color' ? (
-                <>
-                  <div className="v-label">{g.name}: <b>{selected[g.name]?.name}</b></div>
-                  <div className="swatches">
-                    {g.options.map(c => (
-                      <button key={c.name} className={'swatch' + (selected[g.name]?.name === c.name ? ' on' : '')} style={{ '--sw': c.hex }} title={c.price > 0 ? `${c.name} · ${naira(c.price)}` : c.name} onClick={() => setSelected(s => ({ ...s, [g.name]: c }))}>
-                        <span style={{ background: c.hex }} />
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="v-label">{g.name}</div>
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    {g.options.map((o, oi) => (
-                      <button key={oi} className={'chip' + (selected[g.name] === o ? ' on' : '')} onClick={() => setSelected(s => ({ ...s, [g.name]: o }))}>
-                        {o.label}{o.price > 0 && <small className="muted" style={{ marginLeft: 5 }}>{naira(o.price)}</small>}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+          {variants.length ? variants.map(group => (
+            <VariationGroup key={group.name} group={group} selected={effectiveSelected[group.name]} productPrice={product.price} onSelect={handleSelectOption} />
           )) : (
             <div className="variant">
-              <div className="v-label">Variations</div>
+              <div className="v-label">Variations: <b>Standard</b></div>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <button className="chip" disabled style={{ opacity: .55, cursor: 'not-allowed' }}>Standard</button>
+                <button type="button" className="chip on" style={{ cursor: 'default' }}>Standard</button>
               </div>
             </div>
           )}
 
           <div className="buy-row">
-            <QtyStepper value={qty} onChange={q => setQty(Math.max(1, q))} />
+            <QtyStepper value={selectedQty} min={1} max={Math.max(1, maxQty)} onChange={setQty} />
             <button className="btn btn-primary btn-lg" style={{ flex: 1 }} disabled={outOfStock} onClick={() => buy(false)}><Icon name="cart" size={18} /> Add to cart</button>
             <button className="btn btn-accent btn-lg" style={{ flex: 1 }} disabled={outOfStock} onClick={() => buy(true)}>Buy now</button>
             <ShareButton product={product} className="btn btn-outline btn-lg share-btn icon-only" compact />
           </div>
-          {comboOutOfStock
-            ? <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> That option is out of stock — try a different selection above.</p>
-            : comboStock != null && comboStock <= 5
-              ? <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {comboStock} left for this option, order soon</p>
-              : product.stock <= 5 && <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {product.stock} left, order soon</p>}
+          {outOfStock && variants.length > 0
+            ? <p className="stock-warn">This option is unavailable. Try another selection.</p>
+            : !outOfStock && maxQty <= 5 && <p className="stock-warn"><Icon name="flame" size={14} fill="currentColor" /> Only {maxQty} left</p>}
 
           <div className="pdp-perks">
-            {[['truck', 'Free delivery', 'Nationwide in 10–14 days'], ['refresh', '7-day returns', 'No questions asked']].map(([ic, t, s]) => (
+            {[['truck', 'Nationwide delivery', 'Tracked shipping across Nigeria'], ['refresh', '7-day returns', 'Easy return policy']].map(([ic, t, s]) => (
               <div key={t} className="perk"><span className="perk-ic"><Icon name={ic} size={18} /></span><div><b>{t}</b><small>{s}</small></div></div>
             ))}
           </div>
@@ -441,7 +627,7 @@ export function ProductPage({ id }) {
           {tab === 'desc' && (
             <div className="prose">
               <p>{product.desc}</p>
-              <p>Every Limitra order ships in tamper-proof packaging and is covered by our buyer-protection guarantee. This product is sold by <b>{product.store}</b>, a verified Limitra seller with a 98% positive rating.</p>
+              <p>Every Limitra order ships in tamper-proof packaging and is covered by our buyer-protection guarantee. This product is sold and fulfilled by <b>Limitra</b> with verified quality inspection before dispatch.</p>
               <ul className="feat-list">
                 <li><Icon name="check" size={16} stroke={3} /> Inspected & quality-checked before dispatch</li>
                 <li><Icon name="check" size={16} stroke={3} /> Secure card &amp; bank transfer payments</li>

@@ -2,8 +2,12 @@
 /* System nav group (Content/CMS, Roles & Access, Reports) — ported verbatim from
    legacy/admin-sections.jsx. `window.admToast` calls replaced with `useAdminToast()`. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { HelpFaqEditor } from './HelpFaqEditor';
+import { StaticPagesEditor } from './StaticPagesEditor';
+import { downloadBlob } from '@/lib/download';
 import { Icon } from '@/components/icons/Icon';
-import { adminRolesApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
+import { adminRolesApi, adminUsersApi, adminContentApi, adminReportsApi } from '@/lib/api/endpoints';
+import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, DEFAULT_AUTH_MODAL, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, AUTH_MODAL_CONTENT_SLUG, isVideoSlide, normalizeHeroSlide, parseHeroSlides, parseHomeCards, parseAuthModal } from '@/lib/heroSlides';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
@@ -21,7 +25,7 @@ export function AdminCMS() {
   const canManageMedia = hasPermission(user, 'media.manage');
 
   const addToast = useAdminToast();
-  const [tab, setTab] = useState(canReadCms ? 'content' : 'media');
+  const [tab, setTab] = useState(canReadCms ? 'hero' : 'media');
   const [entries, setEntries] = useState([]);
   const [posts, setPosts] = useState([]);
   const [media, setMedia] = useState([]);
@@ -31,6 +35,18 @@ export function AdminCMS() {
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [revisions, setRevisions] = useState(null);
+  const [heroSlides, setHeroSlides] = useState(DEFAULT_HERO_SLIDES);
+  const [heroEntryId, setHeroEntryId] = useState(null);
+  const [heroSaving, setHeroSaving] = useState(false);
+  const [uploadingSlideIdx, setUploadingSlideIdx] = useState(null);
+  const [homeCards, setHomeCards] = useState(DEFAULT_HOME_CARDS);
+  const [homeCardsEntryId, setHomeCardsEntryId] = useState(null);
+  const [homeCardsSaving, setHomeCardsSaving] = useState(false);
+  const [uploadingCardKey, setUploadingCardKey] = useState(null);
+  const [authModal, setAuthModal] = useState(DEFAULT_AUTH_MODAL);
+  const [authModalEntryId, setAuthModalEntryId] = useState(null);
+  const [authModalSaving, setAuthModalSaving] = useState(false);
+  const [uploadingAuthImg, setUploadingAuthImg] = useState(false);
 
   const openRevisions = async (kind, item) => {
     try {
@@ -63,7 +79,25 @@ export function AdminCMS() {
       canReadMedia ? adminContentApi.media({ per_page: 100 }) : Promise.resolve([]),
       canReadCms ? adminContentApi.newsletter({ per_page: 100 }) : Promise.resolve([]),
     ]);
-    if (cRes.status === 'fulfilled') setEntries(asList(cRes.value));
+    if (cRes.status === 'fulfilled') {
+      const list = asList(cRes.value);
+      setEntries(list);
+      const heroEntry = list.find(e => e.slug === HERO_CONTENT_SLUG || e.key === HERO_CONTENT_SLUG);
+      if (heroEntry) {
+        setHeroEntryId(heroEntry.id);
+        setHeroSlides(parseHeroSlides(heroEntry));
+      }
+      const cardsEntry = list.find(e => e.slug === HOME_CARDS_CONTENT_SLUG || e.key === HOME_CARDS_CONTENT_SLUG);
+      if (cardsEntry) {
+        setHomeCardsEntryId(cardsEntry.id);
+        setHomeCards(parseHomeCards(cardsEntry));
+      }
+      const authEntry = list.find(e => e.slug === AUTH_MODAL_CONTENT_SLUG || e.key === AUTH_MODAL_CONTENT_SLUG);
+      if (authEntry) {
+        setAuthModalEntryId(authEntry.id);
+        setAuthModal(parseAuthModal(authEntry));
+      }
+    }
     if (bRes.status === 'fulfilled') setPosts(asList(bRes.value));
     if (mRes.status === 'fulfilled') setMedia(asList(mRes.value));
     if (nRes.status === 'fulfilled') setSubscribers(asList(nRes.value));
@@ -87,7 +121,7 @@ export function AdminCMS() {
     setSaving(true);
     try {
       if (draft.kind === 'content') {
-        const body = { key: draft.key.trim(), title: draft.title.trim(), type: draft.type || 'page', body: draft.body };
+        const body = { slug: draft.key.trim() || undefined, title: draft.title.trim(), type: draft.type || 'page', body: draft.body };
         if (draft.id) await adminContentApi.update(draft.id, body);
         else await adminContentApi.create(body);
         addToast(draft.id ? 'Content updated' : 'Content created');
@@ -106,10 +140,215 @@ export function AdminCMS() {
     }
   };
 
+  const updateHeroSlide = (idx, patch) => {
+    setHeroSlides(prev => prev.map((s, i) => (i === idx ? normalizeHeroSlide({ ...s, ...patch }) : s)));
+  };
+
+  const moveHeroSlide = (idx, dir) => {
+    const nextIdx = idx + dir;
+    setHeroSlides(prev => {
+      if (nextIdx < 0 || nextIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const saveHeroSlides = async (slidesToSave = heroSlides) => {
+    setHeroSaving(true);
+    try {
+      const payload = {
+        title: 'Homepage Hero Carousel',
+        slug: HERO_CONTENT_SLUG,
+        status: 'published',
+        body: JSON.stringify(slidesToSave),
+        change_summary: 'Updated homepage hero slides',
+      };
+      let id = heroEntryId;
+      if (id) {
+        await adminContentApi.update(id, payload);
+      } else {
+        const created = await adminContentApi.create(payload);
+        id = created?.id ?? created?.data?.id ?? null;
+        if (id) setHeroEntryId(id);
+      }
+      if (id) await adminContentApi.publish(id).catch(() => {});
+      addToast('Hero section saved & published');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setHeroSaving(false);
+    }
+  };
+
+  const uploadHeroMedia = async (idx, file) => {
+    if (!file) return;
+    setUploadingSlideIdx(idx);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'hero');
+      fd.append('title', `Hero Slide ${idx + 1}`);
+      const res = await adminContentApi.uploadMedia(fd);
+      const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+      const uploadedUrl = rawUrl.replace(/\/storage\//, '/media/');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const isVid = /^video\//i.test(file.type) || /\.(mp4|webm|mov)$/i.test(file.name);
+      const patch = isVid ? { mediaType: 'video', video: uploadedUrl } : { mediaType: 'image', img: uploadedUrl };
+      const nextSlides = heroSlides.map((s, i) => (i === idx ? normalizeHeroSlide({ ...s, ...patch }) : s));
+      setHeroSlides(nextSlides);
+      if (canManageCms) {
+        await saveHeroSlides(nextSlides);
+      } else {
+        addToast(isVid ? 'Video uploaded' : 'Image uploaded');
+        await load();
+      }
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingSlideIdx(null);
+    }
+  };
+
+  const updateHomeCard = (key, patch) => {
+    setHomeCards(prev => ({ ...prev, [key]: { ...(prev[key] || DEFAULT_HOME_CARDS[key]), ...patch } }));
+  };
+
+  const saveHomeCards = async (cardsToSave = homeCards) => {
+    setHomeCardsSaving(true);
+    try {
+      const payload = {
+        title: 'Homepage Feature Cards',
+        slug: HOME_CARDS_CONTENT_SLUG,
+        status: 'published',
+        body: JSON.stringify(cardsToSave),
+        change_summary: 'Updated homepage feature cards',
+      };
+      let id = homeCardsEntryId;
+      if (id) {
+        await adminContentApi.update(id, payload);
+      } else {
+        const created = await adminContentApi.create(payload);
+        id = created?.id ?? created?.data?.id ?? null;
+        if (id) setHomeCardsEntryId(id);
+      }
+      if (id) await adminContentApi.publish(id).catch(() => {});
+      addToast('Home cards saved & published');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setHomeCardsSaving(false);
+    }
+  };
+
+  const uploadHomeCardImage = async (key, file) => {
+    if (!file) return;
+    setUploadingCardKey(key);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'home-cards');
+      fd.append('title', `Home Card ${key}`);
+      const res = await adminContentApi.uploadMedia(fd);
+      const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+      const uploadedUrl = rawUrl.replace(/\/storage\//, '/media/');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const nextCards = { ...homeCards, [key]: { ...(homeCards[key] || DEFAULT_HOME_CARDS[key]), img: uploadedUrl } };
+      setHomeCards(nextCards);
+      if (canManageCms) {
+        await saveHomeCards(nextCards);
+      } else {
+        addToast('Card image uploaded');
+        await load();
+      }
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingCardKey(null);
+    }
+  };
+
+  const saveAuthModal = async (dataToSave = authModal) => {
+    setAuthModalSaving(true);
+    try {
+      const payload = {
+        title: 'Sign-In Modal Image',
+        slug: AUTH_MODAL_CONTENT_SLUG,
+        status: 'published',
+        body: JSON.stringify(dataToSave),
+        change_summary: 'Updated sign-in modal image',
+      };
+      let id = authModalEntryId;
+      if (id) {
+        await adminContentApi.update(id, payload);
+      } else {
+        const created = await adminContentApi.create(payload);
+        id = created?.id ?? created?.data?.id ?? null;
+        if (id) setAuthModalEntryId(id);
+      }
+      if (id) await adminContentApi.publish(id).catch(() => {});
+      addToast('Sign-in image saved & published');
+      await load();
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setAuthModalSaving(false);
+    }
+  };
+
+  const uploadAuthModalImage = async (file) => {
+    if (!file) return;
+    setUploadingAuthImg(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', 'auth');
+      fd.append('title', 'Sign-In Modal Image');
+      const res = await adminContentApi.uploadMedia(fd);
+      const rawUrl = res?.url || res?.data?.url || (res?.path ? `/media/${res.path}` : '');
+      const uploadedUrl = rawUrl.replace(/\/storage\//, '/media/');
+      if (!uploadedUrl) throw new Error('Upload succeeded but no URL was returned.');
+      const next = { img: uploadedUrl };
+      setAuthModal(next);
+      if (canManageCms) {
+        await saveAuthModal(next);
+      } else {
+        addToast('Sign-in image uploaded');
+        await load();
+      }
+    } catch (e) {
+      addToast(messageFrom(e));
+    } finally {
+      setUploadingAuthImg(false);
+    }
+  };
+
+  const HOME_CARD_META = [
+    { key: 'trending', label: 'Hero Side · Trending Card', hasBody: false },
+    { key: 'saveBig', label: 'Hero Side · Save Big Card', hasBody: false },
+    { key: 'newSeason', label: 'Promo Banner · New Season Card', hasBody: true },
+    { key: 'workAndPlay', label: 'Promo Banner · Work & Play Card', hasBody: true },
+  ];
+
   return (
     <>
-      <AdmHead title="Content & CMS" sub="Manage content blocks, blog posts, media library, and newsletter subscribers.">
+      <AdmHead title="Content & CMS" sub="Manage homepage hero media & copy, home cards, content blocks, blog posts, media library, and newsletter subscribers.">
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
+        {tab === 'hero' && canManageCms && (
+          <>
+            <button className="adm-btn ghost" onClick={() => setHeroSlides(prev => [...prev, normalizeHeroSlide({ mediaType: 'image', img: '/assets/img/hero-fashion.jpg', eyebrow: 'New Campaign', title: ['Featured', 'Collection', '.'], body: 'Shop the latest curated arrivals.', primary: ['Shop Now', 'shop', 'all'], secondary: ['', 'shop', 'all', ''] })])}><Icon name="plus" size={15} /> Add slide</button>
+            <button className="adm-btn primary" onClick={() => saveHeroSlides()} disabled={heroSaving || heroSlides.length === 0}>{heroSaving ? 'Saving…' : 'Save & Publish Hero'}</button>
+          </>
+        )}
+        {tab === 'cards' && canManageCms && (
+          <button className="adm-btn primary" onClick={() => saveHomeCards()} disabled={homeCardsSaving}>{homeCardsSaving ? 'Saving…' : 'Save & Publish Home Cards'}</button>
+        )}
+        {tab === 'auth' && canManageCms && (
+          <button className="adm-btn primary" onClick={() => saveAuthModal()} disabled={authModalSaving}>{authModalSaving ? 'Saving…' : 'Save & Publish Sign-In Image'}</button>
+        )}
         {tab === 'content' && canManageCms && (
           <button className="adm-btn primary" onClick={() => setDraft({ kind: 'content', key: '', title: '', type: 'page', body: '' })}><Icon name="plus" size={15} /> New entry</button>
         )}
@@ -119,16 +358,181 @@ export function AdminCMS() {
       </AdmHead>
 
       <div className="adm-filters" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {canReadCms && <button className={'adm-chip' + (tab === 'hero' ? ' on' : '')} onClick={() => setTab('hero')}>Hero Section ({heroSlides.length})</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'cards' ? ' on' : '')} onClick={() => setTab('cards')}>Home Cards (4)</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'auth' ? ' on' : '')} onClick={() => setTab('auth')}>Sign-In Modal</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'faq' ? ' on' : '')} onClick={() => setTab('faq')}>FAQ</button>}
+        {canReadCms && <button className={'adm-chip' + (tab === 'pages' ? ' on' : '')} onClick={() => setTab('pages')}>Static pages</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'content' ? ' on' : '')} onClick={() => setTab('content')}>Content ({entries.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'blog' ? ' on' : '')} onClick={() => setTab('blog')}>Blog posts ({posts.length})</button>}
         {canReadMedia && <button className={'adm-chip' + (tab === 'media' ? ' on' : '')} onClick={() => setTab('media')}>Media ({media.length})</button>}
         {canReadCms && <button className={'adm-chip' + (tab === 'newsletter' ? ' on' : '')} onClick={() => setTab('newsletter')}>Newsletter ({subscribers.length})</button>}
-        <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
-          <Icon name="search" size={15} className="muted" />
-          <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
-        </div>
+        {tab !== 'hero' && tab !== 'cards' && tab !== 'auth' && tab !== 'faq' && tab !== 'pages' && (
+          <div className="adm-mini-search" style={{ marginLeft: 'auto' }}>
+            <Icon name="search" size={15} className="muted" />
+            <input placeholder="Filter items…" value={q} onChange={e => setQ(e.target.value)} />
+          </div>
+        )}
       </div>
 
+      {tab === 'pages' ? (
+        <StaticPagesEditor canManage={canManageCms} />
+      ) : tab === 'faq' ? (
+        <HelpFaqEditor canManage={canManageCms} />
+      ) : tab === 'hero' ? (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {heroSlides.map((s, idx) => (
+            <div className="panel" key={idx} style={{ padding: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <b>Slide #{idx + 1}</b>
+                  <span className="adm-pill muted">{isVideoSlide(s) ? 'Video' : 'Image / GIF'}</span>
+                  {s.plain && <span className="adm-pill ok">Plain banner</span>}
+                </div>
+                <div className="adm-rowact">
+                  <button title="Move up" disabled={idx === 0} onClick={() => moveHeroSlide(idx, -1)}><Icon name="chevup" size={15} /></button>
+                  <button title="Move down" disabled={idx === heroSlides.length - 1} onClick={() => moveHeroSlide(idx, 1)}><Icon name="chevdown" size={15} /></button>
+                  <button className="del" title="Remove slide" disabled={heroSlides.length <= 1} onClick={() => setHeroSlides(prev => prev.filter((_, i) => i !== idx))}><Icon name="trash" size={15} /></button>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 260px) 1fr', gap: 16, alignItems: 'start' }}>
+                <div>
+                  <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '16/9', background: '#0b1224', marginBottom: 10 }}>
+                    {isVideoSlide(s) && (s.video || s.img) ? (
+                      <video src={s.video || s.img} poster={s.poster || undefined} muted autoPlay loop playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : s.img ? (
+                      <img src={s.img} alt={s.alt || ''} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : null}
+                  </div>
+                  {canManageMedia && (
+                    <label className="adm-btn ghost" style={{ width: '100%', justifyContent: 'center', cursor: 'pointer' }}>
+                      <Icon name="download" size={14} /> {uploadingSlideIdx === idx ? 'Uploading…' : 'Upload Image / Video'}
+                      <input type="file" accept="image/*,video/mp4,video/webm,video/quicktime" style={{ display: 'none' }} disabled={uploadingSlideIdx === idx} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadHeroMedia(idx, f); }} />
+                    </label>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <div className="adm-field-row">
+                    <label className="adm-field">
+                      <span>Media Type</span>
+                      <select value={s.mediaType} onChange={e => updateHeroSlide(idx, { mediaType: e.target.value })}>
+                        <option value="image">Image / GIF</option>
+                        <option value="video">Video (MP4 / WebM)</option>
+                      </select>
+                    </label>
+                    <label className="adm-field" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 22 }}>
+                      <input type="checkbox" checked={s.plain} onChange={e => updateHeroSlide(idx, { plain: e.target.checked })} style={{ width: 'auto' }} />
+                      <span>Plain banner (hide text overlay)</span>
+                    </label>
+                  </div>
+
+                  {s.mediaType === 'video' ? (
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>Video URL</span><input value={s.video} onChange={e => updateHeroSlide(idx, { video: e.target.value })} placeholder="https://.../hero.mp4" /></label>
+                      <label className="adm-field"><span>Poster Image URL (optional)</span><input value={s.poster} onChange={e => updateHeroSlide(idx, { poster: e.target.value })} placeholder="https://.../poster.jpg" /></label>
+                    </div>
+                  ) : (
+                    <label className="adm-field"><span>Image / GIF URL</span><input value={s.img} onChange={e => updateHeroSlide(idx, { img: e.target.value })} placeholder="/assets/img/hero-fashion.jpg" /></label>
+                  )}
+
+                  {!s.plain && (
+                    <>
+                      <div className="adm-field-row">
+                        <label className="adm-field"><span>Eyebrow</span><input value={s.eyebrow} onChange={e => updateHeroSlide(idx, { eyebrow: e.target.value })} /></label>
+                        <label className="adm-field"><span>Headline Part 1</span><input value={s.title?.[0] || ''} onChange={e => updateHeroSlide(idx, { title: [e.target.value, s.title?.[1] || '', s.title?.[2] || ''] })} /></label>
+                        <label className="adm-field"><span>Highlighted Word</span><input value={s.title?.[1] || ''} onChange={e => updateHeroSlide(idx, { title: [s.title?.[0] || '', e.target.value, s.title?.[2] || ''] })} /></label>
+                        <label className="adm-field"><span>Headline Suffix</span><input value={s.title?.[2] || ''} onChange={e => updateHeroSlide(idx, { title: [s.title?.[0] || '', s.title?.[1] || '', e.target.value] })} /></label>
+                      </div>
+                      <label className="adm-field"><span>Subtitle / Body</span><textarea rows={2} value={s.body} onChange={e => updateHeroSlide(idx, { body: e.target.value })} /></label>
+                    </>
+                  )}
+
+                  <div className="adm-field-row">
+                    <label className="adm-field"><span>Primary Button Label</span><input value={s.primary?.[0] || ''} onChange={e => updateHeroSlide(idx, { cta: e.target.value, primary: [e.target.value, s.primary?.[1] || 'shop', s.primary?.[2] ?? 'all'] })} /></label>
+                    <label className="adm-field"><span>Primary Route</span><input value={s.primary?.[1] || ''} onChange={e => updateHeroSlide(idx, { route: [e.target.value, s.primary?.[2] ?? 'all'], primary: [s.primary?.[0] || '', e.target.value, s.primary?.[2] ?? 'all'] })} placeholder="shop / microstores / affiliate" /></label>
+                    <label className="adm-field"><span>Primary Param</span><input value={s.primary?.[2] ?? ''} onChange={e => updateHeroSlide(idx, { route: [s.primary?.[1] || 'shop', e.target.value || null], primary: [s.primary?.[0] || '', s.primary?.[1] || 'shop', e.target.value || null] })} placeholder="all / deals / beauty" /></label>
+                  </div>
+
+                  {!s.plain && (
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>Secondary Button Label</span><input value={s.secondary?.[0] || ''} onChange={e => updateHeroSlide(idx, { secondary: [e.target.value, s.secondary?.[1] || 'shop', s.secondary?.[2] ?? null, s.secondary?.[3] || ''] })} placeholder="Leave blank to hide" /></label>
+                      <label className="adm-field"><span>Secondary Route</span><input value={s.secondary?.[1] || ''} onChange={e => updateHeroSlide(idx, { secondary: [s.secondary?.[0] || '', e.target.value, s.secondary?.[2] ?? null, s.secondary?.[3] || ''] })} /></label>
+                      <label className="adm-field"><span>Secondary Param</span><input value={s.secondary?.[2] ?? ''} onChange={e => updateHeroSlide(idx, { secondary: [s.secondary?.[0] || '', s.secondary?.[1] || 'shop', e.target.value || null, s.secondary?.[3] || ''] })} /></label>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : tab === 'cards' ? (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {HOME_CARD_META.map(({ key, label, hasBody }) => {
+            const c = homeCards[key] || DEFAULT_HOME_CARDS[key];
+            return (
+              <div className="panel" key={key} style={{ padding: 18 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+                  <b>{label}</b>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(160px, 200px) 1fr', gap: 16, alignItems: 'start' }}>
+                  <div>
+                    <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '1/1', background: '#0b1224', marginBottom: 10 }}>
+                      {c.img ? <img src={c.img} alt={c.title || label} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+                    </div>
+                    {canManageMedia && (
+                      <label className="adm-btn ghost" style={{ width: '100%', justifyContent: 'center', cursor: 'pointer' }}>
+                        <Icon name="download" size={14} /> {uploadingCardKey === key ? 'Uploading…' : 'Upload Image'}
+                        <input type="file" accept="image/*" style={{ display: 'none' }} disabled={uploadingCardKey === key} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadHomeCardImage(key, f); }} />
+                      </label>
+                    )}
+                  </div>
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    <label className="adm-field"><span>Image URL</span><input value={c.img || ''} onChange={e => updateHomeCard(key, { img: e.target.value })} /></label>
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>Eyebrow</span><input value={c.eyebrow || ''} onChange={e => updateHomeCard(key, { eyebrow: e.target.value })} /></label>
+                      <label className="adm-field"><span>Title</span><input value={c.title || ''} onChange={e => updateHomeCard(key, { title: e.target.value })} /></label>
+                    </div>
+                    {hasBody && (
+                      <label className="adm-field"><span>Subtitle / Body</span><textarea rows={2} value={c.body || ''} onChange={e => updateHomeCard(key, { body: e.target.value })} /></label>
+                    )}
+                    <div className="adm-field-row">
+                      <label className="adm-field"><span>CTA Label</span><input value={c.cta || ''} onChange={e => updateHomeCard(key, { cta: e.target.value })} /></label>
+                      <label className="adm-field"><span>Route</span><input value={c.route || ''} onChange={e => updateHomeCard(key, { route: e.target.value })} /></label>
+                      <label className="adm-field"><span>Param</span><input value={c.param ?? ''} onChange={e => updateHomeCard(key, { param: e.target.value })} /></label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : tab === 'auth' ? (
+        <div className="panel" style={{ padding: 18 }}>
+          <b style={{ display: 'block', marginBottom: 14 }}>Sign-In / Sign-Up Modal Side Image</b>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 240px) 1fr', gap: 16, alignItems: 'start' }}>
+            <div>
+              <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '4/5', background: '#0b1224', marginBottom: 10 }}>
+                {authModal.img ? <img src={authModal.img} alt="Sign-in modal preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+              </div>
+              {canManageMedia && (
+                <label className="adm-btn ghost" style={{ width: '100%', justifyContent: 'center', cursor: 'pointer' }}>
+                  <Icon name="download" size={14} /> {uploadingAuthImg ? 'Uploading…' : 'Upload Image'}
+                  <input type="file" accept="image/*" style={{ display: 'none' }} disabled={uploadingAuthImg} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) uploadAuthModalImage(f); }} />
+                </label>
+              )}
+            </div>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <label className="adm-field">
+                <span>Image URL</span>
+                <input value={authModal.img || ''} onChange={e => setAuthModal({ img: e.target.value })} placeholder="/assets/img/auth-aside.jpg" />
+              </label>
+              <small className="muted">Uploading an image saves &amp; publishes automatically, or paste a URL and click Save &amp; Publish Sign-In Image.</small>
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="panel" style={{ padding: 0 }}>
         <div className="adm-table-wrap">
           <table className="adm-table">
@@ -216,6 +620,7 @@ export function AdminCMS() {
           <Pager {...pagerProps} />
         </div>
       </div>
+      )}
 
       {draft && (
         <div className="role-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setDraft(null); }}>
@@ -290,19 +695,58 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
   const [description, setDescription] = useState(role?.description || '');
   const [selectedPerms, setSelectedPerms] = useState(() => new Set((role?.permissions || []).map(permKey)));
   const [members, setMembers] = useState([]);
+  const [memberPage, setMemberPage] = useState(1);
+  const [memberFilter, setMemberFilter] = useState('');
+  const [memberMeta, setMemberMeta] = useState(null);
+  const [memberRevision, setMemberRevision] = useState(0);
   const [loadingMembers, setLoadingMembers] = useState(!isNew);
-  const [memberUserId, setMemberUserId] = useState('');
+  const [memberQuery, setMemberQuery] = useState('');
+  const [userMatches, setUserMatches] = useState([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [assigningMember, setAssigningMember] = useState(false);
+  const [permQuery, setPermQuery] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (isNew) return;
     let active = true;
-    adminRolesApi.members(role.id)
-      .then(res => { if (active) setMembers(asList(res)); })
-      .catch(() => {})
+    adminRolesApi.members(role.id, { page: memberPage, q: memberFilter.trim() || undefined })
+      .then(res => {
+        if (!active) return;
+        if (memberPage > res.meta.last_page) {
+          setMemberPage(res.meta.last_page);
+          return;
+        }
+        setMembers(asList(res));
+        setMemberMeta(res.meta);
+      })
+      .catch(error => { if (active) addToast(messageFrom(error)); })
       .finally(() => { if (active) setLoadingMembers(false); });
     return () => { active = false; };
-  }, [isNew, role?.id]);
+  }, [isNew, role?.id, memberPage, memberFilter, memberRevision, addToast]);
+
+  useEffect(() => {
+    if (isNew) return;
+    const q = memberQuery.trim();
+    if (q.length < 2) {
+      setUserMatches([]);
+      setSearchingUsers(false);
+      return;
+    }
+    let active = true;
+    setSearchingUsers(true);
+    const timer = setTimeout(() => {
+      adminUsersApi.list({ q, per_page: 8 })
+        .then(res => {
+          if (!active) return;
+          const memberIds = new Set(members.map(m => m.id));
+          setUserMatches(asList(res).filter(u => u && !memberIds.has(u.id)));
+        })
+        .catch(() => { if (active) setUserMatches([]); })
+        .finally(() => { if (active) setSearchingUsers(false); });
+    }, 220);
+    return () => { active = false; clearTimeout(timer); };
+  }, [isNew, memberQuery, members]);
 
   const togglePerm = (key) => {
     setSelectedPerms(prev => {
@@ -339,24 +783,41 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
     }
   };
 
-  const addMember = async () => {
-    if (!memberUserId.trim() || isNew) return;
+  const addMember = async (user) => {
+    const email = memberQuery.trim();
+    if ((!user?.id && !email) || isNew || assigningMember) return;
+    setAssigningMember(true);
     try {
-      await adminRolesApi.addMember(role.id, { user_id: Number(memberUserId) });
-      setMemberUserId('');
-      const res = await adminRolesApi.members(role.id);
-      setMembers(asList(res));
+      await adminRolesApi.addMember(role.id, user?.id ? { user_id: user.id } : { email });
+      setMemberPage(1);
+      setMemberFilter('');
+      setMemberRevision((value) => value + 1);
+      setMemberQuery('');
+      setUserMatches([]);
       await onSaved();
       addToast('Member added to role');
     } catch (error) {
       addToast(messageFrom(error));
+    } finally {
+      setAssigningMember(false);
     }
   };
+
+  const filteredPermissions = useMemo(() => {
+    const q = permQuery.trim().toLowerCase();
+    if (!q) return permissionsList;
+    return permissionsList.filter(p => {
+      const key = permKey(p).toLowerCase();
+      const label = String(p?.label || '').toLowerCase();
+      return key.includes(q) || label.includes(q);
+    });
+  }, [permissionsList, permQuery]);
 
   const removeMember = async (userId) => {
     try {
       await adminRolesApi.removeMember(role.id, userId);
       setMembers(prev => prev.filter(m => m.id !== userId));
+      setMemberRevision((value) => value + 1);
       await onSaved();
       addToast('Member removed');
     } catch (error) {
@@ -384,22 +845,43 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
 
           {!isNew && (
             <div className="adm-field">
-              <div className="row between" style={{ marginBottom: 8 }}>
-                <span>Members ({members.length})</span>
-                <div className="row" style={{ gap: 6 }}>
-                  <input
-                    type="number"
-                    min="1"
-                    value={memberUserId}
-                    onChange={e => setMemberUserId(e.target.value)}
-                    placeholder="User ID"
-                    style={{ width: 96, padding: '6px 8px', fontSize: 12.5 }}
-                  />
-                  <button type="button" className="adm-btn ghost" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={addMember}>
-                    <Icon name="plus" size={13} /> Assign
-                  </button>
+              <div className="row between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+                <span>Members{memberMeta && !memberFilter ? ` (${memberMeta.total})` : ''}</span>
+                <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 320 }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <input
+                      type="email"
+                      value={memberQuery}
+                      onChange={e => setMemberQuery(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addMember(); } }}
+                      placeholder="Search user by email…"
+                      style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: 12.5 }}
+                    />
+                    <button type="button" className="adm-btn ghost" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={() => addMember()} disabled={!memberQuery.trim() || assigningMember}>
+                      <Icon name="plus" size={13} /> Assign
+                    </button>
+                  </div>
+                  {(searchingUsers || userMatches.length > 0) && memberQuery.trim().length >= 2 && (
+                    <div style={{ position: 'absolute', left: 0, right: 0, top: 'calc(100% + 4px)', zIndex: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: '0 10px 28px rgba(0,0,0,.16)', maxHeight: 220, overflowY: 'auto' }}>
+                      {searchingUsers ? (
+                        <div className="muted" style={{ padding: '8px 12px', fontSize: 12 }}>Searching users…</div>
+                      ) : userMatches.map(u => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => addMember(u)}
+                          disabled={assigningMember}
+                          style={{ width: '100%', textAlign: 'left', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, background: 'transparent', border: 0, borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
+                        >
+                          <b style={{ fontSize: 12.5 }}>{u.email}</b>
+                          <small className="muted">{u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || u.username || `User #${u.id}`}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
+              <input type="search" aria-label="Filter assigned members" placeholder="Filter assigned members" maxLength={100} value={memberFilter} onChange={(event) => { setMemberFilter(event.target.value); setMemberPage(1); }} />
               {loadingMembers ? (
                   <div className="role-members">
                     {Array.from({ length: 3 }).map((_, i) => (
@@ -425,13 +907,25 @@ function RoleDrawer({ role, permissionsList, onSaved, onClose }) {
                     ))}
                   </div>
                 )}
+              {memberMeta?.last_page > 1 && <Pager page={memberPage} pages={memberMeta.last_page} onPage={setMemberPage} />}
             </div>
           )}
 
           <div className="adm-field">
-            <span>Permissions ({selectedPerms.size})</span>
+            <div className="row between" style={{ marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+              <span>Permissions ({selectedPerms.size})</span>
+              <input
+                type="search"
+                value={permQuery}
+                onChange={e => setPermQuery(e.target.value)}
+                placeholder="Search permissions…"
+                style={{ flex: '1 1 200px', maxWidth: 260, padding: '6px 10px', fontSize: 12.5 }}
+              />
+            </div>
             <div className="role-perms">
-              {permissionsList.map(p => {
+              {filteredPermissions.length === 0 ? (
+                <div className="muted" style={{ padding: '12px 6px', fontSize: 12.5 }}>No permissions match &ldquo;{permQuery}&rdquo;.</div>
+              ) : filteredPermissions.map(p => {
                 const key = permKey(p);
                 const on = selectedPerms.has(key);
                 return (
@@ -691,6 +1185,19 @@ export function AdminReports() {
   const addToast = useAdminToast();
   const [exportsList, setExportsList] = useState([]);
   const [busyKey, setBusyKey] = useState('');
+  const downloadReport = async (report) => {
+    try {
+      const detail = await adminReportsApi.get(report.id);
+      if (!detail?.download_url) {
+        addToast('This report is not ready to download.');
+        return;
+      }
+      const file = await adminReportsApi.download(detail.download_url);
+      downloadBlob(file, `report-${report.id}.${detail.report?.format || report.format || 'csv'}`);
+    } catch (error) {
+      addToast(messageFrom(error));
+    }
+  };
 
   const loadReports = useCallback(async () => {
     try {
@@ -711,9 +1218,7 @@ export function AdminReports() {
       const res = await adminReportsApi.create({ type, format });
       const created = res?.data ?? res;
       addToast(`${type} ${format.toUpperCase()} report queued`);
-      if (created?.download_url) {
-        window.open(created.download_url, '_blank', 'noopener');
-      }
+      if (created?.download_url) await downloadReport(created);
       await loadReports();
     } catch (err) {
       addToast(messageFrom(err));
@@ -723,11 +1228,10 @@ export function AdminReports() {
   };
 
   const reports = [
-    ['sales', 'Sales report', 'Revenue, AOV, refunds', 'dollar'],
+    ['revenue', 'Revenue report', 'Revenue, AOV, refunds', 'dollar'],
     ['orders', 'Orders report', 'All orders & statuses', 'truck'],
     ['customers', 'Customers report', 'Acquisition & retention', 'user'],
     ['affiliates', 'Affiliates report', 'Earnings & payouts', 'share'],
-    ['referrals', 'Referrals report', 'Lim Cash issued', 'gift'],
     ['inventory', 'Inventory report', 'Stock movements', 'package'],
   ];
 
@@ -743,7 +1247,7 @@ export function AdminReports() {
             <h3 style={{ margin: '12px 0 4px', fontSize: 16 }}>{title}</h3>
             <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>{desc}</p>
             <div className="row" style={{ gap: 8 }}>
-              {['csv', 'xlsx', 'pdf'].map((fmt) => (
+              {['csv', 'xlsx'].map((fmt) => (
                 <button
                   key={fmt}
                   className="adm-btn ghost"
@@ -774,7 +1278,7 @@ export function AdminReports() {
                     <td>
                       <div className="adm-rowact">
                         {(rep.download_url || rep.status === 'completed' || rep.status === 'ready') && (
-                          <button title="Download" onClick={() => window.open(rep.download_url || adminReportsApi.downloadUrl(rep.id), '_blank', 'noopener')}><Icon name="download" size={15} /></button>
+                          <button title="Download" onClick={() => downloadReport(rep)}><Icon name="download" size={15} /></button>
                         )}
                         {rep.status === 'failed' && (
                           <button title="Retry" onClick={async () => { try { await adminReportsApi.retry(rep.id); addToast('Retrying report'); loadReports(); } catch (e) { addToast(messageFrom(e)); } }}><Icon name="refresh" size={15} /></button>

@@ -2,14 +2,19 @@
 /* LIMITRA, Homepage — ported from legacy/pages-home.jsx */
 import { Fragment, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
+import { routeFor } from '@/lib/routes';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SectionHead, ProductCard, Thumb, REAL_IMG, Placeholder, useReveal } from '@/components/ui/Shared';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { CAT_ICON } from '@/components/chrome/Chrome';
-import { FeaturedVideo } from '@/components/video/Video';
-import { contentApi } from '@/lib/api/endpoints';
-import { PRODUCTS, CATEGORIES, naira } from '@/lib/data';
+import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
+import { StoreCard, normalizeStore } from '@/components/pages/MicroStoresDirectory';
+import { celebrityStoresApi, contentApi, microstoresApi } from '@/lib/api/endpoints';
+import { PRODUCTS, CATEGORIES, naira, byId } from '@/lib/data';
+import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
+import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 
 export function Countdown({ hours = 8 }) {
   const [t, setT] = useState(hours * 3600 + 1423);
@@ -29,40 +34,6 @@ export function Countdown({ hours = 8 }) {
 
 }
 
-const HERO_SLIDES = [
-{
-  plain: true,
-  alt: 'Limitra Black Friday — up to 50% off, shop now',
-  cta: 'Shop Now',
-  route: ['shop', 'deals'],
-  img: '/assets/img/hero-blackfriday.gif'
-},
-{
-  eyebrow: 'Welcome to Limitra',
-  title: ['Where taste meets', 'commerce', '.'],
-  body: 'Discover curated products and exclusive drops or apply to launch your own brand, or celebrity microstore.',
-  primary: ['Shop Now', 'shop', 'all'],
-  secondary: ['Become an Affiliate', 'affiliate', null, 'user'],
-  img: '/assets/img/hero-fashion.jpg'
-},
-{
-  eyebrow: 'Curated Essentials',
-  title: ['Luxury & Everyday', 'Icons', ', Vetted for You.'],
-  body: 'Discover authentic skincare, signature scents, and lifestyle staples handpicked by voices you trust.',
-  primary: ['Beauty and Care', 'shop', 'beauty'],
-  secondary: ['Top Picks', 'shop', 'all', 'star'],
-  img: '/assets/img/hero-cosmetics.jpg'
-},
-{
-  eyebrow: 'For Creators & Brands',
-  title: ['Your Taste. Your', 'Storefront', '. No Friction'],
-  body: 'Launch a custom microstore in minutes, curate your favorite gear or sell your own line with seamless local payments and delivery.',
-  primary: ['See Microstores', 'microstores'],
-  secondary: ['How it works', 'microstores', null, 'gear'],
-  img: '/assets/img/hero-microstores.jpg'
-}];
-
-
 const HERO_TRUST = [
 ['check', 'Verified Products'],
 ['headset', '24/7 Support'],
@@ -70,6 +41,24 @@ const HERO_TRUST = [
 ['truck', 'Fast Delivery'],
 ['tag', 'Best Prices']];
 
+function HeroMedia({ slide, alt }) {
+  const style = slide.pos ? { objectPosition: slide.pos } : null;
+  if (isVideoSlide(slide)) {
+    return (
+      <video
+        className="hero-bg"
+        src={slide.video || slide.img}
+        poster={slide.poster || undefined}
+        autoPlay
+        muted
+        loop
+        playsInline
+        style={style}
+      />
+    );
+  }
+  return <img className="hero-bg" src={slide.img} alt={alt || ''} style={style} />;
+}
 
 function HeroSlide({ slide, showChips, showStats }) {
   const { go } = useStore();
@@ -78,27 +67,29 @@ function HeroSlide({ slide, showChips, showStats }) {
   // overlay instead of duplicating what the image already shows, but the
   // CTA button itself isn't part of the image, so that's still real markup.
   if (slide.plain) {
+    const ctaLabel = slide.cta || slide.primary?.[0];
+    const ctaRoute = slide.route || (slide.primary ? [slide.primary[1], slide.primary[2]] : null);
     return (
       <div className="hero">
-        <img className="hero-bg" src={slide.img} alt={slide.alt || ''} style={slide.pos ? { objectPosition: slide.pos } : null} />
-        {slide.cta && slide.route && (
+        <HeroMedia slide={slide} alt={slide.alt || ''} />
+        {ctaLabel && ctaRoute?.[0] && (
           <div className="hero-plain-cta">
-            <button className="btn btn-primary btn-lg" onClick={() => go(slide.route[0], slide.route[1])}>{slide.cta} <Icon name="arrowr" size={18} /></button>
+            <button className="btn btn-primary btn-lg" onClick={() => go(ctaRoute[0], ctaRoute[1])}>{ctaLabel} <Icon name="arrowr" size={18} /></button>
           </div>
         )}
       </div>
     );
   }
-  const [secLabel, secRoute, secParam, secIcon] = slide.secondary;
+  const [secLabel, secRoute, secParam, secIcon] = slide.secondary || [];
   return (
     <div className="hero">
-      <img className="hero-bg" src={slide.img} alt={slide.title.join(' ')} style={slide.pos ? { objectPosition: slide.pos } : null} />
+      <HeroMedia slide={slide} alt={(slide.title || []).join(' ')} />
       <span className="hero-scrim" />
       <div className="hero-overlay">
         <div className="hero-copy" style={{ width: "560px", maxWidth: "100%" }}>
           {slide.eyebrow && <span className="hero-eyebrow">{slide.eyebrow}</span>}
-          <h1 style={{ width: "600px", maxWidth: "100%" }}>{slide.title[0]}<br /><span className="hl">{slide.title[1]}</span>{slide.title[2]}</h1>
-          <p className="hero-sub">{slide.body}</p>
+          <h1 style={{ width: "600px", maxWidth: "100%" }}>{slide.title?.[0] || ''}<br /><span className="hl">{slide.title?.[1] || ''}</span>{slide.title?.[2] || ''}</h1>
+          {slide.body && <p className="hero-sub">{slide.body}</p>}
           {showStats &&
           <div className="hero-inline-trust">
               {HERO_TRUST.slice(0, 3).map(([ic, label]) =>
@@ -107,8 +98,8 @@ function HeroSlide({ slide, showChips, showStats }) {
             </div>
           }
           <div className="hero-cta">
-            <button className="btn btn-primary btn-lg" onClick={() => go(slide.primary[1], slide.primary[2])}>{slide.primary[0]} <Icon name="arrowr" size={18} /></button>
-            <button className="btn btn-ghost-light btn-lg" onClick={() => go(secRoute, secParam)}>{secIcon && <Icon name={secIcon} size={17} />} {secLabel}</button>
+            {slide.primary?.[0] && <button className="btn btn-primary btn-lg" onClick={() => go(slide.primary[1], slide.primary[2])}>{slide.primary[0]} <Icon name="arrowr" size={18} /></button>}
+            {secLabel && <button className="btn btn-ghost-light btn-lg" onClick={() => go(secRoute, secParam)}>{secIcon && <Icon name={secIcon} size={17} />} {secLabel}</button>}
           </div>
         </div>
         {showChips && slide.offer &&
@@ -130,25 +121,29 @@ function HeroSidePanel({ tile }) {
       <span className="hero-tile-eyebrow">{tile.eyebrow}</span>
       <b className="hero-tile-title">{tile.title}</b>
       <span className="hero-tile-cta">{tile.cta} <Icon name="arrowr" size={14} /></span>
-      <span className="hero-tile-art" aria-hidden="true"><span className="ph-label">{tile.ph}</span></span>
+      <span className={'hero-tile-art' + (tile.img ? ' has-img' : '')} aria-hidden="true">
+        {tile.img ? <img src={tile.img} alt="" /> : null}
+      </span>
     </button>);
 
 }
 
 const HERO_TILES = [
-{ eyebrow: 'New Season', title: 'Fashion edit', cta: 'Shop now', route: 'shop', param: 'womens', cls: 'tone-accent', ph: 'fashion shot' },
-{ eyebrow: 'Best Sellers', title: 'Top picks', cta: 'Shop now', route: 'shop', param: 'all', cls: 'tone-navy', ph: 'bestseller shot' },
-{ eyebrow: 'Trending', title: 'Latest phones', cta: 'Explore', route: 'shop', param: 'phones', cls: 'tone-primary', ph: 'phone shot' },
-{ eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot' }];
+{ eyebrow: 'New Season', title: 'Fashion edit', cta: 'Shop now', route: 'shop', param: 'womens', cls: 'tone-accent', ph: 'fashion shot', img: '/assets/img/hero-fashion.jpg' },
+{ eyebrow: 'Best Sellers', title: 'Top picks', cta: 'Shop now', route: 'shop', param: 'all', cls: 'tone-navy', ph: 'bestseller shot', img: '/assets/img/celebrity-spotlight-product-1.jpg' },
+{ eyebrow: 'Trending', title: 'Latest phones', cta: 'Explore', route: 'shop', param: 'phones', cls: 'tone-primary', ph: 'phone shot', img: '/assets/img/ip17-orange-front.webp' },
+{ eyebrow: 'Save big', title: 'Beauty deals', cta: 'Shop deals', route: 'shop', param: 'beauty', cls: 'tone-navy', ph: 'beauty shot', img: '/assets/img/hero-cosmetics.jpg' }];
 
 
-export function HeroGrid() {
+export function HeroGrid({ cards, heroSlides = null }) {
+  const trendingCard = cards ? (cards.trending || DEFAULT_HOME_CARDS.trending) : { ...DEFAULT_HOME_CARDS.trending, img: '' };
+  const saveBigCard = cards ? (cards.saveBig || DEFAULT_HOME_CARDS.saveBig) : { ...DEFAULT_HOME_CARDS.saveBig, img: '' };
   return (
     <div className="hero-grid hero-grid-2">
-      <HeroCarousel />
+      <HeroCarousel initialSlides={heroSlides} />
       <div className="hero-grid-col">
-        <HeroSidePanel tile={HERO_TILES[2]} />
-        <HeroSidePanel tile={HERO_TILES[3]} />
+        <HeroSidePanel tile={trendingCard} />
+        <HeroSidePanel tile={saveBigCard} />
       </div>
     </div>);
 
@@ -158,12 +153,28 @@ export function HeroGrid() {
    these are the TWEAK_DEFAULTS values it used to feed HeroCarousel via window.useLimTweaks(). */
 const HERO_TWEAKS = { heroAutoplay: true, heroSpeed: 5, heroTransition: 'slide', heroArrows: true, heroDots: true, heroChips: true, heroStats: true };
 
-export function HeroCarousel() {
+export function HeroCarousel({ initialSlides = null }) {
   const t = HERO_TWEAKS;
-  const slides = HERO_SLIDES;
+  const [slides, setSlides] = useState(() => (Array.isArray(initialSlides) && initialSlides.length ? initialSlides : DEFAULT_HERO_SLIDES));
   const [i, setI] = useState(0);
   const [dir, setDir] = useState(1);
   const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (Array.isArray(initialSlides) && initialSlides.length) {
+      setSlides(initialSlides);
+      setI((cur) => (cur >= initialSlides.length ? 0 : cur));
+      return;
+    }
+    let active = true;
+    contentApi.page(HERO_CONTENT_SLUG).then((entry) => {
+      if (!active || !entry) return;
+      const parsed = parseHeroSlides(entry);
+      setSlides(parsed);
+      setI((cur) => (cur >= parsed.length ? 0 : cur));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [initialSlides]);
 
   const goTo = (n, d) => {setDir(d != null ? d : n > i ? 1 : -1);setI((n + slides.length) % slides.length);};
   const next = () => goTo(i + 1, 1);
@@ -222,45 +233,65 @@ export function HeroCarousel() {
 
 }
 
-export function AffiliatePicks() {
-  const { go, addToCart, toast } = useStore();
-  const [promote, setPromote] = useState(null);
-  const picks = PRODUCTS.filter((p) => p.bestseller).slice(0, 4);
-  const rate = (p) => p.price >= 500000 ? 12 : p.price >= 100000 ? 10 : 8;
-  if (picks.length === 0) return null;
+export function OurMicrostores({ microstores = [] }) {
+  const list = (Array.isArray(microstores) ? microstores : []).filter((store) => store?.slug).slice(0, 8);
+  if (list.length === 0) return null;
   return (
     <section className="sec" style={{ paddingTop: 40 }}>
       <div className="wrap">
-        <SectionHead eyebrow="Affiliate Spotlight" title="Promoted by our affiliates" onSeeAll={() => go('affiliate')} seeAllLabel="Join the program" seeAllShort="Join" />
-        <div className="aff-picks">
-          {picks.map((p) => {
-            const pct = rate(p);
-            const earn = Math.round(p.price * pct / 100);
+        <SectionHead eyebrow="Curated Shops" title="Our Microstores" seeAllHref={routeFor('microstoresExplore')} seeAllLabel="Explore all" seeAllShort="All" />
+        <div className="ms-home-grid">
+          {list.map((m) => {
+            const pic = m.banner_url || m.logo_url || '/assets/img/hero-microstores.jpg';
+            const initial = String(m.name || 'M').trim().slice(0, 1).toUpperCase();
             return (
-              <div key={p.id} className="aff-pick reveal">
-                <div className="aff-pick-thumb" onClick={() => go('product', p.slug || p.id)}>
-                  <Thumb product={p} src={REAL_IMG[p.id]} />
-                  <span className="aff-pick-badge"><Icon name="spark" size={12} /> Affiliate pick</span>
-                  {p.off > 0 && <span className="aff-pick-off">-{p.off}%</span>}
-                </div>
-                <div className="aff-pick-body">
-                  <span className="pc-brand" style={{ fontSize: 11 }}>{p.brand}</span>
-                  <b className="aff-pick-name" onClick={() => go('product', p.slug || p.id)}>{p.name}</b>
-                  <div className="aff-pick-price"><span className="now">{naira(p.price)}</span>{p.was > 0 && <span className="was">{naira(p.was)}</span>}</div>
-                  <div className="aff-pick-earn"><Icon name="dollar" size={14} /> <span className="ape-amt">Earn {naira(earn)}</span> <small>{pct}% commission</small></div>
-                  <div className="aff-pick-cta">
-                    <button className="btn btn-primary btn-sm" onClick={() => {addToCart(p, {}, 1);}}><Icon name="cart" size={15} /> Add</button>
-                    <button className="btn btn-outline btn-sm" onClick={() => setPromote({ p, pct, earn })}>Promote</button>
-                  </div>
-                </div>
-              </div>);
-
+              <Link
+                key={m.id || m.slug}
+                className="ms-home-card reveal"
+                style={m.theme_color && !m.banner_url && !m.logo_url ? { background: `linear-gradient(135deg, ${m.theme_color}, var(--navy-700))` } : undefined}
+                href={routeFor('microstore', [encodeURIComponent(m.slug)])}
+              >
+                <img src={pic} alt={m.name || 'Microstore'} />
+                <span className="ms-home-scrim" />
+                <span className="ms-home-meta">
+                  <span className="ms-home-av">
+                    {m.logo_url ? <img src={m.logo_url} alt="" /> : initial}
+                  </span>
+                  <b>{m.name}</b>
+                </span>
+              </Link>
+            );
           })}
         </div>
       </div>
-      {promote && <PromoteModal data={promote} onClose={() => setPromote(null)} />}
-    </section>);
+    </section>
+  );
+}
 
+export function FeaturedCelebrityStores({ stores = [] }) {
+  const list = (Array.isArray(stores) ? stores : [])
+    .filter((store) => store?.slug)
+    .slice(0, 8)
+    .map((store, i) => normalizeStore(store, i, true));
+  if (list.length === 0) return null;
+  return (
+    <section className="sec" style={{ paddingTop: 40 }}>
+      <div className="wrap">
+        <SectionHead
+          eyebrow="Explore"
+          title="Featured Celebrity Stores"
+          seeAllHref={routeFor('celebrityStoresExplore')}
+          seeAllLabel="Explore all"
+          seeAllShort="All"
+        />
+        <div className="cs-home-grid">
+          {list.map((store) => (
+            <StoreCard key={store.slug} store={store} celebrity source="home" />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function CategoryStrip() {
@@ -284,9 +315,27 @@ function CategoryStrip() {
 
 }
 
-function FlashDeals() {
+function FlashDeals({ dealsConfig = DEFAULT_DEALS }) {
   const { go } = useStore();
-  const deals = PRODUCTS.filter((p) => p.off > 0).slice(0, 6);
+  const flashDeal = (dealsConfig || []).find((d) => d.id === 'flash-sales' || d.slug === 'flash-sales');
+  if (flashDeal && flashDeal.active === false) return null;
+  const seen = new Set();
+  const flashProducts = [];
+  (flashDeal?.productIds || []).forEach((id) => {
+    const p = byId(id);
+    if (p && hasProductDiscount(p) && !seen.has(p.id)) {
+      seen.add(p.id);
+      flashProducts.push(p);
+    }
+  });
+  PRODUCTS.filter((p) => isExpiringWithinDays(p, 3)).forEach((p) => {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      flashProducts.push(p);
+    }
+  });
+  const discounted = PRODUCTS.filter(hasProductDiscount);
+  const deals = (flashProducts.length > 0 ? flashProducts : discounted).slice(0, 6);
   if (deals.length === 0) return null;
   return (
     <section className="sec">
@@ -413,47 +462,30 @@ export function ImageShowcase() {
   );
 }
 
-function MicroStoreBanner() {
+function PromoBanners({ cards }) {
   const { go } = useStore();
-  return (
-    <section className="sec" style={{ paddingTop: 8 }}>
-      <div className="wrap">
-        <div className="promo-card navy reveal" style={{ minHeight: 170 }} onClick={() => go('microstores')}>
-          <div>
-            <span className="eyebrow" style={{ color: 'var(--orange-soft)' }}>Limitra MicroStores™ <span className="nav-badge-new">New</span></span>
-            <h3>Your store.<br />Zero inventory.</h3>
-            <p>Curate products, share one link, and earn on every delivered sale.</p>
-            <span className="promo-link">Create my store <Icon name="arrowr" size={15} /></span>
-          </div>
-          <div className="promo-ph"><Placeholder label="storefront" product={{ tint: ['rgba(255,255,255,.14)', 'rgba(255,255,255,.05)'] }} /></div>
-        </div>
-      </div>
-    </section>);
-
-}
-
-function PromoBanners() {
-  const { go } = useStore();
+  const newSeason = cards ? (cards.newSeason || DEFAULT_HOME_CARDS.newSeason) : { ...DEFAULT_HOME_CARDS.newSeason, img: '' };
+  const workAndPlay = cards ? (cards.workAndPlay || DEFAULT_HOME_CARDS.workAndPlay) : { ...DEFAULT_HOME_CARDS.workAndPlay, img: '' };
   return (
     <section className="sec" style={{ paddingTop: 8 }}>
       <div className="wrap promo-2">
-        <div className="promo-card navy reveal" onClick={() => go('shop', 'electronics')}>
+        <div className="promo-card navy reveal" onClick={() => go(newSeason.route || 'shop', newSeason.param || 'electronics')}>
           <div>
-            <span className="eyebrow" style={{ color: 'var(--orange-soft)' }}>New season</span>
-            <h3>Sound that<br />moves you</h3>
-            <p>Premium ANC headphones & earbuds from ₦64,000</p>
-            <span className="promo-link">Shop audio <Icon name="arrowr" size={15} /></span>
+            <span className="eyebrow" style={{ color: 'var(--orange-soft)' }}>{newSeason.eyebrow}</span>
+            <h3>{newSeason.title}</h3>
+            <p>{newSeason.body}</p>
+            <span className="promo-link">{newSeason.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><Placeholder label="headphones" product={{ tint: ['rgba(255,255,255,.12)', 'rgba(255,255,255,.04)'] }} /></div>
+          <div className="promo-ph">{newSeason.img ? <img src={newSeason.img} alt={newSeason.title || 'New season'} /> : null}</div>
         </div>
-        <div className="promo-card orange reveal" onClick={() => go('shop', 'computing')}>
+        <div className="promo-card orange reveal" onClick={() => go(workAndPlay.route || 'shop', workAndPlay.param || 'computing')}>
           <div>
-            <span className="eyebrow" style={{ color: '#fff', opacity: .85 }}>Work & play</span>
-            <h3>Power up your<br />setup</h3>
-            <p>Laptops, monitors & desktops with student deals</p>
-            <span className="promo-link">Shop computing <Icon name="arrowr" size={15} /></span>
+            <span className="eyebrow" style={{ color: '#fff', opacity: .85 }}>{workAndPlay.eyebrow}</span>
+            <h3>{workAndPlay.title}</h3>
+            <p>{workAndPlay.body}</p>
+            <span className="promo-link">{workAndPlay.cta} <Icon name="arrowr" size={15} /></span>
           </div>
-          <div className="promo-ph"><Placeholder label="laptop" product={{ tint: ['rgba(255,255,255,.14)', 'rgba(255,255,255,.05)'] }} /></div>
+          <div className="promo-ph">{workAndPlay.img ? <img src={workAndPlay.img} alt={workAndPlay.title || 'Work and play'} /> : null}</div>
         </div>
       </div>
     </section>);
@@ -467,7 +499,7 @@ function ProductRow({ eyebrow, title, items, cat }) {
     <section className="sec">
       <div className="wrap">
         <SectionHead eyebrow={eyebrow} title={title} onSeeAll={() => go('shop', cat || 'all')} />
-        <div className="grid-prod">
+        <div className={cat === 'new' ? 'grid-prod new-arrivals-grid' : 'grid-prod'}>
           {items.map((p) => <div key={p.id} className="reveal"><ProductCard product={p} /></div>)}
         </div>
       </div>
@@ -498,23 +530,73 @@ function WhyLimitra() {
 
 export function HomePage() {
   useReveal();
-  useStore();
+  const { catalogLoading } = useStore();
+  const [homeReady, setHomeReady] = useState(false);
+  const [heroSlides, setHeroSlides] = useState(DEFAULT_HERO_SLIDES);
+  const [homeCards, setHomeCards] = useState(null);
+  const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
+  const [videos, setVideos] = useState([]);
+  const [microstores, setMicrostores] = useState([]);
+  const [celebrityStores, setCelebrityStores] = useState([]);
+
   useEffect(() => {
-    contentApi.home().catch(() => {});
+    let active = true;
+    Promise.allSettled([
+      contentApi.home(),
+      contentApi.page(HERO_CONTENT_SLUG),
+      contentApi.page(HOME_CARDS_CONTENT_SLUG),
+      contentApi.page(DEALS_CONTENT_SLUG),
+      microstoresApi.list({ per_page: 8 }),
+      celebrityStoresApi.list({ per_page: 8 }),
+    ]).then(([homeRes, heroRes, cardsRes, dealsRes, storesRes, celebRes]) => {
+      if (!active) return;
+      if (heroRes.status === 'fulfilled' && heroRes.value) {
+        setHeroSlides(parseHeroSlides(heroRes.value));
+      }
+      setHomeCards(cardsRes.status === 'fulfilled' && cardsRes.value ? parseHomeCards(cardsRes.value) : DEFAULT_HOME_CARDS);
+      if (dealsRes.status === 'fulfilled' && dealsRes.value) {
+        setDealsConfig(parseDeals(dealsRes.value));
+      }
+      if (homeRes.status === 'fulfilled' && Array.isArray(homeRes.value?.featured_videos)) {
+        setVideos(homeRes.value.featured_videos.map(normalizeVideo).filter(Boolean));
+      }
+      if (storesRes.status === 'fulfilled' && storesRes.value) {
+        const rawStores = storesRes.value?.items ?? storesRes.value?.data?.items ?? storesRes.value?.data ?? [];
+        setMicrostores(Array.isArray(rawStores) ? rawStores.slice(0, 8) : []);
+      }
+      if (celebRes.status === 'fulfilled' && celebRes.value) {
+        const rawCeleb = celebRes.value?.items ?? celebRes.value?.data?.items ?? celebRes.value?.data ?? [];
+        setCelebrityStores(Array.isArray(rawCeleb) ? rawCeleb.slice(0, 8) : []);
+      }
+      setHomeReady(true);
+    });
+    return () => { active = false; };
   }, []);
+
+  if (!homeReady || catalogLoading) {
+    return (
+      <div className="page-loader" role="status" aria-live="polite">
+        <div className="page-loader-spinner" />
+        <span>Loading Limitra…</span>
+      </div>
+    );
+  }
+
   const trending = PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
-  const arrivals = PRODUCTS.filter((p) => p.badges.includes('new')).concat(PRODUCTS.slice(0, 5)).slice(0, 5);
+  const newTagged = PRODUCTS.filter((p) => p.badges.includes('new'));
+  const arrivalsSeen = new Set(newTagged.map((p) => p.id));
+  const arrivals = newTagged.concat(PRODUCTS.filter((p) => !arrivalsSeen.has(p.id))).slice(0, 10);
   return (
     <div className="page-fade">
-      <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid /></div>
-      <MicroStoreBanner />
-      <AffiliatePicks />
-      <FlashDeals />
+      <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} heroSlides={heroSlides} /></div>
+      <OurMicrostores microstores={microstores} />
+      <FlashDeals dealsConfig={dealsConfig} />
+      <FeaturedCelebrityStores stores={celebrityStores} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
-      <PromoBanners />
+      <PromoBanners cards={homeCards} />
       <ProductRow eyebrow="Just landed" title="New arrivals" items={arrivals} cat="new" />
       <ImageShowcase />
-      <FeaturedVideo />
+      <FeaturedVideo videos={videos} />
       <WhyLimitra />
     </div>);
 
@@ -525,7 +607,7 @@ function PromoteModal({ data, onClose }) {
   const { p, pct, earn } = data;
   const [copied, setCopied] = useState(false);
   const refCode = user?.affiliate_code || user?.referral_code || referral?.code || '';
-  const url = `https://limitra.ng/product/${p.slug || p.id}${refCode ? `?ref=${encodeURIComponent(refCode)}` : ''}`;
+  const url = `https://limitra.com.ng/product/${p.slug || p.id}${refCode ? `?ref=${encodeURIComponent(refCode)}` : ''}`;
   const msg = `Check out ${p.name} on Limitra — ${naira(p.price)}`;
   const enc = encodeURIComponent;
   const copy = async () => {try {await navigator.clipboard.writeText(url);} catch (e) {}setCopied(true);toast('Referral link copied');setTimeout(() => setCopied(false), 1800);};

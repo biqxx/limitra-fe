@@ -16,7 +16,7 @@ export const ADMIN_ORDERS = [];
 
 export const ADMIN_NAV = [
 ['Overview', [['dashboard', 'Dashboard', 'grid'], ['analytics', 'Analytics', 'spark']]],
-['Catalog', [['products', 'Products', 'bag'], ['categories', 'Categories', 'list'], ['sourcing', 'Product sourcing', 'search'], ['sourcing-queue', 'Product queue', 'clock'], ['procurement', 'Procurement', 'package'], ['pricing', 'Pricing rules', 'dollar'], ['inventory', 'Inventory', 'package'], ['orders', 'Orders', 'truck'], ['transactions', 'Transactions', 'dollar'], ['returns', 'Returns & Refunds', 'refresh'], ['coupons', 'Coupons & Promos', 'tag'], ['delivery', 'Delivery & Shipping', 'truck'], ['reviews', 'Product Reviews', 'star']]],
+['Catalog', [['products', 'Products', 'bag'], ['categories', 'Categories', 'list'], ['procurement', 'Procurement', 'package'], ['pricing', 'Pricing rules', 'dollar'], ['inventory', 'Inventory', 'package'], ['orders', 'Orders', 'truck'], ['transactions', 'Transactions', 'dollar'], ['returns', 'Returns & Refunds', 'refresh'], ['deals', 'Deals & Offers', 'flame'], ['coupons', 'Coupons & Promos', 'tag'], ['delivery', 'Delivery & Shipping', 'truck'], ['reviews', 'Product Reviews', 'star']]],
 ['People & Stores', [['customers', 'Customers', 'user'], ['staff', 'Staff & Team', 'user'], ['affiliates', 'Affiliates', 'share'], ['referrals', 'Referrals', 'dollar'], ['microstores', 'MicroStores', 'store'], ['celebrity-stores', 'Celebrity Stores', 'star']]],
 ['Engagement', [['spin', 'Spin & Win', 'gift'], ['videos', 'Videos', 'video'], ['elo', 'Elo AI', 'headset']]],
 ['System', [['cms', 'Content', 'edit'], ['careers', 'Careers', 'user'], ['roles', 'Roles & Access', 'lock'], ['reports', 'Reports', 'download'], ['support', 'Support Tickets', 'headset'], ['activity', 'Activity Log', 'clock'], ['queues', 'Queue Monitor', 'refresh'], ['notifications', 'Notifications', 'bell'], ['mail-logs', 'Mail Logs', 'info'], ['settings', 'Settings', 'lock']]]];
@@ -89,7 +89,7 @@ export function Pager({ page, pages, onPage, perPage, onPerPage, total }) {
           </select>
           {typeof total === 'number' && (
             <small className="muted">
-              {total === 0 ? '0 items' : `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} of ${total}`}
+              {total === 0 ? '0 items' : `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} of ${total} · Page ${page} of ${pages}`}
             </small>
           )}
         </div>
@@ -123,10 +123,19 @@ export function usePager(list, q, extra, initialPer = 10) {
   };
 }
 
-export function Toggle({ defaultOn, locked }) {
-  const [on, setOn] = useState(!!defaultOn);
+export function Toggle({ defaultOn, locked, checked, onChange, disabled, label = 'Toggle' }) {
+  const [localOn, setLocalOn] = useState(!!defaultOn);
+  const on = checked ?? localOn;
   const addToast = useAdminToast();
-  return <button className={'toggle' + (on ? ' on' : '') + (locked ? ' locked' : '')} onClick={() => { if (!locked) setOn(o => !o); else addToast('This control is locked for security'); }} aria-label="Toggle" title={locked ? 'Locked' : ''}>{locked && <Icon name="lock" size={11} />}</button>;
+  function toggle() {
+    if (locked) {
+      addToast('This control is locked for security');
+      return;
+    }
+    if (checked === undefined) setLocalOn(!on);
+    onChange?.(!on);
+  }
+  return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className={'toggle' + (on ? ' on' : '') + (locked ? ' locked' : '')} onClick={toggle} title={locked ? 'Locked' : ''}>{locked && <Icon name="lock" size={11} />}</button>;
 }
 
 export function AdmDate({ value, onChange, placeholder }) {
@@ -179,7 +188,7 @@ export function AdmDate({ value, onChange, placeholder }) {
   );
 }
 
-export function AdmSelect({ value, options, onChange, creatable, onCreate, compact, icon, title }) {
+export function AdmSelect({ value, options, onChange, creatable, onCreate, createLabel = 'category', compact, icon, title }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [nv, setNv] = useState('');
@@ -246,11 +255,11 @@ export function AdmSelect({ value, options, onChange, creatable, onCreate, compa
             ))}
             {creatable && (adding ? (
               <div className="adm-sel-create">
-                <input autoFocus value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') setAdding(false); }} placeholder="New category name" />
+                <input autoFocus value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') setAdding(false); }} placeholder={`New ${createLabel} name`} />
                 <button type="button" className="adm-sel-add" onClick={commit} aria-label="Add"><Icon name="check" size={15} stroke={3} /></button>
               </div>
             ) : (
-              <button type="button" className="adm-sel-opt create" onClick={() => setAdding(true)}><Icon name="plus" size={15} /> New category</button>
+              <button type="button" className="adm-sel-opt create" onClick={() => setAdding(true)}><Icon name="plus" size={15} /> New {createLabel}</button>
             ))}
           </div>,
           document.body

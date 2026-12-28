@@ -1,11 +1,13 @@
 'use client';
 /* LIMITRA, Authentication (sign in / sign up / forgot / OTP) — ported from legacy/pages-auth.jsx */
 import { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { SocialMark } from '@/components/ui/SocialMark';
 import { FormAlert } from '@/components/forms/Shared';
-import { authApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
+import { authApi, contentApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
+import { AUTH_MODAL_CONTENT_SLUG, DEFAULT_AUTH_MODAL, parseAuthModal } from '@/lib/heroSlides';
 import { ApiError } from '@/lib/api/client';
 import { fieldErrorsFrom, messageFrom } from '@/lib/api/errors';
 import { hasAnyAdminAccess, hasAffiliateAccess, firstPermittedAdminPath } from '@/lib/auth/permissions';
@@ -32,7 +34,7 @@ const ID_METHODS = {
   Instagram: { label: 'Instagram handle', glyph: true, prefix: '@', ph: 'yourhandle' },
   X: { label: 'X (Twitter) handle', glyph: true, prefix: '@', ph: 'yourhandle' }
 };
-const SOCIAL_KEYS = ['WhatsApp', 'Facebook', 'Instagram', 'X'];
+const SOCIAL_KEYS = ['Facebook'];
 
 export function OtpInput({ onChange }) {
   const [vals, setVals] = useState(['', '', '', '', '', '']);
@@ -82,6 +84,16 @@ export function OtpInput({ onChange }) {
 export function AuthPage({ mode = 'signin' }) {
   const { go, toast, refreshUser, user, isAuthenticated, authLoading } = useStore();
   const [m, setM] = useState(mode);
+  const [authImg, setAuthImg] = useState(DEFAULT_AUTH_MODAL.img);
+  useEffect(() => {
+    let active = true;
+    contentApi.page(AUTH_MODAL_CONTENT_SLUG)
+      .then((entry) => {
+        if (active && entry) setAuthImg(parseAuthModal(entry).img);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [otpFrom, setOtpFrom] = useState('signup');
   const [idm, setIdm] = useState('email'); // identifier method
   const [f, setF] = useState({ name: '', id: '', pass: '', confirm: '' });
@@ -96,6 +108,7 @@ export function AuthPage({ mode = 'signin' }) {
   // Admin/affiliate are flagged on the user object itself; a MicroStore isn't
   // (there's no role or flag for it — see lib/api/endpoints.js's myMicrostoreApi
   // comment), so the only way to know is to ask the backend directly.
+  const applicationResume = useRef(null);
   const routeAfterAuth = async (signedIn) => {
     if (hasAnyAdminAccess(signedIn)) {
       const dest = firstPermittedAdminPath(signedIn);
@@ -103,6 +116,21 @@ export function AuthPage({ mode = 'signin' }) {
       go('admin');
       return;
     }
+    try {
+      const returnTo = sessionStorage.getItem('limitra.auth.returnTo');
+      if (returnTo === 'checkout') {
+        sessionStorage.removeItem('limitra.auth.returnTo');
+        go('checkout');
+        return;
+      }
+      const program = applicationResume.current ?? sessionStorage.getItem('limitra.store.application.resume');
+      if (program === 'microstore' || program === 'celebrity') {
+        applicationResume.current = program;
+        sessionStorage.removeItem('limitra.store.application.resume');
+        go(program === 'celebrity' ? 'becomeCelebrity' : 'startMicrostore');
+        return;
+      }
+    } catch {}
     if (hasAffiliateAccess(signedIn)) { go('affiliateDashboard'); return; }
     try {
       const res = await myMicrostoreApi.get();
@@ -130,10 +158,10 @@ export function AuthPage({ mode = 'signin' }) {
   useEffect(() => {if (m === 'signup' || m === 'forgot') setIdm('email');}, [m]);
   useEffect(() => {
     if (m !== 'otp') return;
-    setResend(28);
+    setResend(otpFrom === 'login' ? 60 : 28);
     const id = setInterval(() => setResend((r) => r > 0 ? r - 1 : 0), 1000);
     return () => clearInterval(id);
-  }, [m]);
+  }, [m, otpFrom]);
 
   const isSocial = idm !== 'email';
   const meta = ID_METHODS[idm];
@@ -149,7 +177,7 @@ export function AuthPage({ mode = 'signin' }) {
     else setFormError(messageFrom(err));
   };
 
-  const otpDest = idm === 'email' ? f.id || 'your email' :
+  const otpDest = idm === 'email' ? pendingEmail || f.id || 'your email' :
   idm === 'WhatsApp' ? f.id || 'your WhatsApp' :
   '@' + (f.id.replace(/^@/, '') || 'your handle') + ' on ' + idm;
 
@@ -186,7 +214,23 @@ export function AuthPage({ mode = 'signin' }) {
         toast('Welcome back!');
         await routeAfterAuth(signedIn);
       } catch (err) {
-        applyErrors(err, { id: 'email', pass: 'password' });
+        if (err instanceof ApiError && err.status === 403 && err.message === 'Email address not verified. Please check your inbox.') {
+          const email = f.id.trim();
+          setPendingEmail(email);
+          setF((fields) => ({ ...fields, pass: '' }));
+          setOtp('');
+          setOtpFrom('unverified');
+          setM('otp');
+
+          try {
+            await authApi.resendVerification({ email });
+            toast('Verification code resent');
+          } catch (resendError) {
+            setFormError(messageFrom(resendError));
+          }
+        } else {
+          applyErrors(err, { id: 'email', pass: 'password' });
+        }
       } finally {
         setLoading(false);
       }
@@ -239,12 +283,16 @@ export function AuthPage({ mode = 'signin' }) {
       return;
     }
 
-    if (m === 'otp' && otpFrom === 'signup') {
+    if (m === 'otp' && (otpFrom === 'signup' || otpFrom === 'unverified')) {
       try {
         await authApi.verifyEmail({ email: pendingEmail, otp });
         const verified = await refreshUser();
         setLoading(false);
         toast('Verified!');
+        if (otpFrom === 'unverified') {
+          await routeAfterAuth(verified);
+          return;
+        }
         try { window.dispatchEvent(new Event('lim:signup')); } catch (e) {}
         go(verified?.role === 'admin' ? 'admin' : 'account');
       } catch (err) {
@@ -256,12 +304,12 @@ export function AuthPage({ mode = 'signin' }) {
 
     if (m === 'otp' && otpFrom === 'login') {
       try {
-        await authApi.otpVerify({ email: pendingEmail, otp });
+        await authApi.otpVerify({ email: pendingEmail, code: otp });
         const loggedIn = await refreshUser();
         toast('Welcome back!');
         await routeAfterAuth(loggedIn);
       } catch (err) {
-        applyErrors(err, { otp: 'otp' });
+        applyErrors(err, { otp: 'code' });
       } finally {
         setLoading(false);
       }
@@ -298,8 +346,8 @@ export function AuthPage({ mode = 'signin' }) {
     if (isSocial) {
       try {
         const provider = idm.toLowerCase();
-        const res = await authApi.socialRedirect(provider, { redirect_uri: `${window.location.origin}/auth/callback?provider=${provider}` });
-        const url = res?.url || res?.redirect_url;
+        const res = await authApi.socialRedirect(provider);
+        const url = res?.authorization_url || res?.url || res?.redirect_url;
         if (url) {
           window.location.href = url;
           return;
@@ -323,6 +371,8 @@ export function AuthPage({ mode = 'signin' }) {
       setErrs({ id: 'Enter your email address first' });
       return;
     }
+    setErrs({});
+    setFormError('');
     setLoading(true);
     try {
       await authApi.otpRequest({ email });
@@ -330,17 +380,19 @@ export function AuthPage({ mode = 'signin' }) {
       setOtpFrom('login');
       setOtp('');
       setM('otp');
-      setResend(28);
+      setResend(60);
       toast('One-time login code sent');
     } catch (err) {
-      toast(messageFrom(err), 'error');
+      const msg = messageFrom(err);
+      setFormError(msg);
+      toast(msg, 'error');
     } finally {
       setLoading(false);
     }
   };
 
   const resendCode = async () => {
-    setResend(28);
+    setResend(otpFrom === 'login' ? 60 : 28);
     if (otpFrom === 'forgot') {
       try { await authApi.forgotPassword({ email: pendingEmail }); toast('Code resent'); }
       catch (err) { toast(messageFrom(err), 'error'); }
@@ -372,7 +424,7 @@ export function AuthPage({ mode = 'signin' }) {
     <div className="auth-screen">
       <button className="auth-modal-x" onClick={() => go('home')} aria-label="Close"><Icon name="close" size={20} /></button>
       <div className="auth-aside">
-        <div className="auth-aside-photo" />
+        <div className="auth-aside-photo" style={authImg ? { backgroundImage: `url('${authImg}')` } : undefined} />
       </div>
 
       <div className="auth-panel">
@@ -380,8 +432,10 @@ export function AuthPage({ mode = 'signin' }) {
           <button className="auth-back mobile" onClick={() => go('home')}><Icon name="chevleft" size={16} /> Back</button>
           <div className="auth-brand-right"><Logo height={34} /></div>
 
-          <h1>{titles[m][0]}</h1>
-          <p className="muted auth-sub">{titles[m][1]}</p>
+          <h1>{m === 'otp' && otpFrom === 'unverified' ? 'Verify your email' : titles[m][0]}</h1>
+          <p className="muted auth-sub">{m === 'otp' && otpFrom === 'unverified'
+            ? `Enter the 6-digit verification code for ${pendingEmail}.`
+            : titles[m][1]}</p>
 
           {m === 'signin' &&
           <>
@@ -440,7 +494,7 @@ export function AuthPage({ mode = 'signin' }) {
 
           <form onSubmit={submit} className="auth-form">
               <FormAlert>{formError}</FormAlert>
-              {m === 'signup' && <AuthField label="Full name" icon="user" value={f.name} onChange={(v) => setF((s) => ({ ...s, name: v }))} err={errs.name} placeholder="Lucy Limitra" />}
+              {m === 'signup' && <AuthField label="Full name" icon="user" value={f.name} onChange={(v) => setF((s) => ({ ...s, name: v }))} err={errs.name} placeholder="Full name" />}
 
               <AuthField
               label={meta.label}
@@ -485,7 +539,7 @@ export function AuthPage({ mode = 'signin' }) {
             {m === 'reset' && <><a className="link-btn" onClick={() => { setM('otp'); setErrs({}); setFormError(''); }}>← Re-enter code</a></>}
           </p>
 
-          {m === 'signup' && <p className="auth-terms">By creating an account you agree to Limitra’s <a>Terms</a> and <a>Privacy Policy</a>.</p>}
+          {m === 'signup' && <p className="auth-terms">By creating an account you agree to Limitra’s <Link href="/pages/terms-of-service">Terms</Link> and <Link href="/pages/privacy-policy">Privacy Policy</Link>.</p>}
         </div>
       </div>
     </div>

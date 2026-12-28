@@ -1,53 +1,42 @@
 'use client';
-/* LIMITRA, Celebrity Stores (public marketing/landing page) — the third of the three
-   "creator program" pages (see AffiliatePage.jsx, MicroStoresPage.jsx). There is no
-   celebrity-store backend yet (same situation as MicroStores — see lib/microstoresData.js),
-   so "Featured Celebrity Stores" below reuses the MicroStores demo data and its storefront
-   route rather than inventing a second, parallel demo dataset. */
+import { usePageCopy } from '@/lib/usePageCopy';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { celebrityStoresApi } from '@/lib/api/endpoints';
 import { Icon } from '@/components/icons/Icon';
-import { useStore } from '@/components/store/StoreProvider';
-import { Placeholder } from '@/components/ui/Shared';
-import { MICROSTORES } from '@/lib/microstoresData';
 import { CELEBRITY_TIERS, CELEBRITY_RATES, COMMISSION_CATEGORIES, STORE_ADVANTAGE, ORDERS_COUNT_YES, ORDERS_COUNT_NO } from '@/lib/creatorPrograms';
 import { CreatorProgramSwitcher, PerformanceTierBlock, CommissionTable, WhichOrdersCount, ApplySection } from '@/components/pages/CreatorPrograms';
 
-const CS_STEPS = [
-  ['store', 'Create your store', 'Pick a name and claim your unique, shareable store URL in seconds.'],
-  ['cart', 'Choose products', 'Pick from millions of products across every category on Limitra.'],
-  ['share', 'Share your store', 'Share one link on WhatsApp, TikTok, Instagram & more.'],
-  ['dollar', 'Earn', 'Get paid out when your orders are successfully delivered.'],
-];
 
-const FEATURED_STORES = MICROSTORES.slice(0, 4);
 
-// Spotlight cards on the advantage section — real partner photos and product
-// shots, but still routes to the matching MICROSTORES demo store (see file
-// header: no celebrity-store backend yet) since "Jay"/"Beauty" aren't real
-// storefronts to link to.
-const CELEBRITY_SPOTLIGHT = [
-  {
-    displayName: 'Jay', role: 'Content creator & Entertainer', photo: '/assets/img/celebrity-jay.jpg',
-    products: ['/assets/img/celebrity-spotlight-product-1.jpg', '/assets/img/celebrity-spotlight-product-2.jpg', '/assets/img/celebrity-spotlight-product-3.jpg'],
-    store: MICROSTORES.find(s => s.slug === 'megagaming'),
-  },
-  {
-    displayName: 'Beauty', role: 'Content creator & Entertainer', photo: '/assets/img/celebrity-beauty.jpg',
-    products: ['/assets/img/celebrity-spotlight-product-1.jpg', '/assets/img/celebrity-spotlight-product-2.jpg', '/assets/img/celebrity-spotlight-product-3.jpg'],
-    store: MICROSTORES.find(s => s.slug === 'glowbeauty'),
-  },
-];
 
-const FAQS = [
-  ['How is my commission rate decided?', 'Your rate is based on your qualifying sales within a rolling 90-day period: Celebrity Partner, Premium Celebrity Partner or Celebrity Icon Partner, with the category commission applying on top. Everyone starts at the Celebrity Partner rate.'],
-  ['What is the rolling 90-day window?', 'Rather than resetting quarterly, your performance is recalculated continuously using your most recent 90 days. Your tier can move up when you hit the next threshold, or down if recent activity falls below it.'],
-  ['Which orders count toward my rank and earnings?', 'Only valid, successfully delivered orders from genuine customers through your approved storefront. Cancelled, refunded, returned, failed, duplicate, self-referred or fraudulent orders do not count and may be reversed.'],
-  ['When is my commission paid?', 'Commission is payable only on valid qualifying orders confirmed by Limitra. Payouts may be held for review, reconciliation, fraud screening or return checks.'],
-  ['Can my rank go down or my account be removed?', 'Yes. Tier is not permanent, it adjusts automatically with your rolling 90-day results. Limitra may also pause or remove partners for fraud, impersonation or other policy violations.'],
-  ['Does it cost anything to join?', 'No. Applying for a Celebrity Store is free. Celebrity Stores are a selective, invite-and-apply program, not every application is approved.'],
-];
 
 export function CelebrityStoresPage() {
-  const { go } = useStore();
+  const copy = usePageCopy('celebrity-stores');
+  const CS_STEPS = [
+    ['store', copy("cs_steps.create-your-store"), copy("cs_steps.pick-a-name-and-claim-your-unique")],
+    ['cart', copy("cs_steps.choose-products"), copy("cs_steps.pick-from-millions-of-products-across-every")],
+    ['share', copy("cs_steps.share-your-store"), copy("cs_steps.share-one-link-on-whatsapp-tiktok-instagram")],
+    ['dollar', copy("cs_steps.earn"), copy("cs_steps.get-paid-out-when-your-orders-are")],
+  ];
+
+  const FAQS = [
+    [copy("faqs.how-is-my-commission-rate-decided"), copy("faqs.your-rate-is-based-on-your-qualifying")],
+    [copy("faqs.what-is-the-rolling-90-day-window"), copy("faqs.rather-than-resetting-quarterly-your-performance-is")],
+    [copy("faqs.which-orders-count-toward-my-rank-and"), copy("faqs.only-valid-successfully-delivered-orders-from-genuine")],
+    [copy("faqs.when-is-my-commission-paid"), copy("faqs.commission-is-payable-only-on-valid-qualifying")],
+    [copy("faqs.can-my-rank-go-down-or-my"), copy("faqs.yes-tier-is-not-permanent-it-adjusts")],
+    [copy("faqs.does-it-cost-anything-to-join"), copy("faqs.no-applying-for-a-celebrity-store-is")],
+  ];
+
+  const [featuredStores, setFeaturedStores] = useState([]);
+  useEffect(() => {
+    let active = true;
+    celebrityStoresApi.list({ featured: 1, per_page: 4 })
+      .then((result) => { if (active) setFeaturedStores(result?.items ?? []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
   const scrollToApply = () => {
     const el = document.getElementById('apply');
     if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' });
@@ -59,17 +48,17 @@ export function CelebrityStoresPage() {
       <section className="aff-hero aff-hero-overlap">
         <div className="wrap aff-hero-grid">
           <div className="aff-hero-copy">
-            <span className="badge badge-soft"><Icon name="star" size={14} /> Limitra Celebrity Stores</span>
-            <h1>Shop Your Favourite <span className="hl">Celebrity&rsquo;s Picks</span></h1>
-            <p>Discover exclusive collections curated by your favourite celebrities and creators. From must-have fashion to the latest gadgets. Shop what they love all in one place.</p>
+            <span className="badge badge-soft"><Icon name="star" size={14} />{" " + copy("limitra-celebrity-stores")}</span>
+            <h1>{copy("shop-your-favourite") + " "}<span className="hl">{copy("celebrity-s-picks")}</span></h1>
+            <p>{copy("discover-exclusive-collections-curated-by-your-favourite")}</p>
             <div className="hero-cta">
-              <button className="btn btn-accent btn-lg" onClick={scrollToApply}>Become a Celebrity Store Partner <Icon name="arrowr" size={18} /></button>
-              <button className="btn btn-ghost-light btn-lg" onClick={scrollToApply}>See how it works</button>
+              <button className="btn btn-accent btn-lg" onClick={scrollToApply}>{copy("become-a-celebrity-store-partner") + " "}<Icon name="arrowr" size={18} /></button>
+              <button className="btn btn-ghost-light btn-lg" onClick={scrollToApply}>{copy("see-how-it-works")}</button>
             </div>
             <div className="aff-hero-trust">
-              <span><Icon name="check" size={15} stroke={3} /> Selective approval</span>
-              <span><Icon name="check" size={15} stroke={3} /> Rank up</span>
-              <span><Icon name="check" size={15} stroke={3} /> Earn commissions</span>
+              <span><Icon name="check" size={15} stroke={3} />{" " + copy("selective-approval")}</span>
+              <span><Icon name="check" size={15} stroke={3} />{" " + copy("rank-up")}</span>
+              <span><Icon name="check" size={15} stroke={3} />{" " + copy("earn-commissions")}</span>
             </div>
           </div>
           <div className="aff-hero-visual">
@@ -82,10 +71,10 @@ export function CelebrityStoresPage() {
           into the section below if it were a descendant instead. */}
       <div className="wrap aff-hero-stats-wrap">
         <div className="aff-hero-stats">
-          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="dollar" size={18} /></span><div><b>Higher rates</b><small>commission rates (increases with tier)</small></div></div>
-          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="refresh" size={18} /></span><div><b>Rolling 90 days</b><small>performance window</small></div></div>
-          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="check" size={18} /></span><div><b>Delivered orders</b><small>count toward your rank</small></div></div>
-          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="spark" size={18} /></span><div><b>From sale #1</b><small>start earning commissions</small></div></div>
+          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="dollar" size={18} /></span><div><b>{copy("higher-rates")}</b><small>{copy("commission-rates-increases-with-tier")}</small></div></div>
+          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="refresh" size={18} /></span><div><b>{copy("rolling-90-days")}</b><small>{copy("performance-window")}</small></div></div>
+          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="check" size={18} /></span><div><b>{copy("delivered-orders")}</b><small>{copy("count-toward-your-rank")}</small></div></div>
+          <div className="aff-hero-stat"><span className="aff-hero-stat-ic"><Icon name="spark" size={18} /></span><div><b>{copy("from-sale-1")}</b><small>{copy("start-earning-commissions")}</small></div></div>
         </div>
       </div>
 
@@ -96,46 +85,18 @@ export function CelebrityStoresPage() {
         <div className="wrap">
           <div className="cs-advantage-box">
             <div className="aff-sec-head" style={{ maxWidth: 680 }}>
-              <span className="eyebrow">The Celebrity Store advantage</span>
-              <h2>More than commissions. It&rsquo;s your brand.</h2>
-              <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>With Limitra Celebrity Stores, you get the tools, support and flexibility to turn your audience into a thriving online business. Not just a link.</p>
+              <span className="eyebrow">{copy("the-celebrity-store-advantage")}</span>
+              <h2>{copy("more-than-commissions-it-s-your-brand")}</h2>
+              <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("with-limitra-celebrity-stores-you-get-the")}</p>
             </div>
             <div className="aff-perks five">
-              {STORE_ADVANTAGE.map(([, t, b]) => (
+              {STORE_ADVANTAGE.map(([, t], index) => (
                 <div key={t} className="aff-perk card">
                   <span className="aff-perk-ic"><Icon name="wallet" size={20} /></span>
-                  <b>{t}</b>
-                  <p className="muted">{b}</p>
+                  <b>{copy(`advantages.title-${index + 1}`)}</b>
+                  <p className="muted">{copy(`advantages.description-${index + 1}`)}</p>
                 </div>
               ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* celebrity spotlight */}
-      <section className="sec" style={{ paddingTop: 8 }}>
-        <div className="wrap">
-          <div className="sec-head"><h2>Featured Celebrity Stores</h2></div>
-          <div className="cs-spotlight">
-            {CELEBRITY_SPOTLIGHT.map(c => (
-              <div key={c.displayName} className="cs-spotlight-card" onClick={() => go('microstore', c.store.slug)}>
-                <div className="cs-spotlight-photo">
-                  <img src={c.photo} alt={c.displayName} />
-                  <div className="cs-spotlight-caption"><b>{c.displayName}</b><small>{c.role}</small></div>
-                </div>
-                <div className="cs-spotlight-body">
-                  <a className="link-btn" onClick={(e) => { e.stopPropagation(); go('microstore', c.store.slug); }}>Shop {c.displayName}&rsquo;s Picks <Icon name="arrowr" size={13} /></a>
-                </div>
-                <div className="cs-spotlight-thumbs">
-                  {c.products.map(src => <div key={src} className="ms-store-thumb"><img src={src} alt="" /></div>)}
-                </div>
-              </div>
-            ))}
-            <div className="cs-spotlight-card cs-spotlight-soon">
-              <span className="cs-spotlight-soon-ic"><img src="/assets/img/celebrity-soon-icon.png" alt="" /></span>
-              <b>More Coming Soon</b>
-              <small>Stay Tuned</small>
             </div>
           </div>
         </div>
@@ -147,8 +108,8 @@ export function CelebrityStoresPage() {
       <section className="sec" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head">
-            <span className="eyebrow">How it works</span>
-            <h2>From idea to income in four steps</h2>
+            <span className="eyebrow">{copy("how-it-works")}</span>
+            <h2>{copy("from-idea-to-income-in-four-steps")}</h2>
           </div>
           <div className="aff-steps">
             {CS_STEPS.map(([ic, t, b], i) => (
@@ -168,31 +129,27 @@ export function CelebrityStoresPage() {
         <div className="wrap">
           <div className="sec-head">
             <div>
-              <div className="eyebrow">Explore</div>
-              <h2>Featured Celebrity Stores</h2>
+              <div className="eyebrow">{copy("explore")}</div>
+              <h2>{copy("featured-celebrity-stores")}</h2>
             </div>
-            <a className="see-all" onClick={() => go('microstoresExplore')} style={{ cursor: 'pointer' }}>Explore <Icon name="arrowr" size={15} /></a>
+            <Link className="see-all" href="/celebrity-stores/explore">{copy("explore-2") + " "}<Icon name="arrowr" size={15} /></Link>
           </div>
-          <div className="ms-stores">
-            {FEATURED_STORES.map(s => (
-              <div key={s.slug} className="ms-store-card card">
-                <div className="ms-store-head">
-                  <span className="ms-store-avatar" style={{ background: s.color }}><Icon name="star" size={18} /></span>
-                  <div><b>{s.name}</b><small>limitra.com.ng/{s.slug}</small></div>
+          {featuredStores.length > 0 && <div className="cs-spotlight">
+            {featuredStores.map((store) => (
+              <Link key={store.slug} className="cs-spotlight-card" href={'/celebrity-stores/' + encodeURIComponent(store.slug)}>
+                <div className="cs-spotlight-photo">
+                  <img src={store.banner_url || store.logo_url || '/assets/img/hero-microstores.jpg'} alt="" />
+                  <div className="cs-spotlight-caption"><b>{store.name}</b>{store.tagline && <small>{store.tagline}</small>}</div>
                 </div>
-                <div className="ms-store-thumbs">
-                  {s.products.slice(0, 4).map(p => <div key={p.id} className="ms-store-thumb"><Placeholder label={p.name.split(' ')[0]} product={{ tint: p.tint }} /></div>)}
-                </div>
-                <button className="btn btn-outline btn-sm btn-block" onClick={() => go('microstore', s.slug)}>View Store <Icon name="arrowr" size={14} /></button>
-              </div>
+              </Link>
             ))}
-          </div>
+          </div>}
         </div>
       </section>
 
       <CommissionTable
-        title="Celebrity Store commission rates"
-        desc="You earn a percentage of the sales you generate with rates based on the product category and your current partner tier."
+        title={copy("title.celebrity-store-commission-rates")}
+        desc={copy("desc.you-earn-a-percentage-of-the-sales")}
         categories={COMMISSION_CATEGORIES}
         columns={['Celebrity Partner', 'Premium Partner', 'Icon Partner']}
         rates={CELEBRITY_RATES}
@@ -201,8 +158,8 @@ export function CelebrityStoresPage() {
       <WhichOrdersCount yes={ORDERS_COUNT_YES} no={ORDERS_COUNT_NO} />
 
       <ApplySection
-        title="Become a Celebrity Store Partner"
-        desc="Apply to join. Start at the current category commission on your first valid delivered sale, and climb the tiers as your rolling 90-day performance grows. Fill in the form to get started."
+        title={copy("title.become-a-celebrity-store-partner")}
+        desc={copy("desc.apply-to-join-start-at-the-current")}
         faqs={FAQS}
         apply={{
           rateNote: 'Free to join · commissions on a rolling 90-day basis.',
@@ -217,9 +174,9 @@ export function CelebrityStoresPage() {
       <section className="sec">
         <div className="wrap">
           <div className="ms-cta">
-            <h2>Ready to be Limitra&rsquo;s next Celebrity Partner?</h2>
-            <p>It takes a few minutes to apply. Limitra handles inventory, pricing, checkout, fulfillment and returns — you just share your link and earn.</p>
-            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={scrollToApply}>Become a Celebrity Store Partner <Icon name="arrowr" size={18} /></button>
+            <h2>{copy("ready-to-be-limitra-s-next-celebrity")}</h2>
+            <p>{copy("it-takes-a-few-minutes-to-apply")}</p>
+            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={scrollToApply}>{copy("become-a-celebrity-store-partner-2") + " "}<Icon name="arrowr" size={18} /></button>
           </div>
         </div>
       </section>
