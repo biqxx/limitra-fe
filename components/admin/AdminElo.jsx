@@ -46,6 +46,9 @@ function normalizeConversation(c) {
     status: c.status ?? 'open',
     channel: c.channel ?? c.social_account?.platform ?? null,
     date: c.last_message_at ?? c.updated_at ?? c.created_at,
+    ticketNumber: c.context?.support_ticket_number ?? null,
+    escalationSummary: c.context?.escalation_summary ?? c.context?.handoff_reason ?? null,
+    escalationPriority: c.context?.escalation_priority ?? null,
   };
 }
 
@@ -343,6 +346,11 @@ export function AdminElo() {
                     <td>
                       <div>{c.customer}</div>
                       {c.email && <small className="muted">{c.email}</small>}
+                      {c.ticketNumber && (
+                        <div style={{ marginTop: 3 }}>
+                          <span className="adm-pill warn" style={{ fontSize: 10.5, padding: '1px 7px' }}>Ticket #{c.ticketNumber}</span>
+                        </div>
+                      )}
                     </td>
                     <td className="muted" style={{ textTransform: 'capitalize' }}>{c.channel || '—'}</td>
                     <td className="muted">{fmtDate(c.date)}</td>
@@ -441,8 +449,21 @@ export function AdminElo() {
           <div className="adm-list" style={{ marginBottom: 4 }}>
             <div className="adm-li"><div className="adm-li-main"><b>Customer</b><small>{convoDraft.convo.customer}{convoDraft.convo.email ? ` · ${convoDraft.convo.email}` : ''}</small></div></div>
             <div className="adm-li"><div className="adm-li-main"><b>Channel</b><small style={{ textTransform: 'capitalize' }}>{convoDraft.detail?.channel || convoDraft.convo.channel || 'web'}</small></div></div>
-            {convoDraft.detail?.support_ticket_number && (
-              <div className="adm-li"><div className="adm-li-main"><b>Support ticket</b><small>{convoDraft.detail.support_ticket_number}</small></div></div>
+            {(convoDraft.detail?.context?.support_ticket_number || convoDraft.convo.ticketNumber) && (
+              <div className="adm-li">
+                <div className="adm-li-main">
+                  <b>Support ticket</b>
+                  <small>
+                    #{convoDraft.detail?.context?.support_ticket_number || convoDraft.convo.ticketNumber}
+                    {(convoDraft.detail?.context?.escalation_priority || convoDraft.convo.escalationPriority) ? ` · ${convoDraft.detail?.context?.escalation_priority || convoDraft.convo.escalationPriority} priority` : ''}
+                  </small>
+                  {(convoDraft.detail?.context?.escalation_summary || convoDraft.convo.escalationSummary) && (
+                    <small className="muted" style={{ display: 'block', marginTop: 2 }}>
+                      {convoDraft.detail?.context?.escalation_summary || convoDraft.convo.escalationSummary}
+                    </small>
+                  )}
+                </div>
+              </div>
             )}
           </div>
 

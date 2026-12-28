@@ -54,12 +54,14 @@ function normalizeAiMessage(m) {
       products.push(mapped);
     }
   }
+  const rawActions = m.metadata?.actions ?? m.actions ?? [];
   return {
     role,
     text: m.text ?? m.message ?? m.content ?? '',
     images: Array.isArray(m.images) ? m.images : (Array.isArray(m.attachments) ? m.attachments : []),
     clientId: m.client_message_id,
-    products,
+    products: products.slice(0, 5),
+    actions: Array.isArray(rawActions) ? rawActions : [],
   };
 }
 
@@ -138,7 +140,7 @@ export function EloAI() {
 
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [msgs, open, busy, pending]);
 
-  const suggestions = ['Recommend a phone under ₦400k', 'Best laptop for students', 'Find wireless earbuds', 'Where is my order?'];
+  const suggestions = ['Recommend a phone under ₦400k', 'Best wireless headphones', 'Track my latest order', 'I have an issue with my order'];
 
   const addFiles = async (fileList) => {
     setErr('');
@@ -328,9 +330,86 @@ export function EloAI() {
                     </div>
                   )}
                   {m.text && <span>{m.text}</span>}
+                  {Array.isArray(m.actions) && m.actions.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                      {m.actions.map((a, ai) => {
+                        if (a?.type === 'ticket_created') {
+                          return (
+                            <span
+                              key={`act-${ai}`}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                fontSize: 12,
+                                fontWeight: 600,
+                                padding: '5px 10px',
+                                borderRadius: 99,
+                                background: 'rgba(245,166,35,.16)',
+                                color: '#b76e00',
+                              }}
+                            >
+                              <Icon name="headset" size={13} />
+                              Referred to Limitra Admin{a.ticket_number ? ` · Ticket #${a.ticket_number}` : ''}
+                            </span>
+                          );
+                        }
+                        if (a?.type === 'open_checkout' && a.url) {
+                          return (
+                            <a
+                              key={`act-${ai}`}
+                              href={a.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                fontSize: 12,
+                                fontWeight: 600,
+                                padding: '5px 10px',
+                                borderRadius: 99,
+                                background: 'var(--primary)',
+                                color: '#fff',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              <Icon name="cart" size={13} /> Complete checkout
+                            </a>
+                          );
+                        }
+                        if (a?.type === 'open_order_tracking') {
+                          return (
+                            <button
+                              key={`act-${ai}`}
+                              type="button"
+                              onClick={() => { go('orders'); setOpen(false); }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                fontSize: 12,
+                                fontWeight: 600,
+                                padding: '5px 10px',
+                                borderRadius: 99,
+                                border: '1px solid var(--border)',
+                                background: 'var(--surface)',
+                                color: 'var(--text)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Icon name="truck" size={13} />
+                              View {a.order_number ? `order ${a.order_number}` : 'my orders'}
+                            </button>
+                          );
+                        }
+                        return null;
+                      })}
+                    </div>
+                  )}
                   {m.products && m.products.length > 0 && (
                     <div className="lucy-cards">
-                      {m.products.map(item => {
+                      {m.products.slice(0, 5).map(item => {
                         const p = typeof item === 'object' ? (byId(item.id) || item) : byId(item);
                         if (!p) return null;
                         const faved = wish.includes(p.id);
