@@ -291,9 +291,11 @@ export function Breadcrumbs({ items }) {
       {items.map((it, i) => (
         <span key={i} className="row" style={{ gap: 7 }}>
           {i > 0 && <Icon name="chevright" size={13} style={{ color: 'var(--text-faint)' }} />}
-          {it.to
-            ? <a onClick={() => go(...it.to)} style={{ cursor: 'pointer' }} className="crumb">{it.label}</a>
-            : <span style={{ color: 'var(--text)' }}>{it.label}</span>}
+          {it.onClick
+            ? <a onClick={it.onClick} style={{ cursor: 'pointer' }} className="crumb">{it.label}</a>
+            : it.to
+              ? <a onClick={() => go(...it.to)} style={{ cursor: 'pointer' }} className="crumb">{it.label}</a>
+              : <span style={{ color: 'var(--text)' }}>{it.label}</span>}
         </span>
       ))}
     </nav>

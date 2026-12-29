@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { adminCategoriesApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
+import { CATEGORY_BANNER_COLORS, bannerColorFor } from '@/lib/productMapper';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, SkeletonRows } from './AdminShared';
 
@@ -16,6 +17,7 @@ const blankCategory = (parentId = null) => ({
   slug: '',
   description: '',
   icon: 'grid',
+  banner_color: '',
   sort_order: 0,
   age_gated: false,
   active: true,
@@ -29,6 +31,7 @@ function categoryDraft(category) {
     slug: category.slug || '',
     description: category.description || '',
     icon: category.icon || 'grid',
+    banner_color: category.banner_color || '',
     sort_order: category.sort_order ?? 0,
     age_gated: Boolean(category.age_gated),
     active: Boolean(category.active),
@@ -77,6 +80,44 @@ function CategoryDrawer({ draft, parents, saving, onChange, onClose, onSave }) {
               <input type="number" min="0" max="32767" value={draft.sort_order} onChange={event => onChange({ sort_order: event.target.value })} />
             </label>
           </div>
+          {!draft.parent_id && (() => {
+            const activeOpt = CATEGORY_BANNER_COLORS.find(c => c.key === (draft.banner_color || '')) || CATEGORY_BANNER_COLORS[0];
+            return (
+              <div className="adm-field">
+                <span>Banner colour</span>
+                <div
+                  className="cat-banner-preview"
+                  style={{ background: `linear-gradient(120deg, ${activeOpt.bg}, transparent), var(--surface)` }}
+                >
+                  <div>
+                    <small style={{ color: activeOpt.accent }}>Department banner preview</small>
+                    <b>{draft.name.trim() || 'Category Name'}</b>
+                  </div>
+                  <span className="cat-banner-preview-ic" style={{ color: activeOpt.accent }}>
+                    <Icon name={draft.icon || 'grid'} size={20} />
+                  </span>
+                </div>
+                <div className="cat-color-grid" role="radiogroup" aria-label="Category banner colour">
+                  {CATEGORY_BANNER_COLORS.map(opt => {
+                    const selected = (draft.banner_color || '') === opt.key;
+                    return (
+                      <button
+                        type="button"
+                        key={opt.key || 'auto'}
+                        role="radio"
+                        aria-checked={selected}
+                        className={'cat-color-opt' + (selected ? ' on' : '')}
+                        onClick={() => onChange({ banner_color: opt.key })}
+                      >
+                        <span className="cat-color-dot" style={{ background: opt.swatch, borderColor: opt.accent }} />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
           <div className="cat-options">
             <label>
               <input type="checkbox" checked={draft.active} onChange={event => onChange({ active: event.target.checked })} />
@@ -153,6 +194,7 @@ export function AdminCategories() {
       name: draft.name.trim(),
       description: draft.description.trim() || null,
       icon: draft.icon || null,
+      banner_color: draft.parent_id ? null : (draft.banner_color || null),
       sort_order: Math.max(0, Number(draft.sort_order) || 0),
       age_gated: draft.age_gated,
       active: draft.active,
@@ -247,7 +289,7 @@ export function AdminCategories() {
             <section className="cat-group" key={category.id}>
               <div className="cat-parent-row">
                 <button className="cat-expand" onClick={() => toggleExpanded(category.id)} aria-label={open ? 'Collapse subcategories' : 'Expand subcategories'}><Icon name={open ? 'chevdown' : 'chevright'} size={17} /></button>
-                <div className="cat-icon"><Icon name={category.icon || 'grid'} size={19} /></div>
+                <div className="cat-icon" style={bannerColorFor(category.banner_color) ? { background: bannerColorFor(category.banner_color).bg, color: bannerColorFor(category.banner_color).accent } : undefined}><Icon name={category.icon || 'grid'} size={19} /></div>
                 <div className="cat-main"><b>{category.name}</b><small>/{category.slug} · {category.subcategories?.length || 0} subcategories</small></div>
                 <span className={'adm-pill ' + (category.active ? 'ok' : 'muted')}>{category.active ? 'Visible' : 'Hidden'}</span>
                 {category.age_gated && <span className="adm-pill warn">18+</span>}

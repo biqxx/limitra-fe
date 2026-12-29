@@ -9,7 +9,7 @@ import { CAT_ICON, subSlugify, getSubcatIndex } from '@/components/chrome/Chrome
 import { PRODUCTS, CATEGORIES, SUBCATS, SUBCAT_IDS, naira, byCat, byId } from '@/lib/data';
 import { contentApi, productsApi } from '@/lib/api/endpoints';
 import { applyStoredVariants } from '@/lib/variantsStore';
-import { mapStorefrontProduct } from '@/lib/productMapper';
+import { bannerColorFor, mapStorefrontProduct } from '@/lib/productMapper';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 import { useProductSearch } from '@/lib/hooks/useProductSearch';
 
@@ -112,7 +112,7 @@ export function FilterPanel({ f, setF, brands, priceCap, idPrefix = 'a' }) {
 // All sidebar filters (price_max, brand, min_rating, on_sale, in_stock) and
 // sort modes are sent to the backend so every page has complete results and
 // accurate pagination totals.
-function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = false, preserveBaseOrder = false, defaultSort = null, initialPageData = null, initialPageParams = null }) {
+function ShopShell({ baseList, source, title, eyebrow, crumbLabel, breadcrumbs, topNav, hideChrome = false, preserveBaseOrder = false, defaultSort = null, initialPageData = null, initialPageParams = null }) {
   const { go } = useStore();
   const isServer = !!source;
   const hasQuery = Boolean(source?.q);
@@ -212,10 +212,12 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
   const displayCount = isServer ? (pagination?.total ?? shown.length) : (filtered?.length || 0);
   const activeCount = f.brands.length + (f.onSale ? 1 : 0) + (f.inStock ? 1 : 0) + (f.minRating ? 1 : 0) + (f.maxPrice != null ? 1 : 0);
 
+  const resolvedCrumbs = breadcrumbs || [{ label: 'Home', to: ['home'] }, { label: crumbLabel }];
+
   return (
     <div className="page page-fade">
       <div className="wrap">
-        {!hideChrome && <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: crumbLabel }]} />}
+        {!hideChrome && <Breadcrumbs items={resolvedCrumbs} />}
         <div className="shop-head" ref={shopHeadRef}>
           <div>
             {!hideChrome && eyebrow && <div className="eyebrow">{eyebrow}</div>}
@@ -230,7 +232,7 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
               value={sort}
               onChange={setSort}
               icon="sort"
-              width={196}
+              width={210}
               options={SORTS.map(([v, l]) => ({ value: v, label: l }))} />
 
             <div className="view-toggle">
@@ -242,7 +244,8 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
 
         <div className="shop-layout">
           <aside className="shop-side">
-            <div className="row between" style={{ marginBottom: 4 }}>
+            {topNav}
+            <div className="row between" style={{ marginBottom: 4, marginTop: topNav ? 8 : 0 }}>
               <h4 style={{ fontSize: 17 }}>Filters</h4>
               {activeCount > 0 && <button className="link-btn" onClick={() => setF(DEFAULT_FILTERS)}>Clear all</button>}
             </div>
@@ -280,7 +283,7 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
       <div className={'scrim' + (drawer ? ' on' : '')} onClick={() => setDrawer(false)} />
       <aside className={'drawer left' + (drawer ? ' on' : '')}>
         <div className="drawer-head"><h3>Filters</h3><button className="icon-btn" onClick={() => setDrawer(false)}><Icon name="close" size={18} /></button></div>
-        <div className="drawer-body"><FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} idPrefix="mobile" /></div>
+        <div className="drawer-body">{topNav}<FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} idPrefix="mobile" /></div>
         <div className="drawer-foot"><button className="btn btn-primary btn-block" onClick={() => setDrawer(false)}>Show {displayCount.toLocaleString()} results</button></div>
       </aside>
     </div>
@@ -317,14 +320,43 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
   const isNew = cat === 'new';
   const isTrending = cat === 'trending';
   const isAll = cat === 'all' || !cat;
+  const isSpecialFeed = isDeals || isNew || isTrending;
   const storeMeta = CATEGORIES.find(c => c.slug === cat);
+  const ssrBanner = bannerColorFor(initialCategory?.banner_color);
   const meta = storeMeta || (initialCategory ? {
     id: initialCategory.id,
     slug: initialCategory.slug || cat,
     name: initialCategory.name,
+    icon: initialCategory.icon || null,
+    bannerColor: initialCategory.banner_color || null,
+    tint: ssrBanner?.tint || null,
+    bannerAccent: ssrBanner?.accent || null,
     count: Number(initialCategory.products_count ?? initialCategory.count ?? 0) || 0,
   } : null);
+
+  // Selected subcategory stays inside this category view so the category
+  // banner remains visible with the chosen subcategory highlighted.
+  const [selectedSub, setSelectedSub] = useState(!isDeals ? (sub || null) : null);
+  const [feedCategoryId, setFeedCategoryId] = useState(null);
   const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
+
+  useEffect(() => {
+    setSelectedSub(!isDeals ? (sub || null) : null);
+    setFeedCategoryId(null);
+  }, [cat, sub, isDeals]);
+
+  const selectSub = (nextSlug) => {
+    const normalized = nextSlug || null;
+    setSelectedSub(normalized);
+    if (typeof window !== 'undefined' && cat && !isAll && !isSpecialFeed) {
+      const targetPath = normalized
+        ? `/shop/${encodeURIComponent(cat)}/${encodeURIComponent(normalized)}`
+        : `/shop/${encodeURIComponent(cat)}`;
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState(window.history.state, '', targetPath + window.location.search);
+      }
+    }
+  };
 
   useEffect(() => {
     if (!isDeals) return;
@@ -338,9 +370,36 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
   const activeDeals = useMemo(() => dealsConfig.filter(d => d.active !== false), [dealsConfig]);
   const selectedDeal = isDeals && sub ? activeDeals.find(d => d.slug === sub || d.id === sub) : null;
 
-  const subInfo = !isDeals && sub
-    ? (getSubcatIndex()[cat + '/' + sub] || (initialSubcategory ? { label: initialSubcategory.name, parent: cat } : null))
+  // Build normalized subcategory list for the current department from either
+  // StoreProvider's SUBCATS/SUBCAT_IDS or SSR's initialCategory.subcategories.
+  const categorySubs = useMemo(() => {
+    if (!meta || isAll || isSpecialFeed) return [];
+    const storeNames = (SUBCATS && SUBCATS[meta.slug]) || [];
+    if (storeNames.length > 0) {
+      return storeNames.map(name => ({
+        id: SUBCAT_IDS[`${meta.slug}/${name}`],
+        name,
+        slug: subSlugify(name),
+      }));
+    }
+    const ssrSubs = Array.isArray(initialCategory?.subcategories) ? initialCategory.subcategories : [];
+    return ssrSubs.map(s => ({
+      id: s.id,
+      name: s.name,
+      slug: s.slug || subSlugify(s.name),
+    }));
+  }, [meta, isAll, isSpecialFeed, initialCategory, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeSubObj = !isDeals && selectedSub
+    ? (categorySubs.find(s => s.slug === selectedSub || subSlugify(s.name) === selectedSub)
+      || (initialSubcategory && (initialSubcategory.slug === selectedSub || subSlugify(initialSubcategory.name) === selectedSub)
+        ? { id: initialSubcategory.id, name: initialSubcategory.name, slug: selectedSub }
+        : null))
     : null;
+
+  const subInfo = activeSubObj
+    ? { label: activeSubObj.name, parent: cat, id: activeSubObj.id, slug: activeSubObj.slug }
+    : (!isDeals && selectedSub ? getSubcatIndex()[cat + '/' + selectedSub] : null);
 
   // All catalog views (All, Category, Subcategory, Deals, New Arrivals,
   // Trending) query the real backend with server-driven pagination so every
@@ -363,34 +422,117 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
       if (selectedDeal.id === 'flash-sales' || selectedDeal.slug === 'flash-sales') {
         PRODUCTS.filter(p => isExpiringWithinDays(p, 3)).forEach(pushIfDiscounted);
       }
+      const catFiltered = feedCategoryId != null ? merged.filter(p => p.categoryId === feedCategoryId) : merged;
       if (merged.length > 0) {
-        base = merged;
+        base = catFiltered;
       } else {
-        source = { on_sale: 1 };
+        source = { on_sale: 1, ...(feedCategoryId != null ? { category_id: feedCategoryId } : {}) };
       }
     } else {
-      source = { on_sale: 1 };
+      source = { on_sale: 1, ...(feedCategoryId != null ? { category_id: feedCategoryId } : {}) };
     }
   } else if (isNew) {
-    source = {};
+    source = feedCategoryId != null ? { category_id: feedCategoryId } : {};
     defaultSort = 'new';
   } else if (isTrending) {
-    source = { bestseller: 1 };
+    source = { bestseller: 1, ...(feedCategoryId != null ? { category_id: feedCategoryId } : {}) };
   } else {
     const resolvedCatId = isAll ? undefined : meta?.id;
-    const resolvedSubId = initialSubcategory?.id ?? (subInfo ? SUBCAT_IDS[`${cat}/${subInfo.label}`] : undefined);
+    const resolvedSubId = activeSubObj?.id ?? (subInfo ? SUBCAT_IDS[`${cat}/${subInfo.label}`] : undefined);
     source = {
       ...(resolvedCatId != null ? { category_id: resolvedCatId } : (!isAll && cat ? { category_slug: cat } : {})),
-      ...(resolvedSubId != null ? { subcategory_id: resolvedSubId } : (!isDeals && sub ? { subcategory_slug: sub } : {})),
+      ...(resolvedSubId != null ? { subcategory_id: resolvedSubId } : (!isDeals && selectedSub ? { subcategory_slug: selectedSub } : {})),
     };
   }
 
   const title = selectedDeal ? selectedDeal.title : subInfo ? subInfo.label : isDeals ? 'Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isAll ? 'All Products' : (meta?.name || 'Shop');
   const eyebrow = selectedDeal ? (selectedDeal.eyebrow || 'Deals & Offers') : subInfo ? ((meta?.name) || 'Category') : isDeals ? 'Limited time' : isNew ? 'Just landed' : isTrending ? 'Best sellers' : meta ? 'Category' : 'Catalog';
 
+  // Breadcrumbs: Home > Category_name > Subcategory_name when a subcategory is
+  // active (clicking Category_name clears the subcategory in place).
+  const breadcrumbs = meta && subInfo
+    ? [
+        { label: 'Home', to: ['home'] },
+        { label: meta.name, onClick: () => selectSub(null) },
+        { label: subInfo.label },
+      ]
+    : [{ label: 'Home', to: ['home'] }, { label: title }];
+
+  // Sidebar category / subcategory navigator:
+  // - On a category page: lets users pick subcategories in place + jump back to All categories
+  // - On All Products / Deals / New / Trending: lets users select any category
+  const topNav = meta && !isAll && !isSpecialFeed ? (
+    <div className="filter-block" style={{ paddingTop: 0, borderTop: 'none' }}>
+      <div className="filter-head">
+        <h5>Subcategories</h5>
+        <button type="button" className="link-btn" onClick={() => go('shop', 'all')}>All categories</button>
+      </div>
+      <div className="shop-cat-list">
+        <button
+          type="button"
+          className={'shop-cat-item' + (!selectedSub ? ' on' : '')}
+          onClick={() => selectSub(null)}
+        >
+          <span>All {meta.name}</span>
+          {meta.count > 0 && <small>{meta.count.toLocaleString()}</small>}
+        </button>
+        {categorySubs.map(s => {
+          const isOn = selectedSub === s.slug || (subInfo && subInfo.label === s.name);
+          return (
+            <button
+              type="button"
+              key={s.slug}
+              className={'shop-cat-item' + (isOn ? ' on' : '')}
+              onClick={() => selectSub(isOn ? null : s.slug)}
+            >
+              <span>{s.name}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : CATEGORIES.length > 0 ? (
+    <div className="filter-block" style={{ paddingTop: 0, borderTop: 'none' }}>
+      <div className="filter-head">
+        <h5>Categories</h5>
+      </div>
+      <div className="shop-cat-list">
+        <button
+          type="button"
+          className={'shop-cat-item' + ((isSpecialFeed ? feedCategoryId == null : isAll) ? ' on' : '')}
+          onClick={() => (isSpecialFeed ? setFeedCategoryId(null) : go('shop', 'all'))}
+        >
+          <span>All categories</span>
+        </button>
+        {CATEGORIES.map(c => {
+          const isOn = isSpecialFeed ? feedCategoryId === c.id : cat === c.slug;
+          return (
+            <button
+              type="button"
+              key={c.slug}
+              className={'shop-cat-item' + (isOn ? ' on' : '')}
+              onClick={() => (isSpecialFeed ? setFeedCategoryId(isOn ? null : c.id) : go('shop', c.slug))}
+            >
+              <span>{c.name}</span>
+              {c.count > 0 && <small>{c.count.toLocaleString()}</small>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <>
-      {meta && !subInfo && <CategoryBanner meta={meta} />}
+      {meta && !isAll && !isSpecialFeed && (
+        <CategoryBanner
+          meta={meta}
+          subs={categorySubs}
+          selectedSub={selectedSub}
+          selectedSubName={subInfo?.label || null}
+          onSelectSub={selectSub}
+        />
+      )}
       {isDeals && activeDeals.length > 0 && (
         <div className="wrap" style={{ paddingTop: 22 }}>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -403,42 +545,113 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
           </div>
         </div>
       )}
-      <ShopShell baseList={base} source={source} defaultSort={defaultSort} title={title} eyebrow={eyebrow} crumbLabel={title} />
+      <ShopShell
+        baseList={base}
+        source={source}
+        defaultSort={defaultSort}
+        title={title}
+        eyebrow={eyebrow}
+        crumbLabel={title}
+        breadcrumbs={breadcrumbs}
+        topNav={topNav}
+      />
     </>
   );
 }
 
-export function CategoryBanner({ meta }) {
+export function CategoryBanner({ meta, subs: propSubs, selectedSub = null, selectedSubName = null, onSelectSub }) {
   const { go } = useStore();
-  const subs = ((SUBCATS && SUBCATS[meta.slug]) || []).slice(0, 8);
+  const subs = Array.isArray(propSubs) && propSubs.length > 0
+    ? propSubs
+    : ((SUBCATS && SUBCATS[meta.slug]) || []).map(name => ({ name, slug: subSlugify(name) }));
+  const customBanner = bannerColorFor(meta.bannerColor);
+  const useAdultDefault = meta.slug === 'adult' && !customBanner;
+  const bannerStyle = customBanner
+    ? { '--ph-b': customBanner.bg, '--ph-a': customBanner.tint[0], '--cat-accent': customBanner.accent }
+    : { '--ph-b': meta.tint?.[1], '--ph-a': meta.tint?.[0] };
+
   return (
     <div className="wrap" style={{ paddingTop: 22 }}>
-      <div className={'cat-banner' + (meta.slug === 'adult' ? ' adult-pink' : '')} style={{ '--ph-b': meta.tint?.[1], '--ph-a': meta.tint?.[0] }}>
+      <div className={'cat-banner' + (useAdultDefault ? ' adult-pink' : '') + (customBanner ? ' custom-tint' : '')} style={bannerStyle}>
         <div>
           <span className="eyebrow">{meta.count.toLocaleString()} products</span>
           <h1 style={{ fontSize: 38 }}>{meta.name}</h1>
-          <div className="sub-chips">
-            {subs.map(s => <button key={s} className="chip" onClick={() => go('shop', meta.slug, subSlugify ? subSlugify(s) : undefined)}>{s}</button>)}
-          </div>
+          {subs.length > 0 && (
+            <div className="sub-chips">
+              <button
+                type="button"
+                className={'chip' + (!selectedSub ? ' on' : '')}
+                onClick={() => (onSelectSub ? onSelectSub(null) : go('shop', meta.slug))}
+              >
+                All {meta.name}
+              </button>
+              {subs.map(s => {
+                const isOn = selectedSub === s.slug || (selectedSubName && selectedSubName === s.name);
+                return (
+                  <button
+                    type="button"
+                    key={s.slug}
+                    className={'chip' + (isOn ? ' on' : '')}
+                    onClick={() => (onSelectSub ? onSelectSub(isOn ? null : s.slug) : go('shop', meta.slug, s.slug))}
+                  >
+                    {s.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
-        <span className="cat-banner-ic"><Icon name={CAT_ICON[meta.slug]} size={64} stroke={1.4} /></span>
+        <span className="cat-banner-ic"><Icon name={meta.icon || CAT_ICON[meta.slug] || 'grid'} size={64} stroke={1.4} /></span>
       </div>
     </div>
   );
 }
 
 export function SearchPage({ q, initialSearch = null }) {
-  const { go, query, searchHistory } = useStore();
+  const { go, query, searchHistory, catalogVersion, loadCatalog } = useStore();
+  void catalogVersion;
   const term = (q ?? query ?? '').trim();
   const clean = term.toLowerCase();
   const isBlank = !clean;
   const popular = ['Smartphones', 'Power bank', 'Headphones', 'Sneakers', 'Watches'];
+  const [selectedCatId, setSelectedCatId] = useState(null);
 
-  const searchSource = useMemo(() => (isBlank ? {} : { q: term }), [isBlank, term]);
+  useEffect(() => { setSelectedCatId(null); }, [clean]);
+  useEffect(() => {
+    if (CATEGORIES.length === 0 && typeof loadCatalog === 'function') {
+      loadCatalog();
+    }
+  }, [loadCatalog]);
+
+  const searchSource = useMemo(() => ({
+    ...(!isBlank ? { q: term } : {}),
+    ...(selectedCatId != null ? { category_id: selectedCatId } : {}),
+  }), [isBlank, term, selectedCatId]);
   const initialPageParams = useMemo(
-    () => (isBlank ? null : { q: term, sort: 'relevance', per_page: 30, page: 1 }),
-    [isBlank, term]
+    () => (isBlank || selectedCatId != null ? null : { q: term, sort: 'relevance', per_page: 30, page: 1 }),
+    [isBlank, term, selectedCatId]
   );
+
+  const searchTopNav = CATEGORIES.length > 0 ? (
+    <div className="filter-block" style={{ paddingTop: 0, borderTop: 'none' }}>
+      <div className="filter-head"><h5>Categories</h5></div>
+      <div className="shop-cat-list">
+        <button type="button" className={'shop-cat-item' + (selectedCatId == null ? ' on' : '')} onClick={() => setSelectedCatId(null)}>
+          <span>All categories</span>
+        </button>
+        {CATEGORIES.map(c => (
+          <button
+            type="button"
+            key={c.slug}
+            className={'shop-cat-item' + (selectedCatId === c.id ? ' on' : '')}
+            onClick={() => setSelectedCatId(selectedCatId === c.id ? null : c.id)}
+          >
+            <span>{c.name}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  ) : null;
 
   // Use server-driven pagination (per_page: 30, summary=1) with optional SSR
   // initialSearch data so direct loads render immediately with zero spinner,
@@ -477,6 +690,7 @@ export function SearchPage({ q, initialSearch = null }) {
       <ShopShell
         key={clean}
         source={searchSource}
+        topNav={searchTopNav}
         initialPageData={initialSearch}
         initialPageParams={initialPageParams}
         preserveBaseOrder={!isBlank}

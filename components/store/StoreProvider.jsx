@@ -5,7 +5,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, us
 import { useRouter, usePathname } from 'next/navigation';
 import { naira, byId, REAL_IMG, slugify, setCategories, setSubcats, setSubcatIds, setProducts, unitPriceOf } from '@/lib/data';
 import { applyStoredVariants } from '@/lib/variantsStore';
-import { CAT_TINTS, mapStorefrontProduct } from '@/lib/productMapper';
+import { CAT_TINTS, bannerColorFor, mapStorefrontProduct } from '@/lib/productMapper';
 import { routeFor, parseRoute } from '@/lib/routes';
 import { getToken, clearTokens, getStoredUser } from '@/lib/auth';
 import { authApi, profileApi, cartApi, cartItemsApi, favoritesApi, categoriesApi, productsApi, addressesApi, walletApi, referralsApi, publicSettingsApi, analyticsApi, savedCardsApi, myMicrostoreApi, myCelebrityStoreApi } from '@/lib/api/endpoints';
@@ -415,12 +415,16 @@ export function StoreProvider({ children, mode = 'storefront' }) {
     const catsById = {};
     const mappedCats = catList.map((c, i) => {
       const slug = c.slug || slugify(c.name) || `category-${c.id}`;
+      const customBanner = bannerColorFor(c.banner_color);
       const mapped = {
         id: c.id,
         slug,
         name: c.name,
+        icon: c.icon || null,
+        bannerColor: c.banner_color || null,
         count: c.products_count ?? c.product_count ?? c.count ?? 0,
-        tint: CAT_TINTS[i % CAT_TINTS.length],
+        tint: customBanner ? customBanner.tint : CAT_TINTS[i % CAT_TINTS.length],
+        bannerAccent: customBanner?.accent || null,
       };
       catsById[c.id] = mapped;
       return mapped;

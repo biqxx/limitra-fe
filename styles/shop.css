@@ -30,6 +30,15 @@
 .filter-block { padding: 18px 0; border-top: 1px solid var(--border); }
 .filter-block:first-child { border-top: none; padding-top: 14px; }
 .filter-block h5 { font-family: var(--font-display); font-weight: 700; font-size: 14.5px; margin-bottom: 14px; }
+.filter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.filter-head h5 { margin-bottom: 0; }
+.shop-cat-list { display: flex; flex-direction: column; gap: 2px; max-height: 290px; overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
+.shop-cat-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 10px; border-radius: var(--r-sm); font-family: var(--font-display); font-weight: 600; font-size: 13.5px; color: var(--text-muted); text-align: left; transition: background .14s, color .14s; }
+.shop-cat-item:hover { background: var(--surface-2); color: var(--text); }
+.shop-cat-item.on { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.shop-cat-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop-cat-item small { font-size: 11.5px; color: var(--text-faint); flex: none; }
+.shop-cat-item.on small { color: var(--primary); }
 .check { display: flex; align-items: center; gap: 11px; padding: 7px 0; font-family: var(--font-display); font-weight: 600; font-size: 14px; color: var(--text-muted); cursor: pointer; user-select: none; }
 .check:hover { color: var(--text); }
 .check input { position: absolute; opacity: 0; width: 0; height: 0; }
@@ -72,6 +81,19 @@
 .sub-chips { display: flex; gap: 10px; flex-wrap: wrap; }
 .cat-banner-ic { width: 130px; height: 130px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); display: grid; place-items: center; color: var(--primary); flex: none; box-shadow: var(--shadow-sm); }
 .search-empty { padding-top: 20px; }
+
+/* Custom light category banner tint (set from Admin → Categories) */
+.cat-banner.custom-tint {
+  background: linear-gradient(120deg, var(--ph-b) 0%, color-mix(in srgb, var(--ph-a) 45%, transparent) 55%, transparent 100%), var(--surface);
+  border-color: color-mix(in srgb, var(--cat-accent, var(--primary)) 22%, var(--border));
+}
+[data-theme="dark"] .cat-banner.custom-tint {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--cat-accent, var(--primary)) 22%, var(--surface)) 0%, color-mix(in srgb, var(--cat-accent, var(--primary)) 8%, var(--surface)) 55%, var(--surface) 100%);
+}
+.cat-banner.custom-tint .eyebrow { color: var(--cat-accent, var(--accent)); }
+.cat-banner.custom-tint .cat-banner-ic { color: var(--cat-accent, var(--primary)); border-color: color-mix(in srgb, var(--cat-accent, var(--primary)) 25%, var(--border)); }
+.cat-banner.custom-tint .chip:hover { border-color: var(--cat-accent, var(--primary)); color: var(--cat-accent, var(--primary)); }
+.cat-banner.custom-tint .chip.on { background: var(--cat-accent, var(--primary)); border-color: var(--cat-accent, var(--primary)); color: #fff; }
 
 /* Adult Toys — red-dominant treatment (brand-consistent layout) */
 .cat-banner.adult-pink { background: linear-gradient(120deg, color-mix(in srgb, #E5241F 22%, var(--surface)) 0%, color-mix(in srgb, #B01818 10%, var(--surface)) 45%, var(--surface) 100%); border-color: color-mix(in srgb, #E5241F 30%, var(--border)); }

@@ -174,6 +174,15 @@
 .cat-options span { display: flex; flex-direction: column; gap: 2px; }
 .cat-options b { font: 700 13px var(--font-display); }
 .cat-options small { color: var(--text-muted); font-size: 12px; }
+.cat-banner-preview { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: var(--r-md); border: 1px solid var(--border); margin-bottom: 10px; }
+.cat-banner-preview small { display: block; font-family: var(--font-display); font-weight: 700; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.cat-banner-preview b { font-family: var(--font-display); font-weight: 700; font-size: 16px; color: var(--text); }
+.cat-banner-preview-ic { width: 38px; height: 38px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); display: grid; place-items: center; flex: none; }
+.cat-color-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.cat-color-opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); border: 1.5px solid var(--border); background: var(--surface); font-family: var(--font-display); font-weight: 600; font-size: 12.5px; color: var(--text-muted); text-align: left; cursor: pointer; transition: border-color .14s, background .14s, color .14s; }
+.cat-color-opt:hover { border-color: var(--border-2); color: var(--text); }
+.cat-color-opt.on { border-color: var(--primary); background: var(--primary-soft); color: var(--text); }
+.cat-color-dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid; flex: none; }
 
 @media (max-width: 850px) {
   .cat-kpis { grid-template-columns: repeat(2, 1fr); }
