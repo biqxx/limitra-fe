@@ -1015,7 +1015,19 @@ function AccountWallet() {
   const { walletBalance, loadWallet, toast } = useStore();
   const [txs, setTxs] = useState([]);
   const [amount, setAmount] = useState('5000');
+  const [depositMethod, setDepositMethod] = useState('card');
   const [busy, setBusy] = useState(false);
+  const depositIdemRef = useRef({ signature: '', key: '' });
+  const depositKeyFor = (val, method) => {
+    const signature = `${val}:${method}`;
+    if (depositIdemRef.current.signature !== signature || !depositIdemRef.current.key) {
+      const key = (typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `dep-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      depositIdemRef.current = { signature, key };
+    }
+    return depositIdemRef.current.key;
+  };
 
   const load = async () => {
     try {
@@ -1064,14 +1076,20 @@ function AccountWallet() {
       const callbackUrl = typeof window !== 'undefined'
         ? `${window.location.origin}/payment/callback?kind=deposit`
         : 'https://limitra.com.ng/payment/callback?kind=deposit';
-      const res = await walletApi.initializeDeposit({
-        amount: val,
-        method: 'card',
-        callback_url: callbackUrl,
+      const idemKey = depositKeyFor(val, depositMethod);
+      const res = await apiFetch('/wallet/deposits/initialize', {
+        method: 'POST',
+        body: {
+          amount: val,
+          method: depositMethod,
+          callback_url: callbackUrl,
+        },
+        headers: { 'Idempotency-Key': idemKey },
       });
       const dep = res?.deposit || res;
       const url = dep?.authorization_url || dep?.url;
       const ref = dep?.reference;
+      depositIdemRef.current = { signature: '', key: '' };
       if (url) {
         const parsed = new URL(url);
         if (parsed.protocol !== 'https:') throw new Error('Invalid payment gateway URL.');
@@ -1082,6 +1100,9 @@ function AccountWallet() {
       toast('Deposit initialized');
       await load();
     } catch (err) {
+      if (err?.status >= 400 && err?.status < 500) {
+        depositIdemRef.current = { signature: '', key: '' };
+      }
       toast(messageFrom(err));
     } finally {
       setBusy(false);
@@ -1092,8 +1113,18 @@ function AccountWallet() {
     <>
       <h1 style={{ fontSize: 26, marginBottom: 6 }}>Wallet &amp; Deposits</h1>
       <p className="muted" style={{ marginBottom: 18 }}>Balance: <b style={{ color: 'var(--text)' }}>{naira(walletBalance)}</b></p>
-      <form className="acct-panel row" style={{ gap: 10, maxWidth: 460, marginBottom: 20, alignItems: 'flex-end' }} onSubmit={deposit}>
-        <Field label="Top-up amount (NGN)" type="number" min="0" value={amount} onChange={setAmount} />
+      <form className="acct-panel row" style={{ gap: 10, maxWidth: 560, marginBottom: 20, alignItems: 'flex-end', flexWrap: 'wrap' }} onSubmit={deposit}>
+        <Field label="Top-up amount (NGN)" type="number" min="100" value={amount} onChange={setAmount} />
+        <div className="field" style={{ minWidth: 150 }}>
+          <label>Method</label>
+          <div className="sort-wrap" style={{ height: 49, borderRadius: 'var(--r-sm)', width: '100%' }}>
+            <select className="sort-sel" style={{ width: '100%' }} value={depositMethod} onChange={e => setDepositMethod(e.target.value)}>
+              <option value="card">Card</option>
+              <option value="bank_transfer">Bank transfer</option>
+            </select>
+            <Icon name="chevdown" size={15} className="muted sort-chev" />
+          </div>
+        </div>
         <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Processing…' : 'Deposit'}</button>
       </form>
       <div className="acct-panel">

@@ -15,13 +15,13 @@ const FAILED_STATUSES = new Set(['failed', 'cancelled', 'canceled', 'abandoned',
 
 function PaymentCallbackContent() {
   const searchParams = useSearchParams();
-  const { loadWallet, refreshCart, trackEvent } = useStore();
+  const { loadWallet, refreshCart, trackEvent, isAuthenticated, authLoading } = useStore();
   const ref = searchParams.get('reference') || searchParams.get('trxref') || searchParams.get('transaction_id') || searchParams.get('tx_ref') || '';
   const kindParam = searchParams.get('kind');
   const orderId = searchParams.get('order_id');
   const isDeposit = kindParam === 'deposit' || ref.startsWith('WLT-DEP-');
 
-  const [state, setState] = useState('loading'); // loading | success | failed | pending
+  const [state, setState] = useState('loading'); // loading | success | failed | pending | auth_required
   const [details, setDetails] = useState(null);
   const [error, setError] = useState('');
   const [checkCount, setCheckCount] = useState(0);
@@ -30,6 +30,19 @@ function PaymentCallbackContent() {
     if (!ref) {
       setState('failed');
       setError('No payment reference was provided.');
+      return;
+    }
+
+    if (authLoading) {
+      return;
+    }
+
+    if (!isAuthenticated) {
+      try {
+        sessionStorage.setItem('limitra.auth.returnUrl', window.location.pathname + window.location.search);
+      } catch {}
+      setError('');
+      setState('auth_required');
       return;
     }
 
@@ -77,15 +90,23 @@ function PaymentCallbackContent() {
         }
       } catch (err) {
         if (cancelled) return;
+        if (err?.status === 401) {
+          try {
+            sessionStorage.setItem('limitra.auth.returnUrl', window.location.pathname + window.location.search);
+          } catch {}
+          setError('');
+          setState('auth_required');
+          return;
+        }
         setError(messageFrom(err));
         setState('failed');
       }
     })();
 
     return () => { cancelled = true; };
-  }, [ref, isDeposit, orderId, loadWallet, refreshCart, trackEvent, checkCount]);
+  }, [ref, isDeposit, orderId, loadWallet, refreshCart, trackEvent, checkCount, isAuthenticated, authLoading]);
 
-  usePaymentSocket(Boolean(ref) && (state === 'loading' || state === 'pending'), (payload) => {
+  usePaymentSocket(Boolean(isAuthenticated && !authLoading && ref && (state === 'loading' || state === 'pending')), (payload) => {
     if (!payload?.reference || payload.reference === ref) {
       setCheckCount((c) => c + 1);
     }
@@ -98,26 +119,30 @@ function PaymentCallbackContent() {
     return () => clearTimeout(timer);
   }, [state, checkCount]);
 
-  const iconName = state === 'success' ? 'check' : state === 'loading' || state === 'pending' ? 'clock' : 'info';
+  const iconName = state === 'success' ? 'check' : state === 'auth_required' ? 'lock' : state === 'loading' || state === 'pending' ? 'clock' : 'info';
   const title =
     state === 'loading'
       ? 'Confirming your payment…'
-      : state === 'success'
-        ? (isDeposit ? 'Wallet deposit successful' : 'Payment successful')
-        : state === 'pending'
-          ? 'Payment is still processing'
-          : (isDeposit ? 'Wallet deposit failed' : 'Payment failed');
+      : state === 'auth_required'
+        ? 'Sign in to view your payment confirmation'
+        : state === 'success'
+          ? (isDeposit ? 'Wallet deposit successful' : 'Payment successful')
+          : state === 'pending'
+            ? 'Payment is still processing'
+            : (isDeposit ? 'Wallet deposit failed' : 'Payment failed');
 
   const subtitle =
     state === 'loading'
       ? 'Please wait while we verify your transaction with Paystack.'
-      : error
-        ? error
-        : state === 'success'
-          ? (isDeposit ? 'Your wallet has been credited and is ready to use at checkout.' : 'Your order payment has been confirmed.')
-          : state === 'pending'
-            ? 'Waiting for payment confirmation — bank transfers can take a few minutes. This page updates automatically once confirmed.'
-            : 'We could not confirm a successful payment for this transaction.';
+      : state === 'auth_required'
+        ? 'Your session expired while completing payment. Your payment is still processed automatically — sign in to check its status.'
+        : error
+          ? error
+          : state === 'success'
+            ? (isDeposit ? 'Your wallet has been credited and is ready to use at checkout.' : 'Your order payment has been confirmed.')
+            : state === 'pending'
+              ? 'Waiting for payment confirmation — bank transfers can take a few minutes. This page updates automatically once confirmed.'
+              : 'We could not confirm a successful payment for this transaction.';
 
   return (
     <div className="page page-fade">
@@ -153,17 +178,23 @@ function PaymentCallbackContent() {
           )}
 
           <div className="row" style={{ gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-            {state === 'pending' && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setCheckCount((c) => c + 1)}>
-                Check status again
-              </button>
-            )}
-            {isDeposit ? (
-              <Link href="/account/wallet" className="btn btn-primary btn-sm">Go to Wallet</Link>
+            {state === 'auth_required' ? (
+              <Link href="/auth/signin" className="btn btn-primary btn-sm">Sign in</Link>
             ) : (
-              <Link href="/account/orders" className="btn btn-primary btn-sm">
-                {state === 'failed' ? 'View Orders & Retry Payment' : 'View Orders'}
-              </Link>
+              <>
+                {state === 'pending' && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setCheckCount((c) => c + 1)}>
+                    Check status again
+                  </button>
+                )}
+                {isDeposit ? (
+                  <Link href="/account/wallet" className="btn btn-primary btn-sm">Go to Wallet</Link>
+                ) : (
+                  <Link href="/account/orders" className="btn btn-primary btn-sm">
+                    {state === 'failed' ? 'View Orders & Retry Payment' : 'View Orders'}
+                  </Link>
+                )}
+              </>
             )}
             <Link href="/" className="btn btn-ghost btn-sm">Back to Store</Link>
           </div>
