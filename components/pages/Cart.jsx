@@ -7,7 +7,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Modal, AddressForm, Field } from '@/components/forms/Shared';
 import { Thumb, REAL_IMG, QtyStepper, Breadcrumbs, EmptyState, Skel } from '@/components/ui/Shared';
 import { naira, byId, unitPriceOf } from '@/lib/data';
-import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi } from '@/lib/api/endpoints';
+import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi, gigApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
 import { storeSourcesForCart, storeAttributionSession } from '@/lib/storeAttribution';
@@ -307,10 +307,28 @@ export function CheckoutPage() {
   const makeIdemKey = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
   const [idemKey, setIdemKey] = useState(makeIdemKey);
   const [useCredit, setUseCredit] = useCreditToggle();
-  const primaryAddr = addresses.find(a => a.is_default) || addresses[0];
+  const homeAddresses = addresses.filter(a => a.label !== 'GIG Pickup');
+  const displayAddresses = homeAddresses.length > 0 ? homeAddresses : addresses;
+  const primaryAddr = displayAddresses.find(a => a.is_default) || displayAddresses[0];
+  const [deliveryMode, setDeliveryMode] = useState('home'); // 'home' | 'pickup'
   const [selAddr, setSelAddr] = useState(primaryAddr ? primaryAddr.id : null);
   const [email, setEmail] = useState(user?.email || '');
   useEffect(() => { if (user?.email) setEmail(e => e || user.email); }, [user]);
+  const [pickupStations, setPickupStations] = useState([]);
+  const [pickupStationsLoading, setPickupStationsLoading] = useState(false);
+  const [pickupStationsError, setPickupStationsError] = useState('');
+  const [pickupStationId, setPickupStationId] = useState('');
+  const [pickupCentres, setPickupCentres] = useState([]);
+  const [pickupCentresLoading, setPickupCentresLoading] = useState(false);
+  const [pickupCentresError, setPickupCentresError] = useState('');
+  const [pickupCentreId, setPickupCentreId] = useState('');
+  const [pickupCentreQuery, setPickupCentreQuery] = useState('');
+  const [pickupRecipientName, setPickupRecipientName] = useState(user?.name || primaryAddr?.recipient_name || '');
+  const [pickupRecipientPhone, setPickupRecipientPhone] = useState(user?.phone || primaryAddr?.phone || '');
+  useEffect(() => {
+    if (user?.name || primaryAddr?.recipient_name) setPickupRecipientName(v => v || user?.name || primaryAddr?.recipient_name || '');
+    if (user?.phone || primaryAddr?.phone) setPickupRecipientPhone(v => v || user?.phone || primaryAddr?.phone || '');
+  }, [user?.name, user?.phone, primaryAddr?.recipient_name, primaryAddr?.phone]);
   const [method, setMethod] = useState(null);
   const [deliveryRetry, setDeliveryRetry] = useState(0);
   const [deliveryOptions, setDeliveryOptions] = useState([]);
@@ -328,53 +346,120 @@ export function CheckoutPage() {
   const [errs, setErrs] = useState({});
 
   const activeAddr = addresses.find(a => a.id === selAddr);
+  const selectedPickupStation = pickupStations.find(s => String(s.id) === String(pickupStationId));
+  const selectedPickupCentre = pickupCentres.find(c => String(c.id) === String(pickupCentreId));
+  const filteredPickupCentres = pickupCentreQuery.trim()
+    ? pickupCentres.filter(c => `${c.name} ${c.address || ''}`.toLowerCase().includes(pickupCentreQuery.trim().toLowerCase()))
+    : pickupCentres;
   const selectedOption = deliveryOptions.find(o => o.value === method && !o.disabled);
-  const isGigPickup = selectedOption?.carrier === 'gig' && selectedOption.pickupType === 1;
+  const isGigPickup = deliveryMode === 'pickup' || (selectedOption?.carrier === 'gig' && selectedOption.pickupType === 1);
   const isPickupMode = isGigPickup || !!selectedOption?.isPickup;
-  const needsPickupLocation = isPickupMode && !isGigPickup;
+  const needsPickupLocation = deliveryMode === 'home' && isPickupMode && !isGigPickup;
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [step]);
 
-  // addresses loads asynchronously, after selAddr's initial (synchronous,
-  // one-time) useState default is already locked in — on a fresh page load
-  // that default sees an empty addresses list and permanently settles on
-  // null unless re-synced here once the real list arrives (or the
-  // previously-selected address is later removed).
   useEffect(() => {
-    if (addresses.length === 0) return;
-    if (selAddr != null && addresses.some(a => a.id === selAddr)) return;
-    const fallback = addresses.find(a => a.is_default) || addresses[0];
+    if (displayAddresses.length === 0) return;
+    if (selAddr != null && displayAddresses.some(a => a.id === selAddr)) return;
+    const fallback = displayAddresses.find(a => a.is_default) || displayAddresses[0];
     if (fallback) setSelAddr(fallback.id);
   }, [addresses, selAddr]);
 
-  // Real delivery options/fees for this cart+address — see deliveryApi.options
-  // (lib/api/endpoints.js). Refetched on address change since fee/availability
-  // plausibly vary by destination; response field names are undocumented, so
-  // every field is read defensively under several plausible names. Waits for
-  // selAddr too — firing with cart_id alone (no address_id/state/city) 422s.
+  // Load GIG stations once when customer switches to Pickup mode
   useEffect(() => {
-    if (!cartId || !selAddr) return;
+    if (deliveryMode !== 'pickup' || pickupStations.length > 0) return;
+    let cancelled = false;
+    setPickupStationsLoading(true);
+    setPickupStationsError('');
+    gigApi.stations()
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : (res?.data || []);
+        const valid = list.filter(s => s?.id != null && s?.name);
+        setPickupStations(valid);
+        setPickupStationId(prev => prev || (activeAddr?.gig_station_id ? String(activeAddr.gig_station_id) : ''));
+      })
+      .catch((e) => {
+        if (!cancelled) setPickupStationsError(messageFrom(e, 'Unable to load GIG Logistics stations.'));
+      })
+      .finally(() => {
+        if (!cancelled) setPickupStationsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [deliveryMode, pickupStations.length, activeAddr?.gig_station_id]);
+
+  // Load GIG service centres whenever the selected pickup station changes
+  useEffect(() => {
+    if (deliveryMode !== 'pickup' || !pickupStationId) {
+      setPickupCentres([]);
+      setPickupCentreId('');
+      setPickupCentresError('');
+      return;
+    }
+    let cancelled = false;
+    setPickupCentresLoading(true);
+    setPickupCentresError('');
+    gigApi.serviceCentres(pickupStationId)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : (res?.data || []);
+        const valid = list.filter(c => c?.id != null && c?.name);
+        setPickupCentres(valid);
+        setPickupCentreId(prev => (prev && valid.some(c => String(c.id) === String(prev))) ? prev : '');
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setPickupCentres([]);
+          setPickupCentresError(messageFrom(e, 'Unable to load GIG Logistics service centres.'));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPickupCentresLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [deliveryMode, pickupStationId]);
+
+  // Fetch live delivery fees for either Home Delivery (selected address) or GIG Service Centre Pickup
+  useEffect(() => {
+    if (!cartId) return;
+    if (deliveryMode === 'home' && !selAddr) return;
+    if (deliveryMode === 'pickup' && (!pickupStationId || !pickupCentreId)) {
+      setDeliveryOptions([]);
+      setMethod(null);
+      setDeliveryError('');
+      setDeliveryLoading(false);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setDeliveryLoading(true);
       setDeliveryOptions([]);
       setDeliveryError('');
       try {
-        const res = await deliveryApi.options({
-          cart_id: cartId,
-          address_id: selAddr || undefined,
-          country: activeAddr?.country || 'NG',
-          state: activeAddr?.state || undefined,
-          city: activeAddr?.city || undefined,
-          redstar_city_code: activeAddr?.redstar_city_code || undefined,
-          redstar_town_id: activeAddr?.redstar_town_id || undefined,
-        });
+        const params = deliveryMode === 'pickup'
+          ? {
+              cart_id: cartId,
+              pickup_type: 1,
+              gig_station_id: Number(pickupStationId),
+              gig_service_centre_id: Number(pickupCentreId),
+              country: 'NG',
+              state: selectedPickupStation?.state_name || selectedPickupStation?.name || undefined,
+              city: selectedPickupCentre?.name || undefined,
+            }
+          : {
+              cart_id: cartId,
+              address_id: selAddr || undefined,
+              pickup_type: 0,
+              country: activeAddr?.country || 'NG',
+              state: activeAddr?.state || undefined,
+              city: activeAddr?.city || undefined,
+              redstar_city_code: activeAddr?.redstar_city_code || undefined,
+              redstar_town_id: activeAddr?.redstar_town_id || undefined,
+            };
+        const res = await deliveryApi.options(params);
         let list = Array.isArray(res) ? res
           : (res?.data ?? res?.options ?? res?.items ?? res?.delivery_options ?? res?.methods ?? res?.results ?? res?.list ?? []);
         if (!Array.isArray(list)) list = [];
-        // Zone-based response shapes ([{ zone, methods: [...] }, ...] or a
-        // single { zone, methods: [...] }) nest the actual methods one level
-        // deeper — flatten those into a plain list of methods.
         if (list.length && list.every(x => Array.isArray(x?.methods))) list = list.flatMap(z => z.methods);
         const normalized = list.map(o => {
           const code = String(o.code ?? o.method ?? o.slug ?? o.key ?? o.id ?? o.name ?? '');
@@ -391,10 +476,6 @@ export function CheckoutPage() {
             sub: o.description ?? o.eta ?? o.duration ?? o.delivery_time ?? '',
             fee: Number(o.fee ?? o.price ?? o.amount ?? o.cost ?? 0),
             disabled: o.available === false || o.is_available === false || !!o.disabled,
-            // No field in the undocumented response explicitly flags a pickup-type
-            // method — inferred from its own type/flag fields or, failing that,
-            // its label text, since "pickup" methods need a location picked from
-            // GET /pickup-locations rather than just being delivered.
             isPickup: o.carrier === 'gig' && pickupType != null ? pickupType === 1
               : !!(o.type === 'pickup' || o.requires_pickup_location || o.is_pickup || /pickup|collect/i.test(label)),
           };
@@ -417,7 +498,7 @@ export function CheckoutPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [cartId, selAddr, activeAddr?.country, activeAddr?.state, activeAddr?.city, activeAddr?.gig_station_id, activeAddr?.gig_service_centre_id, activeAddr?.latitude, activeAddr?.longitude, activeAddr?.redstar_city_code, activeAddr?.redstar_town_id, deliveryRetry]);
+  }, [cartId, deliveryMode, selAddr, activeAddr?.country, activeAddr?.state, activeAddr?.city, activeAddr?.gig_station_id, activeAddr?.gig_service_centre_id, activeAddr?.latitude, activeAddr?.longitude, activeAddr?.redstar_city_code, activeAddr?.redstar_town_id, pickupStationId, pickupCentreId, selectedPickupStation?.state_name, selectedPickupStation?.name, selectedPickupCentre?.name, deliveryRetry]);
 
   useEffect(() => {
     if (!needsPickupLocation) return;
@@ -505,10 +586,17 @@ export function CheckoutPage() {
 
   const validateShip = () => {
     const e = {};
-    if (!activeAddr) e.addr = 'Select or add a delivery address';
+    if (deliveryMode === 'pickup') {
+      if (!pickupRecipientName.trim()) e.pickupName = 'Enter the recipient name';
+      if (!pickupRecipientPhone.trim()) e.pickupPhone = 'Enter a phone number for pickup notifications';
+      if (!pickupStationId) e.pickupStation = 'Select a state / GIG station';
+      if (!pickupCentreId) e.pickupCentre = 'Select a GIG service centre';
+    } else {
+      if (!activeAddr) e.addr = 'Select or add a delivery address';
+      if (needsPickupLocation && !selectedPickup) e.pickup = 'Select a pickup location';
+    }
     if (!/^\S+@\S+\.\S+$/.test(email)) e.email = 'Enter a valid email';
     if (deliveryLoading || !selectedOption) e.method = 'Select an available delivery method';
-    if (needsPickupLocation && !selectedPickup) e.pickup = 'Select a pickup location';
     setErrs(e); return Object.keys(e).length === 0;
   };
 
@@ -564,16 +652,31 @@ export function CheckoutPage() {
     setPlaceError('');
     const apiMethod = PAYMENT_METHOD_API[payMethod];
     try {
-      const quote = await checkoutApi.quote({
-        cart_id: cartId,
-        address_id: selAddr,
-        delivery_method: selectedOption.code,
-        pickup_type: selectedOption?.carrier === 'gig' ? selectedOption.pickupType : undefined,
-        pickup_location_id: needsPickupLocation ? selectedPickup || undefined : undefined,
-        payment_method: apiMethod,
-        promotion_code: promo?.code || undefined,
-        use_wallet_credit: useCredit || undefined,
-      });
+      const quotePayload = deliveryMode === 'pickup'
+        ? {
+            cart_id: cartId,
+            address_id: selAddr || undefined,
+            delivery_method: selectedOption.code,
+            pickup_type: 1,
+            gig_station_id: Number(pickupStationId),
+            gig_service_centre_id: Number(pickupCentreId),
+            recipient_name: pickupRecipientName.trim(),
+            recipient_phone: pickupRecipientPhone.trim(),
+            payment_method: apiMethod,
+            promotion_code: promo?.code || undefined,
+            use_wallet_credit: useCredit || undefined,
+          }
+        : {
+            cart_id: cartId,
+            address_id: selAddr,
+            delivery_method: selectedOption.code,
+            pickup_type: selectedOption?.carrier === 'gig' ? 0 : undefined,
+            pickup_location_id: needsPickupLocation ? selectedPickup || undefined : undefined,
+            payment_method: apiMethod,
+            promotion_code: promo?.code || undefined,
+            use_wallet_credit: useCredit || undefined,
+          };
+      const quote = await checkoutApi.quote(quotePayload);
       const quoteId = quote?.quote_id ?? quote?.id ?? quote?.data?.quote_id ?? quote?.data?.id;
       const order = await ordersApi.create({
         quote_id: quoteId,
@@ -615,51 +718,140 @@ export function CheckoutPage() {
         <div className="checkout-main">
           {step === 0 && (
             <div className="co-card card">
-              <div className="row between" style={{ marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-                <h3 className="co-h" style={{ marginBottom: 0 }}>Delivery address</h3>
-                <button className="btn btn-ghost btn-sm" onClick={() => setAddrModal(true)}><Icon name="plus" size={15} /> Add new address</button>
+              <h3 className="co-h">How would you like to receive your order?</h3>
+              <div className="co-mode-grid">
+                <label className={'radio-card' + (deliveryMode === 'home' ? ' on' : '')}>
+                  <input type="radio" name="dmode" checked={deliveryMode === 'home'} onChange={() => { setDeliveryMode('home'); setErrs({}); }} />
+                  <span className="rc-radio" />
+                  <span className="rc-ic"><Icon name="truck" size={19} /></span>
+                  <div className="rc-body"><b>Home delivery</b><small>Delivered to your doorstep</small></div>
+                </label>
+                <label className={'radio-card' + (deliveryMode === 'pickup' ? ' on' : '')}>
+                  <input type="radio" name="dmode" checked={deliveryMode === 'pickup'} onChange={() => { setDeliveryMode('pickup'); setErrs({}); }} />
+                  <span className="rc-radio" />
+                  <span className="rc-ic"><Icon name="store" size={19} /></span>
+                  <div className="rc-body"><b>Pickup at GIG centre</b><small>Choose a GIG service station near you</small></div>
+                </label>
               </div>
-              {errs.addr && <span className="err-msg" style={{ marginBottom: 10, display: 'block' }}>{errs.addr}</span>}
-              {addresses.length === 0 ? (
-                <button className="addr-add" onClick={() => setAddrModal(true)} style={{ width: '100%', minHeight: 120 }}><Icon name="plus" size={24} /><span>Add a delivery address</span></button>
+
+              {deliveryMode === 'home' ? (
+                <>
+                  <div className="row between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+                    <h4 className="co-sub" style={{ margin: 0 }}>Delivery address</h4>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setAddrModal(true)}><Icon name="plus" size={15} /> Add new address</button>
+                  </div>
+                  {errs.addr && <span className="err-msg" style={{ marginBottom: 10, display: 'block' }}>{errs.addr}</span>}
+                  {displayAddresses.length === 0 ? (
+                    <button className="addr-add" onClick={() => setAddrModal(true)} style={{ width: '100%', minHeight: 120 }}><Icon name="plus" size={24} /><span>Add a delivery address</span></button>
+                  ) : (
+                    <div className="addr-select">
+                      {displayAddresses.map(a => (
+                        <label key={a.id} className={'addr-pick' + (selAddr === a.id ? ' on' : '')}>
+                          <input type="radio" name="addr" checked={selAddr === a.id} onChange={() => setSelAddr(a.id)} />
+                          <span className="rc-radio" />
+                          <div className="ap-body">
+                            <div className="row" style={{ gap: 8 }}><b>{a.recipient_name || (a.type === 'billing' ? 'Billing address' : 'Delivery address')}</b>{a.is_default && <span className="badge badge-soft" style={{ fontSize: 10 }}>Default</span>}</div>
+                            {a.phone && <p className="muted" style={{ fontSize: 12.5 }}>{a.phone}</p>}
+                            <p className="muted">{[a.line1 ?? a.address_line_1, a.line2 ?? a.address_line_2].filter(Boolean).join(', ')}, {a.city}{a.state ? ', ' + a.state : ''}</p>
+                            {a.landmark && <p className="muted" style={{ fontSize: 12.5 }}>Near {a.landmark}</p>}
+                          </div>
+                          <button type="button" className="ap-edit" onClick={(e) => { e.preventDefault(); setSelAddr(a.id); setAddrModal('edit-' + a.id); }} title="Edit"><Icon name="edit" size={15} /></button>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </>
               ) : (
-                <div className="addr-select">
-                  {addresses.map(a => (
-                    <label key={a.id} className={'addr-pick' + (selAddr === a.id ? ' on' : '')}>
-                      <input type="radio" name="addr" checked={selAddr === a.id} onChange={() => setSelAddr(a.id)} />
-                      <span className="rc-radio" />
-                      <div className="ap-body">
-                        <div className="row" style={{ gap: 8 }}><b>{a.recipient_name || (a.type === 'billing' ? 'Billing address' : 'Delivery address')}</b>{a.is_default && <span className="badge badge-soft" style={{ fontSize: 10 }}>Default</span>}</div>
-                        {a.phone && <p className="muted" style={{ fontSize: 12.5 }}>{a.phone}</p>}
-                        <p className="muted">{[a.line1 ?? a.address_line_1, a.line2 ?? a.address_line_2].filter(Boolean).join(', ')}, {a.city}{a.state ? ', ' + a.state : ''}</p>
-                        {a.landmark && <p className="muted" style={{ fontSize: 12.5 }}>Near {a.landmark}</p>}
-                      </div>
-                      <button type="button" className="ap-edit" onClick={(e) => { e.preventDefault(); setSelAddr(a.id); setAddrModal('edit-' + a.id); }} title="Edit"><Icon name="edit" size={15} /></button>
-                    </label>
-                  ))}
+                <div style={{ marginTop: 4 }}>
+                  <h4 className="co-sub" style={{ marginTop: 0 }}>Pickup details</h4>
+                  <div className="form-grid" style={{ marginBottom: 14 }}>
+                    <Field label="Recipient name" half value={pickupRecipientName} onChange={setPickupRecipientName} err={errs.pickupName} placeholder="Full name for pickup" />
+                    <Field label="Phone number" half type="tel" value={pickupRecipientPhone} onChange={setPickupRecipientPhone} err={errs.pickupPhone} placeholder="0800 000 0000" />
+                  </div>
+
+                  <div className="field" style={{ marginBottom: 12 }}>
+                    <label>State / GIG Logistics station</label>
+                    <div className={'sort-wrap' + (errs.pickupStation ? ' err' : '')} style={{ height: 49, borderRadius: 'var(--r-sm)', width: '100%' }}>
+                      <select
+                        className="sort-sel"
+                        style={{ width: '100%' }}
+                        value={pickupStationId}
+                        disabled={pickupStationsLoading}
+                        onChange={(e) => { setPickupStationId(e.target.value); setPickupCentreId(''); setPickupCentreQuery(''); }}
+                      >
+                        <option value="">{pickupStationsLoading ? 'Loading stations…' : 'Select state / GIG station'}</option>
+                        {pickupStations.map(s => (
+                          <option key={s.id} value={String(s.id)}>{s.name}{s.state_name ? ` (${s.state_name})` : ''}</option>
+                        ))}
+                      </select>
+                      <Icon name="chevdown" size={15} className="muted sort-chev" />
+                    </div>
+                    {errs.pickupStation && <span className="err-msg">{errs.pickupStation}</span>}
+                    {pickupStationsError && <span className="err-msg">{pickupStationsError}</span>}
+                  </div>
+
+                  {pickupStationId && (
+                    <div style={{ marginTop: 12 }}>
+                      <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Select GIG service centre</label>
+                      {errs.pickupCentre && <span className="err-msg" style={{ marginBottom: 8, display: 'block' }}>{errs.pickupCentre}</span>}
+                      {pickupCentresLoading ? (
+                        <RadioCardSkeleton count={3} />
+                      ) : pickupCentresError ? (
+                        <div className="co-note" style={{ color: 'var(--danger)' }}><Icon name="info" size={17} />{pickupCentresError}</div>
+                      ) : pickupCentres.length === 0 ? (
+                        <p className="muted">No GIG service centres available for this station. Try Home delivery instead.</p>
+                      ) : (
+                        <>
+                          {pickupCentres.length > 5 && (
+                            <input
+                              className="input"
+                              type="search"
+                              value={pickupCentreQuery}
+                              onChange={(e) => setPickupCentreQuery(e.target.value)}
+                              placeholder={`Search ${pickupCentres.length} centres by area or street…`}
+                            />
+                          )}
+                          <div className="radio-cards pickup-centre-list">
+                            {filteredPickupCentres.map(c => (
+                              <label key={c.id} className={'radio-card' + (String(pickupCentreId) === String(c.id) ? ' on' : '')}>
+                                <input type="radio" name="gig-centre" checked={String(pickupCentreId) === String(c.id)} onChange={() => setPickupCentreId(String(c.id))} />
+                                <span className="rc-radio" />
+                                <div className="rc-body"><b>{c.name}</b>{c.address && <small>{c.address}</small>}</div>
+                              </label>
+                            ))}
+                            {filteredPickupCentres.length === 0 && (
+                              <p className="muted" style={{ padding: '10px 4px' }}>No service centres match “{pickupCentreQuery}”.</p>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
               <h4 className="co-sub">Contact email</h4>
               <Field label="Order updates will be sent here" full value={email} onChange={setEmail} err={errs.email} placeholder="you@email.com" />
 
-              <h4 className="co-sub">Delivery method</h4>
+              <h4 className="co-sub">{deliveryMode === 'pickup' ? 'Pickup fee' : 'Delivery method'}</h4>
               {errs.method && <span className="err-msg" style={{ marginBottom: 10, display: 'block' }}>{errs.method}</span>}
-              {(deliveryLoading || (!selAddr && addresses.length > 0)) && <div style={{ marginBottom: 10 }}><RadioCardSkeleton count={2} /></div>}
+              {(deliveryLoading || (deliveryMode === 'home' && !selAddr && displayAddresses.length > 0)) && <div style={{ marginBottom: 10 }}><RadioCardSkeleton count={deliveryMode === 'pickup' ? 1 : 2} /></div>}
               {deliveryError && (
                 <div className="co-note" style={{ color: 'var(--danger)', marginBottom: 10 }}>
                   <Icon name="info" size={17} />{deliveryError}
                   <button type="button" className="link-btn" onClick={() => setDeliveryRetry((attempt) => attempt + 1)}>Retry</button>
                 </div>
               )}
-              {activeAddr && !deliveryOptions.length && !activeAddr.gig_station_id && !(activeAddr.redstar_city_code && activeAddr.redstar_town_id) && !deliveryLoading && !deliveryError ? (
+              {deliveryMode === 'pickup' && (!pickupStationId || !pickupCentreId) ? (
+                <p className="muted">Choose a state and GIG service centre above to see the pickup fee.</p>
+              ) : deliveryMode === 'home' && activeAddr && !deliveryOptions.length && !activeAddr.gig_station_id && !(activeAddr.redstar_city_code && activeAddr.redstar_town_id) && !deliveryLoading && !deliveryError ? (
                 <div className="co-note" style={{ marginBottom: 10 }}>
                   <Icon name="info" size={17} />
                   <span>Update this saved address with a supported delivery location.</span>
                   <button type="button" className="link-btn" onClick={() => setAddrModal('edit-' + activeAddr.id)} style={{ marginLeft: 8 }}>Update address</button>
                 </div>
               ) : deliveryOptions.length === 0 && !deliveryLoading ? (
-                <p className="muted">No delivery options are available for this address.</p>
+                <p className="muted">{deliveryMode === 'pickup' ? 'Pickup fee could not be calculated for this centre.' : 'No delivery options are available for this address.'}</p>
               ) : (
                 <div className="radio-cards">
                   {deliveryOptions.map(o => (
@@ -740,10 +932,19 @@ export function CheckoutPage() {
             <div className="co-card card">
               <h3 className="co-h">Review your order</h3>
               <div className="review-block">
-                <div className="rb-head"><span><Icon name="location" size={16} /> Delivery to</span><button className="link-btn" onClick={() => setStep(0)}>Edit</button></div>
-                {activeAddr && <p><b>{activeAddr.recipient_name || (activeAddr.type === 'billing' ? 'Billing address' : 'Delivery address')}</b>{activeAddr.phone && <> · {activeAddr.phone}</>}<br />{[activeAddr.line1 ?? activeAddr.address_line_1, activeAddr.line2 ?? activeAddr.address_line_2].filter(Boolean).join(', ')}, {activeAddr.city}{activeAddr.state ? ', ' + activeAddr.state : ''}<br />{email}</p>}
+                <div className="rb-head"><span><Icon name={deliveryMode === 'pickup' ? 'store' : 'location'} size={16} /> {deliveryMode === 'pickup' ? 'Pickup at GIG service centre' : 'Delivery to'}</span><button className="link-btn" onClick={() => setStep(0)}>Edit</button></div>
+                {deliveryMode === 'pickup' ? (
+                  <p>
+                    <b>{pickupRecipientName}</b>{pickupRecipientPhone && <> · {pickupRecipientPhone}</>}<br />
+                    <b>{selectedPickupCentre?.name || 'Selected GIG centre'}</b>
+                    {selectedPickupCentre?.address ? <><br />{selectedPickupCentre.address}</> : null}
+                    {selectedPickupStation?.state_name || selectedPickupStation?.name ? <>, {selectedPickupStation.state_name || selectedPickupStation.name}</> : null}<br />
+                    {email}
+                  </p>
+                ) : activeAddr && (
+                  <p><b>{activeAddr.recipient_name || (activeAddr.type === 'billing' ? 'Billing address' : 'Delivery address')}</b>{activeAddr.phone && <> · {activeAddr.phone}</>}<br />{[activeAddr.line1 ?? activeAddr.address_line_1, activeAddr.line2 ?? activeAddr.address_line_2].filter(Boolean).join(', ')}, {activeAddr.city}{activeAddr.state ? ', ' + activeAddr.state : ''}<br />{email}</p>
+                )}
                 <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>{methodLabel}</div>
-                {isGigPickup && <div className="muted" style={{ fontSize: 13 }}>Pickup at your saved GIG service centre</div>}
                 {needsPickupLocation && (() => { const p = pickupLocations.find(l => l.id === selectedPickup); return p ? <div className="muted" style={{ fontSize: 13 }}>Pickup at: <b>{p.name}</b>{p.address ? ` — ${p.address}` : ''}</div> : null; })()}
               </div>
               <div className="review-block">

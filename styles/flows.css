@@ -563,3 +563,34 @@
   .otp-row { gap: 7px; }
   .otp-box { width: 42px; height: 50px; }
 }
+
+/* Address autocomplete, GPS pin, and GIG pickup centre selector */
+.addr-suggest-wrap { position: relative; grid-column: 1 / -1; }
+.addr-suggest-row { display: flex; gap: 8px; align-items: stretch; }
+.addr-suggest-row .input { flex: 1; }
+.addr-suggest-list {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 40;
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: var(--r-sm);
+  box-shadow: var(--shadow-md); max-height: 240px; overflow-y: auto;
+}
+.addr-suggest-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
+  text-align: left; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: var(--text); cursor: pointer; font-size: 13.5px;
+}
+.addr-suggest-item:last-child { border-bottom: 0; }
+.addr-suggest-item:hover { background: var(--surface-2); }
+.addr-suggest-item small { color: var(--text-muted); font-size: 12px; }
+.addr-pin-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.addr-pin-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+  border-radius: var(--r-pill); background: var(--success-soft); color: var(--success);
+  font-size: 12px; font-weight: 600;
+}
+.addr-pin-btn { white-space: nowrap; }
+.co-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+.pickup-centre-list { max-height: 280px; overflow-y: auto; padding-right: 4px; margin-top: 10px; }
+@media (max-width: 640px) {
+  .co-mode-grid { grid-template-columns: 1fr; }
+  .addr-suggest-row { flex-direction: column; }
+}

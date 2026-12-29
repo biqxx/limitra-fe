@@ -4,7 +4,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { cardBrand as dataCardBrand } from '@/lib/data';
-import { gigApi, redstarApi } from '@/lib/api/endpoints';
+import { gigApi, redstarApi, deliveryApi } from '@/lib/api/endpoints';
 import { fieldErrorsFrom, messageFrom } from '@/lib/api/errors';
 
 export const NG_STATES = [
@@ -123,12 +123,41 @@ export function AddressForm({ initial, onSave, onCancel }) {
   const [rsCities, setRsCities] = useState([]);
   const [rsTowns, setRsTowns] = useState([]);
   const [stations, setStations] = useState([]);
-  const [centres, setCentres] = useState([]);
   const [locLoading, setLocLoading] = useState(false);
   const [townsLoading, setTownsLoading] = useState(false);
-  const [centresLoading, setCentresLoading] = useState(false);
   const [locError, setLocError] = useState('');
+  const [geoQuery, setGeoQuery] = useState('');
+  const [geoSuggestions, setGeoSuggestions] = useState([]);
+  const [geoConfigured, setGeoConfigured] = useState(null);
+  const [geoOpen, setGeoOpen] = useState(false);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [geoMsg, setGeoMsg] = useState('');
+  const geoBoxRef = useRef(null);
+  const sessionTokenRef = useRef('');
+  const nextSessionToken = () => {
+    const tok = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    sessionTokenRef.current = tok;
+    return tok;
+  };
   const set = (k, v) => setF(s => ({ ...s, [k]: v }));
+  const setManual = (k, v) => setF(s => ({
+    ...s,
+    [k]: v,
+    ...(k === 'line1' || k === 'city' ? { latitude: null, longitude: null } : {}),
+  }));
+
+  useEffect(() => {
+    const onDoc = (e) => {
+      if (geoBoxRef.current && !geoBoxRef.current.contains(e.target)) setGeoOpen(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setGeoOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    window.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); window.removeEventListener('keydown', onKey); };
+  }, []);
 
   useEffect(() => {
     if (f.type !== 'delivery') return;
@@ -200,27 +229,106 @@ export function AddressForm({ initial, onSave, onCancel }) {
   }, [f.type, carrier, f.redstar_city_code]);
 
   useEffect(() => {
-    if (f.type !== 'delivery' || carrier !== 'gig' || !f.gig_station_id) {
-      setCentres([]);
-      setCentresLoading(false);
+    if (f.type !== 'delivery' || carrier !== 'gig') return;
+    const q = geoQuery.trim();
+    if (q.length < 3 || geoConfigured === false) {
+      setGeoSuggestions([]);
       return;
     }
     let cancelled = false;
-    setCentresLoading(true);
-    gigApi.serviceCentres(f.gig_station_id)
-      .then((res) => {
-        if (cancelled) return;
-        const list = Array.isArray(res) ? res : (res?.data || []);
-        setCentres(list.filter(t => t?.id != null && t?.name));
+    const timer = setTimeout(() => {
+      const token = sessionTokenRef.current || nextSessionToken();
+      const selectedStation = stations.find(s => String(s.id) === String(f.gig_station_id));
+      deliveryApi.addressSuggestions({
+        q,
+        session_token: token,
+        state: selectedStation?.state_name || undefined,
       })
-      .catch((err) => {
-        if (!cancelled) setErrs(prev => ({ ...prev, gig_service_centre_id: messageFrom(err, 'Unable to load GIG Logistics service centres.') }));
-      })
-      .finally(() => {
-        if (!cancelled) setCentresLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [f.type, carrier, f.gig_station_id]);
+        .then((res) => {
+          if (cancelled) return;
+          const payload = res?.data ?? res;
+          if (payload?.configured === false) {
+            setGeoConfigured(false);
+            setGeoSuggestions([]);
+            setGeoOpen(false);
+            return;
+          }
+          setGeoConfigured(true);
+          const list = Array.isArray(payload?.suggestions) ? payload.suggestions : [];
+          setGeoSuggestions(list);
+          setGeoOpen(list.length > 0);
+        })
+        .catch(() => {
+          if (!cancelled) setGeoSuggestions([]);
+        });
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [geoQuery, f.type, carrier, f.gig_station_id, geoConfigured, stations]);
+
+  const applyPlaceDetails = (details) => {
+    if (!details) return;
+    setF(s => ({
+      ...s,
+      line1: details.line1 || s.line1,
+      city: details.city || s.city,
+      state: details.state || s.state,
+      postal_code: details.postal_code || s.postal_code,
+      gig_station_id: details.matched_station_id ? String(details.matched_station_id) : s.gig_station_id,
+      gig_service_centre_id: '',
+      latitude: details.latitude ?? s.latitude,
+      longitude: details.longitude ?? s.longitude,
+    }));
+  };
+
+  const selectSuggestion = async (suggestion) => {
+    if (!suggestion?.place_id) return;
+    setGeoOpen(false);
+    setGeoBusy(true);
+    setGeoMsg('');
+    try {
+      const token = sessionTokenRef.current || undefined;
+      const res = await deliveryApi.placeDetails({ place_id: suggestion.place_id, session_token: token });
+      const details = res?.data ?? res;
+      applyPlaceDetails(details);
+      setGeoQuery(details?.formatted_address || suggestion.description || '');
+      setGeoMsg('Address pinned from Google Maps.');
+      sessionTokenRef.current = '';
+    } catch (err) {
+      setGeoMsg(messageFrom(err, 'Could not load coordinates for that address.'));
+    } finally {
+      setGeoBusy(false);
+    }
+  };
+
+  const useCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoMsg('Location access is not supported by this browser.');
+      return;
+    }
+    setGpsBusy(true);
+    setGeoMsg('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        try {
+          const res = await deliveryApi.geocode({ latitude: lat, longitude: lng });
+          const details = res?.data ?? res;
+          applyPlaceDetails({ ...details, latitude: details?.latitude ?? lat, longitude: details?.longitude ?? lng });
+          setGeoMsg('Current GPS location pinned.');
+        } catch (err) {
+          setGeoMsg(messageFrom(err, 'Could not confirm your GPS coordinates are inside Nigeria.'));
+        } finally {
+          setGpsBusy(false);
+        }
+      },
+      (err) => {
+        setGpsBusy(false);
+        setGeoMsg(err?.code === 1 ? 'Location permission denied. Enter your address manually.' : 'Unable to get your current location.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    );
+  };
 
   const onRedStarCityChange = (cityCode) => {
     const selectedCity = rsCities.find(c => String(c.abbr) === String(cityCode));
@@ -251,18 +359,6 @@ export function AddressForm({ initial, onSave, onCancel }) {
       latitude: null,
       longitude: null,
       state: selectedStation?.state_name || selectedStation?.name || s.state,
-      city: selectedStation?.name || s.city,
-    }));
-  };
-
-  const onCentreChange = (centreId) => {
-    const selectedCentre = centres.find(t => String(t.id) === String(centreId));
-    setF(s => ({
-      ...s,
-      gig_service_centre_id: centreId,
-      latitude: selectedCentre?.latitude ?? s.latitude,
-      longitude: selectedCentre?.longitude ?? s.longitude,
-      city: selectedCentre?.name || s.city,
     }));
   };
 
@@ -279,7 +375,8 @@ export function AddressForm({ initial, onSave, onCancel }) {
         if (!f.redstar_city_code) er.redstar_city_code = 'Delivery city is required';
         if (!f.redstar_town_id) er.redstar_town_id = 'Delivery town is required';
       } else if (useGig) {
-        if (!f.gig_station_id) er.gig_station_id = 'GIG Logistics station is required';
+        if (!f.gig_station_id) er.gig_station_id = 'Select your state / GIG delivery hub';
+        if (!f.city.trim()) er.city = 'City / area / LGA is required';
       } else {
         if (!f.city.trim()) er.city = 'City is required';
         if (!f.state.trim()) er.state = 'State is required';
@@ -295,13 +392,13 @@ export function AddressForm({ initial, onSave, onCancel }) {
       const selectedRsCity = rsCities.find(c => String(c.abbr) === String(f.redstar_city_code));
       const selectedRsTown = rsTowns.find(t => String(t.id) === String(f.redstar_town_id));
       const selectedStation = stations.find(c => String(c.id) === String(f.gig_station_id));
-      const selectedCentre = centres.find(t => String(t.id) === String(f.gig_service_centre_id));
       const resolvedCity = useRedStar
         ? (selectedRsTown?.name || f.city?.trim() || selectedRsCity?.name || 'Lagos')
-        : (f.city?.trim() || selectedCentre?.name || selectedStation?.name || f.state || 'Lagos');
+        : (f.city?.trim() || selectedStation?.name || f.state || 'Lagos');
       const resolvedState = useRedStar
         ? (selectedRsCity?.name || f.state)
         : (useGig ? (selectedStation?.state_name || selectedStation?.name || f.state) : f.state);
+      const hasPinnedCoords = f.latitude != null && f.longitude != null && Number.isFinite(Number(f.latitude)) && Number.isFinite(Number(f.longitude));
       const payload = {
         ...f,
         city: resolvedCity,
@@ -311,9 +408,9 @@ export function AddressForm({ initial, onSave, onCancel }) {
         redstar_city_code: useRedStar ? f.redstar_city_code : null,
         redstar_town_id: useRedStar && f.redstar_town_id ? Number(f.redstar_town_id) : null,
         gig_station_id: useGig && f.gig_station_id ? Number(f.gig_station_id) : null,
-        gig_service_centre_id: useGig && f.gig_service_centre_id ? Number(f.gig_service_centre_id) : null,
-        latitude: useGig ? f.latitude : null,
-        longitude: useGig ? f.longitude : null,
+        gig_service_centre_id: null,
+        latitude: useGig && hasPinnedCoords ? Number(f.latitude) : null,
+        longitude: useGig && hasPinnedCoords ? Number(f.longitude) : null,
       };
       await onSave(payload);
     } catch (err) {
@@ -332,7 +429,58 @@ export function AddressForm({ initial, onSave, onCancel }) {
         <FField label="Postal code" value={f.postal_code} onChange={v => set('postal_code', v)} err={errs.postal_code} placeholder="100001" />
         <FField label="Recipient name" value={f.recipient_name} onChange={v => set('recipient_name', v)} err={errs.recipient_name} placeholder="Amina Okafor" />
         <FField label="Phone number" type="tel" value={f.phone} onChange={v => set('phone', v)} err={errs.phone} placeholder="0800 000 0000" />
-        <FField label="Address line 1" span="full" value={f.line1} onChange={v => set('line1', v)} err={errs.line1} placeholder="14 Admiralty Way, Lekki Phase 1" />
+        {f.type === 'delivery' && carrier === 'gig' && (
+          <div className="field addr-suggest-wrap" ref={geoBoxRef}>
+            <label>{geoConfigured === false ? 'Pin your delivery location (optional)' : 'Find address or pin location'}</label>
+            <div className="addr-suggest-row">
+              {geoConfigured !== false && (
+                <input
+                  className="input"
+                  type="text"
+                  value={geoQuery}
+                  onFocus={() => { if (geoSuggestions.length > 0) setGeoOpen(true); }}
+                  onChange={e => setGeoQuery(e.target.value)}
+                  placeholder="Search street, estate, or area in Nigeria…"
+                  autoComplete="off"
+                />
+              )}
+              <button
+                type="button"
+                className="btn btn-outline addr-pin-btn"
+                onClick={useCurrentLocation}
+                disabled={gpsBusy || geoBusy}
+              >
+                <Icon name="location" size={15} /> {gpsBusy ? 'Locating…' : 'Use my location'}
+              </button>
+            </div>
+            {geoOpen && geoSuggestions.length > 0 && (
+              <div className="addr-suggest-list" role="listbox">
+                {geoSuggestions.map(s => (
+                  <button type="button" key={s.place_id} className="addr-suggest-item" onClick={() => selectSuggestion(s)}>
+                    <b>{s.main_text || s.description}</b>
+                    {s.secondary_text && <small>{s.secondary_text}</small>}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="addr-pin-row">
+              {f.latitude != null && f.longitude != null && Number.isFinite(Number(f.latitude)) && Number.isFinite(Number(f.longitude)) ? (
+                <>
+                  <span className="addr-pin-chip">
+                    <Icon name="check" size={12} stroke={3} /> Location pinned ({Number(f.latitude).toFixed(4)}, {Number(f.longitude).toFixed(4)})
+                  </span>
+                  <button type="button" className="link-btn" style={{ fontSize: 12 }} onClick={() => { setF(s => ({ ...s, latitude: null, longitude: null })); setGeoMsg(''); }}>
+                    Clear pin
+                  </button>
+                </>
+              ) : (
+                <small className="muted">We’ll automatically locate your coordinates from the address you enter below.</small>
+              )}
+            </div>
+            {geoMsg && <small className="muted" style={{ display: 'block', marginTop: 4 }}>{geoMsg}</small>}
+          </div>
+        )}
+        <FField label="Address line 1" span="full" value={f.line1} onChange={v => setManual('line1', v)} err={errs.line1} placeholder="14 Admiralty Way, Lekki Phase 1" />
         <FField label="Address line 2 (optional)" span="full" value={f.line2 || ''} onChange={v => set('line2', v)} placeholder="Apartment, suite, etc." />
         {f.type === 'delivery' && rsCities.length > 0 && stations.length > 0 && (
           <FSelect
@@ -349,21 +497,14 @@ export function AddressForm({ initial, onSave, onCancel }) {
         {f.type === 'delivery' && locLoading ? (
           <>
             <FSelect
-              label="GIG Logistics station"
+              label="State / Delivery hub"
               value=""
               onChange={() => {}}
               disabled
               placeholder="Loading delivery locations…"
               options={[]}
             />
-            <FSelect
-              label="Nearest GIG service centre"
-              value=""
-              onChange={() => {}}
-              disabled
-              placeholder="Select a station first"
-              options={[]}
-            />
+            <FField label="City / Area / LGA" value={f.city} onChange={v => setManual('city', v)} err={errs.city} placeholder="e.g. Lekki, Ikeja, Wuse II" />
           </>
         ) : f.type === 'delivery' && carrier === 'redstar' && rsCities.length > 0 ? (
           <>
@@ -395,30 +536,20 @@ export function AddressForm({ initial, onSave, onCancel }) {
         ) : f.type === 'delivery' && carrier === 'gig' && stations.length > 0 ? (
           <>
             <FSelect
-              label="GIG Logistics station"
+              label="State / Delivery hub"
               value={f.gig_station_id}
               onChange={onStationChange}
               disabled={locLoading}
-              placeholder={locLoading ? 'Loading stations…' : 'Select GIG station'}
+              placeholder={locLoading ? 'Loading stations…' : 'Select state / hub'}
               options={stations.map(c => ({ value: String(c.id), label: `${c.name}${c.state_name ? ` (${c.state_name})` : ''}` }))}
               err={errs.gig_station_id}
             />
-            <FSelect
-              label="Nearest GIG service centre"
-              value={f.gig_service_centre_id}
-              onChange={onCentreChange}
-              disabled={!f.gig_station_id || centresLoading || centres.length === 0}
-              placeholder={
-                !f.gig_station_id
-                  ? 'Select a station first'
-                  : centresLoading
-                    ? 'Loading service centres…'
-                    : centres.length === 0
-                      ? 'No service centres (doorstep delivery available)'
-                      : 'Select nearest service centre'
-              }
-              options={centres.map(t => ({ value: String(t.id), label: t.name }))}
-              err={errs.gig_service_centre_id}
+            <FField
+              label="City / Area / LGA"
+              value={f.city}
+              onChange={v => setManual('city', v)}
+              err={errs.city}
+              placeholder="e.g. Lekki Phase 1, Ikeja, Wuse II"
             />
           </>
         ) : (
