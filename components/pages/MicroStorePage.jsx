@@ -78,7 +78,7 @@ export function MicroStorePage({ slug, initialStore }) {
           discountActive: Boolean(p.discount_active),
           discountEndsAt: p.discount_ends_at || null,
           rating: Number(p.average_rating) || 0, reviews: Number(p.review_count) || 0,
-          images: (p.images || []).map((image) => typeof image === 'string' ? image : image?.url || image?.path).filter(Boolean),
+          images: (Array.isArray(p.images) ? p.images : Array.isArray(p.images?.data) ? p.images.data : []).map((image) => typeof image === 'string' ? image : image?.url || image?.path).filter(Boolean),
           variantsCount: Number(p.variants_count) || 0,
           badges: Number(p.stock) > 0 ? [] : ['out-of-stock'],
           category: p.category?.slug, slug: p.slug, stock: Number(p.stock) || 0,
