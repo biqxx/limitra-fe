@@ -4,7 +4,7 @@
    `window.__admHL` cross-page highlight was replaced with `useHighlight()` reading
    `useSearchParams().get('highlight')` (see AdminOrders / AdminInventory below). */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';
 import { useStore } from '@/components/store/StoreProvider';
@@ -291,27 +291,155 @@ export async function saveAdminProduct(d, toast) {
 // drawer pre-opened (see app/admin/products/[id]/page.js) rather than being a
 // separate detail page — matches every other admin section, which only ever
 // has one flat list + an inline drawer, never a per-record route.
+const PRODUCTS_FILTER_STORAGE_KEY = 'lim_admin_products_filters_v1';
+const PRODUCTS_PAGE_LOAD_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+const DEFAULT_PRODUCT_FILTERS = {
+  q: '',
+  categoryId: 'all',
+  subcategoryId: 'all',
+  sort: 'featured',
+  stat: 'All status',
+  stockStat: 'All stock',
+  source: 'all',
+  pricingStatus: 'all',
+  syncStatus: 'all',
+  brand: '',
+  createdBy: 'all',
+  createdFrom: '',
+  createdTo: '',
+  onSale: false,
+  featuredOnly: false,
+  bestsellerOnly: false,
+  hasCommissionOverride: false,
+  hasVariants: false,
+  missingImages: false,
+  minPrice: '',
+  maxPrice: '',
+  minDiscount: '',
+  maxDiscount: '',
+  commissionChannel: 'affiliate',
+  minCommission: '',
+  maxCommission: '',
+  profitMode: 'profit',
+  minProfit: '',
+  maxProfit: '',
+  moreFiltersOpen: false,
+  page: 1,
+  perPage: 10,
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => {
+    try {
+      window.localStorage.removeItem(PRODUCTS_FILTER_STORAGE_KEY);
+    } catch {}
+  });
+}
+
+function readSavedProductFilters() {
+  if (typeof window === 'undefined') return DEFAULT_PRODUCT_FILTERS;
+  try {
+    const raw = window.localStorage.getItem(PRODUCTS_FILTER_STORAGE_KEY);
+    if (!raw) return DEFAULT_PRODUCT_FILTERS;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.pageLoadId !== PRODUCTS_PAGE_LOAD_ID) {
+      window.localStorage.removeItem(PRODUCTS_FILTER_STORAGE_KEY);
+      return DEFAULT_PRODUCT_FILTERS;
+    }
+    const saved = parsed.filters && typeof parsed.filters === 'object' ? parsed.filters : {};
+    return {
+      ...DEFAULT_PRODUCT_FILTERS,
+      ...saved,
+      page: Math.max(1, Number(saved.page) || 1),
+      perPage: Math.max(1, Number(saved.perPage) || DEFAULT_PRODUCT_FILTERS.perPage),
+    };
+  } catch {
+    return DEFAULT_PRODUCT_FILTERS;
+  }
+}
+
+function writeSavedProductFilters(filters) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      PRODUCTS_FILTER_STORAGE_KEY,
+      JSON.stringify({ pageLoadId: PRODUCTS_PAGE_LOAD_ID, filters }),
+    );
+  } catch {}
+}
+
+function parseNonNegativeNumber(val) {
+  const trimmed = String(val ?? '').trim();
+  if (trimmed === '') return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function parseFiniteNumber(val) {
+  const trimmed = String(val ?? '').trim();
+  if (trimmed === '') return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function AdminProducts({ editId }) {
   const addToast = useAdminToast();
-  const router = useRouter();
+  const [init] = useState(readSavedProductFilters);
   const [items, setItems] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState([]);
-  const [q, setQ] = useState('');
-  const [debouncedQ, setDebouncedQ] = useState('');
-  const [categoryId, setCategoryId] = useState('all');
-  const [subcategoryId, setSubcategoryId] = useState('all');
-  const [sort, setSort] = useState('featured');
-  const [stat, setStat] = useState('All status');
-  const [stockStat, setStockStat] = useState('All stock');
-  const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(10);
+  const [filterOptions, setFilterOptions] = useState({ creators: [], brands: [] });
+  const [q, setQ] = useState(init.q);
+  const [debouncedQ, setDebouncedQ] = useState(init.q);
+  const [categoryId, setCategoryId] = useState(init.categoryId);
+  const [subcategoryId, setSubcategoryId] = useState(init.subcategoryId);
+  const [sort, setSort] = useState(init.sort);
+  const [stat, setStat] = useState(init.stat);
+  const [stockStat, setStockStat] = useState(init.stockStat);
+  const [source, setSource] = useState(init.source);
+  const [pricingStatus, setPricingStatus] = useState(init.pricingStatus);
+  const [syncStatus, setSyncStatus] = useState(init.syncStatus);
+  const [brand, setBrand] = useState(init.brand);
+  const [debouncedBrand, setDebouncedBrand] = useState(init.brand);
+  const [createdBy, setCreatedBy] = useState(init.createdBy);
+  const [createdFrom, setCreatedFrom] = useState(init.createdFrom);
+  const [createdTo, setCreatedTo] = useState(init.createdTo);
+  const [onSale, setOnSale] = useState(Boolean(init.onSale));
+  const [featuredOnly, setFeaturedOnly] = useState(Boolean(init.featuredOnly));
+  const [bestsellerOnly, setBestsellerOnly] = useState(Boolean(init.bestsellerOnly));
+  const [hasCommissionOverride, setHasCommissionOverride] = useState(Boolean(init.hasCommissionOverride));
+  const [hasVariants, setHasVariants] = useState(Boolean(init.hasVariants));
+  const [missingImages, setMissingImages] = useState(Boolean(init.missingImages));
+  const [minPrice, setMinPrice] = useState(init.minPrice);
+  const [maxPrice, setMaxPrice] = useState(init.maxPrice);
+  const [minDiscount, setMinDiscount] = useState(init.minDiscount);
+  const [maxDiscount, setMaxDiscount] = useState(init.maxDiscount);
+  const [commissionChannel, setCommissionChannel] = useState(init.commissionChannel);
+  const [minCommission, setMinCommission] = useState(init.minCommission);
+  const [maxCommission, setMaxCommission] = useState(init.maxCommission);
+  const [profitMode, setProfitMode] = useState(init.profitMode);
+  const [minProfit, setMinProfit] = useState(init.minProfit);
+  const [maxProfit, setMaxProfit] = useState(init.maxProfit);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(Boolean(init.moreFiltersOpen));
+  const [debouncedRanges, setDebouncedRanges] = useState(() => ({
+    minPrice: init.minPrice,
+    maxPrice: init.maxPrice,
+    minDiscount: init.minDiscount,
+    maxDiscount: init.maxDiscount,
+    minCommission: init.minCommission,
+    maxCommission: init.maxCommission,
+    minProfit: init.minProfit,
+    maxProfit: init.maxProfit,
+  }));
+  const [page, setPage] = useState(init.page);
+  const [perPage, setPerPage] = useState(init.perPage);
   const [pagination, setPagination] = useState({
-    current_page: 1,
+    current_page: init.page,
     last_page: 1,
     total_pages: 1,
-    per_page: 10,
+    per_page: init.perPage,
     total: 0,
     from: 0,
     to: 0,
@@ -326,6 +454,7 @@ export function AdminProducts({ editId }) {
   const [bulkRecalc, setBulkRecalc] = useState(null);
   const [bulkQueueBusy, setBulkQueueBusy] = useState(false);
   const requestIdRef = useRef(0);
+  const editReqIdRef = useRef(0);
   const t = (m) => addToast(m);
 
   const loadCategories = useCallback(async () => {
@@ -340,7 +469,57 @@ export function AdminProducts({ editId }) {
 
   useEffect(() => {
     loadCategories();
+    adminProductsApi.filterOptions().then((res) => {
+      const data = res?.data ?? res ?? {};
+      setFilterOptions({
+        creators: Array.isArray(data.creators) ? data.creators : [],
+        brands: Array.isArray(data.brands) ? data.brands : [],
+      });
+    }).catch(() => {});
   }, [loadCategories]);
+
+  useEffect(() => {
+    writeSavedProductFilters({
+      q,
+      categoryId,
+      subcategoryId,
+      sort,
+      stat,
+      stockStat,
+      source,
+      pricingStatus,
+      syncStatus,
+      brand,
+      createdBy,
+      createdFrom,
+      createdTo,
+      onSale,
+      featuredOnly,
+      bestsellerOnly,
+      hasCommissionOverride,
+      hasVariants,
+      missingImages,
+      minPrice,
+      maxPrice,
+      minDiscount,
+      maxDiscount,
+      commissionChannel,
+      minCommission,
+      maxCommission,
+      profitMode,
+      minProfit,
+      maxProfit,
+      moreFiltersOpen,
+      page,
+      perPage,
+    });
+  }, [
+    q, categoryId, subcategoryId, sort, stat, stockStat,
+    source, pricingStatus, syncStatus, brand, createdBy, createdFrom, createdTo,
+    onSale, featuredOnly, bestsellerOnly, hasCommissionOverride, hasVariants, missingImages,
+    minPrice, maxPrice, minDiscount, maxDiscount, commissionChannel, minCommission, maxCommission,
+    profitMode, minProfit, maxProfit, moreFiltersOpen, page, perPage,
+  ]);
 
   const firstDebounce = useRef(true);
   useEffect(() => {
@@ -350,10 +529,23 @@ export function AdminProducts({ editId }) {
     }
     const timer = setTimeout(() => {
       setDebouncedQ(q);
+      setDebouncedBrand(brand);
+      setDebouncedRanges((prev) => (
+        prev.minPrice === minPrice
+        && prev.maxPrice === maxPrice
+        && prev.minDiscount === minDiscount
+        && prev.maxDiscount === maxDiscount
+        && prev.minCommission === minCommission
+        && prev.maxCommission === maxCommission
+        && prev.minProfit === minProfit
+        && prev.maxProfit === maxProfit
+          ? prev
+          : { minPrice, maxPrice, minDiscount, maxDiscount, minCommission, maxCommission, minProfit, maxProfit }
+      ));
       setPage(1);
     }, 300);
     return () => clearTimeout(timer);
-  }, [q]);
+  }, [q, brand, minPrice, maxPrice, minDiscount, maxDiscount, minCommission, maxCommission, minProfit, maxProfit]);
 
   const buildQueryParams = useCallback((overridePage, overridePerPage) => {
     const sortMap = {
@@ -383,8 +575,50 @@ export function AdminProducts({ editId }) {
     if (subcategoryId !== 'all') params.subcategory_id = Number(subcategoryId);
     if (stat !== 'All status') params.status = stat.toLowerCase();
     if (stockMap[stockStat]) params.stock_status = stockMap[stockStat];
+    if (source !== 'all') params.source = source;
+    if (pricingStatus !== 'all') params.pricing_status = pricingStatus;
+    if (syncStatus !== 'all') params.sync_status = syncStatus;
+    if (debouncedBrand.trim()) params.brand = debouncedBrand.trim();
+    if (createdBy !== 'all') params.created_by = Number(createdBy);
+    if (createdFrom) params.created_from = createdFrom;
+    if (createdTo) params.created_to = createdTo;
+    if (onSale) params.on_sale = 1;
+    if (featuredOnly) params.is_featured = 1;
+    if (bestsellerOnly) params.is_bestseller = 1;
+    if (hasCommissionOverride) params.has_commission_override = 1;
+    if (hasVariants) params.has_variants = 1;
+    if (missingImages) params.missing_images = 1;
+    const minP = parseNonNegativeNumber(debouncedRanges.minPrice);
+    const maxP = parseNonNegativeNumber(debouncedRanges.maxPrice);
+    const minD = parseNonNegativeNumber(debouncedRanges.minDiscount);
+    const maxD = parseNonNegativeNumber(debouncedRanges.maxDiscount);
+    const minC = parseNonNegativeNumber(debouncedRanges.minCommission);
+    const maxC = parseNonNegativeNumber(debouncedRanges.maxCommission);
+    const minProf = parseFiniteNumber(debouncedRanges.minProfit);
+    const maxProf = parseFiniteNumber(debouncedRanges.maxProfit);
+    if (minP !== null) params.min_price = minP;
+    if (maxP !== null) params.max_price = maxP;
+    if (minD !== null) params.min_discount = Math.min(100, minD);
+    if (maxD !== null) params.max_discount = Math.min(100, maxD);
+    if (minC !== null || maxC !== null) {
+      params.commission_channel = commissionChannel;
+      if (minC !== null) params.min_commission = Math.min(100, minC);
+      if (maxC !== null) params.max_commission = Math.min(100, maxC);
+    }
+    if (profitMode === 'margin') {
+      if (minProf !== null) params.min_margin = Math.max(-1000, Math.min(100, minProf));
+      if (maxProf !== null) params.max_margin = Math.max(-1000, Math.min(100, maxProf));
+    } else {
+      if (minProf !== null) params.min_profit = minProf;
+      if (maxProf !== null) params.max_profit = maxProf;
+    }
     return params;
-  }, [page, perPage, sort, debouncedQ, categoryId, subcategoryId, stat, stockStat]);
+  }, [
+    page, perPage, sort, debouncedQ, categoryId, subcategoryId, stat, stockStat,
+    source, pricingStatus, syncStatus, debouncedBrand, createdBy, createdFrom, createdTo,
+    onSale, featuredOnly, bestsellerOnly, hasCommissionOverride, hasVariants, missingImages,
+    debouncedRanges, commissionChannel, profitMode,
+  ]);
 
   // The admin's OWN catalog, not the storefront's — productsApi.list() (what
   // StoreProvider's catalog loader feeds PRODUCTS from) always filters to
@@ -443,24 +677,95 @@ export function AdminProducts({ editId }) {
     });
     return () => { cancelled = true; };
   }, [editId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const closeEditing = () => { setEditing(null); router.replace('/admin/products'); };
+  const closeEditing = useCallback(() => {
+    editReqIdRef.current += 1;
+    setEditing(null);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/admin/products') {
+      window.history.replaceState(window.history.state, '', '/admin/products' + window.location.search);
+    }
+  }, []);
   const openEditor = async (product) => {
-    // The route change also triggers the deep-link effect. Mark this interaction
-    // as handled so it cannot briefly open a source-less list record first.
-    deepLinkOpened.current = true;
-    router.replace('/admin/products/' + product.id);
+    const reqId = ++editReqIdRef.current;
     try {
       const detail = await adminProductsApi.get(product.id);
+      if (reqId !== editReqIdRef.current) return;
       setEditing(productToDraft(mapAdminProduct(detail)));
     } catch (error) {
-      t(messageFrom(error));
+      if (reqId === editReqIdRef.current) t(messageFrom(error));
     }
   };
 
   const stockStatusOf = (s) => s === 0 ? 'Out of stock' : s < 10 ? 'Low stock' : 'In stock';
   const selectedCatObj = categories.find(c => String(c.id) === String(categoryId)) || null;
   const activeSubcategories = Array.isArray(selectedCatObj?.subcategories) ? selectedCatObj.subcategories : [];
-  const hasActiveFilters = Boolean(debouncedQ.trim() || categoryId !== 'all' || subcategoryId !== 'all' || stat !== 'All status' || stockStat !== 'All stock');
+  const hasRangeFilters = Boolean(
+    String(minPrice).trim() || String(maxPrice).trim()
+    || String(minDiscount).trim() || String(maxDiscount).trim()
+    || String(minCommission).trim() || String(maxCommission).trim()
+    || String(minProfit).trim() || String(maxProfit).trim()
+  );
+  const moreFilterCount = [
+    source !== 'all',
+    pricingStatus !== 'all',
+    syncStatus !== 'all',
+    Boolean(brand.trim()),
+    createdBy !== 'all',
+    Boolean(createdFrom || createdTo),
+  ].filter(Boolean).length;
+  const hasQuickFilters = Boolean(onSale || featuredOnly || bestsellerOnly || hasCommissionOverride || hasVariants || missingImages);
+  const hasActiveFilters = Boolean(
+    q.trim() || debouncedQ.trim()
+    || categoryId !== 'all' || subcategoryId !== 'all'
+    || stat !== 'All status' || stockStat !== 'All stock'
+    || sort !== 'featured' || hasRangeFilters || moreFilterCount > 0 || hasQuickFilters
+  );
+  const resetFilters = () => {
+    setQ('');
+    setDebouncedQ('');
+    setCategoryId('all');
+    setSubcategoryId('all');
+    setSort('featured');
+    setStat('All status');
+    setStockStat('All stock');
+    setSource('all');
+    setPricingStatus('all');
+    setSyncStatus('all');
+    setBrand('');
+    setDebouncedBrand('');
+    setCreatedBy('all');
+    setCreatedFrom('');
+    setCreatedTo('');
+    setOnSale(false);
+    setFeaturedOnly(false);
+    setBestsellerOnly(false);
+    setHasCommissionOverride(false);
+    setHasVariants(false);
+    setMissingImages(false);
+    setMinPrice('');
+    setMaxPrice('');
+    setMinDiscount('');
+    setMaxDiscount('');
+    setCommissionChannel('affiliate');
+    setMinCommission('');
+    setMaxCommission('');
+    setProfitMode('profit');
+    setMinProfit('');
+    setMaxProfit('');
+    setDebouncedRanges({
+      minPrice: '',
+      maxPrice: '',
+      minDiscount: '',
+      maxDiscount: '',
+      minCommission: '',
+      maxCommission: '',
+      minProfit: '',
+      maxProfit: '',
+    });
+    setPage(1);
+    if (typeof window !== 'undefined') {
+      try { window.localStorage.removeItem(PRODUCTS_FILTER_STORAGE_KEY); } catch {}
+    }
+  };
   const subTitle = hasActiveFilters
     ? `${pagination.total.toLocaleString()} matching product${pagination.total === 1 ? '' : 's'}`
     : `${pagination.total.toLocaleString()} product${pagination.total === 1 ? '' : 's'} across ${categories.length} categor${categories.length === 1 ? 'y' : 'ies'}`;
@@ -565,8 +870,242 @@ export function AdminProducts({ editId }) {
           <AdmSelect compact icon="filter" title="Filter by catalog status" value={stat} options={['All status', 'Draft', 'Active', 'Archived']} onChange={v => { setStat(v); setPage(1); }} />
           <AdmSelect compact icon="filter" title="Filter by stock" value={stockStat} options={['All stock', 'In stock', 'Low stock', 'Out of stock']} onChange={v => { setStockStat(v); setPage(1); }} />
           <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'featured', label: 'Featured' }, { value: 'price-low', label: 'Price: Low → High' }, { value: 'price-high', label: 'Price: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }, { value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }]} onChange={v => { setSort(v); setPage(1); }} />
+          <button
+            type="button"
+            className={'adm-btn ghost adm-range-reset' + (moreFiltersOpen ? ' on' : '')}
+            style={moreFiltersOpen ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : undefined}
+            onClick={() => setMoreFiltersOpen(o => !o)}
+          >
+            <Icon name="filter" size={14} /> More filters
+            {moreFilterCount > 0 && <span className="adm-filter-badge">{moreFilterCount}</span>}
+          </button>
         </div>
       </div>
+      <div className="adm-range-filters">
+        <div className="adm-range-group" title="Filter by effective selling price (NGN)">
+          <span className="adm-range-label">Price (₦)</span>
+          <input
+            className="adm-range-input"
+            type="number"
+            min="0"
+            inputMode="numeric"
+            placeholder="Min"
+            aria-label="Minimum price"
+            value={minPrice}
+            onChange={e => setMinPrice(e.target.value)}
+          />
+          <span className="adm-range-sep">–</span>
+          <input
+            className="adm-range-input"
+            type="number"
+            min="0"
+            inputMode="numeric"
+            placeholder="Max"
+            aria-label="Maximum price"
+            value={maxPrice}
+            onChange={e => setMaxPrice(e.target.value)}
+          />
+        </div>
+        <div className="adm-range-group" title="Filter by active discount percentage">
+          <span className="adm-range-label">Discount (%)</span>
+          <input
+            className="adm-range-input sm"
+            type="number"
+            min="0"
+            max="100"
+            inputMode="numeric"
+            placeholder="Min"
+            aria-label="Minimum discount percentage"
+            value={minDiscount}
+            onChange={e => setMinDiscount(e.target.value)}
+          />
+          <span className="adm-range-sep">–</span>
+          <input
+            className="adm-range-input sm"
+            type="number"
+            min="0"
+            max="100"
+            inputMode="numeric"
+            placeholder="Max"
+            aria-label="Maximum discount percentage"
+            value={maxDiscount}
+            onChange={e => setMaxDiscount(e.target.value)}
+          />
+        </div>
+        <div className="adm-range-group" title="Filter by effective commission rate (%)">
+          <span className="adm-range-label">Commission (%)</span>
+          <select
+            className="adm-range-ch"
+            aria-label="Commission channel"
+            value={commissionChannel}
+            onChange={e => { setCommissionChannel(e.target.value); if (minCommission !== '' || maxCommission !== '') setPage(1); }}
+          >
+            <option value="affiliate">Affiliate</option>
+            <option value="microstore">MicroStore</option>
+            <option value="celebrity_store">Celebrity</option>
+          </select>
+          <input
+            className="adm-range-input sm"
+            type="number"
+            min="0"
+            max="100"
+            step="0.5"
+            inputMode="decimal"
+            placeholder="Min"
+            aria-label="Minimum commission percentage"
+            value={minCommission}
+            onChange={e => setMinCommission(e.target.value)}
+          />
+          <span className="adm-range-sep">–</span>
+          <input
+            className="adm-range-input sm"
+            type="number"
+            min="0"
+            max="100"
+            step="0.5"
+            inputMode="decimal"
+            placeholder="Max"
+            aria-label="Maximum commission percentage"
+            value={maxCommission}
+            onChange={e => setMaxCommission(e.target.value)}
+          />
+        </div>
+        <div className="adm-range-group" title="Filter sourced products by net profit (NGN) or margin (%)">
+          <select
+            className="adm-range-ch"
+            aria-label="Profit or margin mode"
+            value={profitMode}
+            onChange={e => { setProfitMode(e.target.value); if (minProfit !== '' || maxProfit !== '') setPage(1); }}
+          >
+            <option value="profit">Profit (₦)</option>
+            <option value="margin">Margin (%)</option>
+          </select>
+          <input
+            className={profitMode === 'margin' ? 'adm-range-input sm' : 'adm-range-input'}
+            type="number"
+            step={profitMode === 'margin' ? '0.5' : 'any'}
+            inputMode="decimal"
+            placeholder="Min"
+            aria-label={profitMode === 'margin' ? 'Minimum margin percentage' : 'Minimum profit in NGN'}
+            value={minProfit}
+            onChange={e => setMinProfit(e.target.value)}
+          />
+          <span className="adm-range-sep">–</span>
+          <input
+            className={profitMode === 'margin' ? 'adm-range-input sm' : 'adm-range-input'}
+            type="number"
+            step={profitMode === 'margin' ? '0.5' : 'any'}
+            inputMode="decimal"
+            placeholder="Max"
+            aria-label={profitMode === 'margin' ? 'Maximum margin percentage' : 'Maximum profit in NGN'}
+            value={maxProfit}
+            onChange={e => setMaxProfit(e.target.value)}
+          />
+        </div>
+        {hasActiveFilters && (
+          <button type="button" className="adm-btn ghost adm-range-reset" onClick={resetFilters}>
+            <Icon name="close" size={14} /> Reset filters
+          </button>
+        )}
+      </div>
+      <div className="adm-quick-chips" role="group" aria-label="Quick product filters">
+        <button type="button" className={'adm-qchip' + (onSale ? ' on' : '')} onClick={() => { setOnSale(v => !v); setPage(1); }}>
+          <Icon name="tag" size={12} /> On sale
+        </button>
+        <button type="button" className={'adm-qchip' + (featuredOnly ? ' on' : '')} onClick={() => { setFeaturedOnly(v => !v); setPage(1); }}>
+          <Icon name="star" size={12} /> Featured
+        </button>
+        <button type="button" className={'adm-qchip' + (bestsellerOnly ? ' on' : '')} onClick={() => { setBestsellerOnly(v => !v); setPage(1); }}>
+          <Icon name="flame" size={12} /> Bestseller
+        </button>
+        <button type="button" className={'adm-qchip' + (hasCommissionOverride ? ' on' : '')} onClick={() => { setHasCommissionOverride(v => !v); setPage(1); }}>
+          Custom commission
+        </button>
+        <button type="button" className={'adm-qchip' + (hasVariants ? ' on' : '')} onClick={() => { setHasVariants(v => !v); setPage(1); }}>
+          Has variations
+        </button>
+        <button type="button" className={'adm-qchip' + (missingImages ? ' on' : '')} onClick={() => { setMissingImages(v => !v); setPage(1); }}>
+          Missing images
+        </button>
+      </div>
+      {moreFiltersOpen && (
+        <div className="adm-adv-panel">
+          <label className="adm-adv-field">
+            <span>Supplier / Source</span>
+            <select className="adm-adv-ctrl" value={source} onChange={e => { setSource(e.target.value); setPage(1); }}>
+              <option value="all">All suppliers</option>
+              <option value="amazon">Amazon</option>
+              <option value="ebay">eBay</option>
+              <option value="walmart">Walmart</option>
+              <option value="manual">Manual (unsourced)</option>
+            </select>
+          </label>
+          <label className="adm-adv-field">
+            <span>Pricing approval</span>
+            <select className="adm-adv-ctrl" value={pricingStatus} onChange={e => { setPricingStatus(e.target.value); setPage(1); }}>
+              <option value="all">All pricing statuses</option>
+              <option value="approved">Approved</option>
+              <option value="pending_approval">Pending approval</option>
+              <option value="pending_inputs">Missing inputs</option>
+              <option value="blocked">Blocked</option>
+              <option value="unsourced">Unsourced (manual)</option>
+            </select>
+          </label>
+          <label className="adm-adv-field">
+            <span>Update queue / Sync</span>
+            <select className="adm-adv-ctrl" value={syncStatus} onChange={e => { setSyncStatus(e.target.value); setPage(1); }}>
+              <option value="all">Any sync state</option>
+              <option value="queued">Queued for update</option>
+              <option value="failed">Last update failed</option>
+              <option value="stale_7d">Stale (&gt; 7 days)</option>
+              <option value="stale_30d">Stale (&gt; 30 days)</option>
+              <option value="never_synced">Never synced</option>
+            </select>
+          </label>
+          <label className="adm-adv-field">
+            <span>Brand</span>
+            <input
+              className="adm-adv-ctrl"
+              list="adm-product-brands"
+              placeholder="Any brand…"
+              value={brand}
+              onChange={e => setBrand(e.target.value)}
+            />
+            <datalist id="adm-product-brands">
+              {filterOptions.brands.map(b => <option key={b} value={b} />)}
+            </datalist>
+          </label>
+          <label className="adm-adv-field">
+            <span>Added by</span>
+            <select className="adm-adv-ctrl" value={createdBy} onChange={e => { setCreatedBy(e.target.value); setPage(1); }}>
+              <option value="all">Any staff member</option>
+              {filterOptions.creators.map(c => (
+                <option key={c.id} value={String(c.id)}>{c.name || c.username || c.email}</option>
+              ))}
+            </select>
+          </label>
+          <div className="adm-adv-field wide">
+            <span>Date added</span>
+            <div className="adm-adv-dates">
+              <input
+                className="adm-adv-ctrl"
+                type="date"
+                aria-label="Date added from"
+                value={createdFrom}
+                onChange={e => { setCreatedFrom(e.target.value); setPage(1); }}
+              />
+              <span className="adm-range-sep">–</span>
+              <input
+                className="adm-adv-ctrl"
+                type="date"
+                aria-label="Date added to"
+                value={createdTo}
+                onChange={e => { setCreatedTo(e.target.value); setPage(1); }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
       <div className="panel" style={{ padding: 0 }}>
         {selected.size > 0 && (
           <div className="row between" style={{ padding: '10px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>

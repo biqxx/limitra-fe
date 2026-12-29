@@ -1,6 +1,6 @@
 'use client';
 /* LIMITRA, Shop, Category & Search — ported from legacy/pages-shop.jsx */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { ProductCard, Thumb, REAL_IMG, Stars, Price, Breadcrumbs, EmptyState, ProductGridSkeleton } from '@/components/ui/Shared';
@@ -39,15 +39,14 @@ export function priceSort(a, b, s) {
   return b.reviews - a.reviews;
 }
 
-// Maps this page's sort dropdown onto the real backend's sort_by/sort_dir
-// for server mode (id/price/name only — see lib/api.json; a live
-// sort_by=rating request is rejected outright). 'relevance'/'new'/'rating'
-// all become newest-first since there's no real relevance ranking,
-// recency filter, or rating sort server-side.
-function sortToServer(sort, hasQuery = false) {
+// Maps this page's sort dropdown onto the backend's `sort` / `sort_by` params.
+function sortToServer(sort, hasQuery = false, defaultSort = null) {
   if (sort === 'low') return { sort_by: 'price', sort_dir: 'asc' };
   if (sort === 'high') return { sort_by: 'price', sort_dir: 'desc' };
+  if (sort === 'rating') return { sort: 'rating' };
+  if (sort === 'new') return { sort: 'newest' };
   if (hasQuery && sort === 'relevance') return { sort: 'relevance' };
+  if (defaultSort === 'new') return { sort: 'newest' };
   return { sort_by: 'id', sort_dir: 'desc' };
 }
 
@@ -108,22 +107,12 @@ export function FilterPanel({ f, setF, brands, priceCap, idPrefix = 'a' }) {
   );
 }
 
-// `source` (optional): { category_id, subcategory_id } — when provided, this
-// queries the real backend directly via useProductSearch instead of
-// filtering `baseList` client-side. Only ShopPage's plain category/
-// subcategory/All-Products path uses this (see ShopPage below) — Deals/New/
-// Trending/Search still pass a small, already-loaded `baseList` array, since
-// the backend has no discount/bestseller/relevance-sort filter to query
-// against (confirmed live: a discount_active param is silently ignored, and
-// sort_by=rating is rejected outright).
-//
-// Brand/Rating/On-sale have no backend equivalent at all, so in server mode
-// they only narrow whatever page is currently loaded, not the whole
-// category — same limitation client mode already has (it only ever sees the
-// small PRODUCTS sample), just now correctly scoped per-category instead of
-// one global stale cache. Price range and In-stock *are* real backend
-// filters, so in server mode those go into the query itself.
-function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = false, preserveBaseOrder = false, initialPageData = null, initialPageParams = null }) {
+// `source` (optional): query parameters for server-driven pagination via
+// `useProductSearch` (category/subcategory/all/deals/new/trending/search).
+// All sidebar filters (price_max, brand, min_rating, on_sale, in_stock) and
+// sort modes are sent to the backend so every page has complete results and
+// accurate pagination totals.
+function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = false, preserveBaseOrder = false, defaultSort = null, initialPageData = null, initialPageParams = null }) {
   const { go } = useStore();
   const isServer = !!source;
   const hasQuery = Boolean(source?.q);
@@ -132,48 +121,77 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
   const [view, setView] = useState('grid');
   const [page, setPage] = useState(1);
   const [drawer, setDrawer] = useState(false);
+  const shopHeadRef = useRef(null);
   const perPage = 30;
 
-  const serverKey = isServer ? JSON.stringify(source) : null;
+  const serverKey = isServer ? JSON.stringify({ source, defaultSort }) : null;
   useEffect(() => setPage(1), [f, sort, serverKey]);
+
+  const goToPage = (nextPage) => {
+    setPage(nextPage);
+    if (typeof window !== 'undefined') {
+      const top = shopHeadRef.current
+        ? Math.max(0, shopHeadRef.current.getBoundingClientRect().top + window.scrollY - 120)
+        : 0;
+      window.scrollTo({ top, behavior: 'smooth' });
+    }
+  };
 
   const serverParams = useMemo(() => (isServer ? {
     ...source,
     price_max: f.maxPrice ?? undefined,
-    // The backend's in_stock validator only accepts 1/0, not the strings
-    // "true"/"false" a JS boolean serializes to (confirmed live: in_stock=true
-    // is rejected with a 422 despite the API docs describing it as boolean).
+    brand: f.brands.length > 0 ? f.brands.join(',') : undefined,
+    min_rating: f.minRating > 0 ? f.minRating : undefined,
+    on_sale: (source?.on_sale || f.onSale) ? 1 : undefined,
+    // The backend's in_stock validator only accepts 1/0, not "true"/"false".
     in_stock: f.inStock ? 1 : undefined,
     per_page: perPage,
     page,
-    ...sortToServer(sort, hasQuery),
-  } : null), [isServer, serverKey, hasQuery, f.maxPrice, f.inStock, page, sort]);
+    ...sortToServer(sort, hasQuery, defaultSort),
+  } : null), [isServer, serverKey, hasQuery, defaultSort, f.maxPrice, f.brands, f.minRating, f.onSale, f.inStock, page, sort]);
 
-  const { items: pageItems, pagination, loading: serverLoading } = useProductSearch(serverParams || {}, {
+  const { items: pageItems, pagination, loading: serverLoading, error: serverError, retry } = useProductSearch(serverParams || {}, {
     enabled: isServer,
     initialData: initialPageData,
     initialParams: initialPageParams,
   });
 
-  const facetSource = isServer ? pageItems : baseList;
-  const brands = useMemo(() => [...new Set(facetSource.map(p => (p.brand || '').trim()).filter(Boolean))].sort(), [facetSource]);
-  const priceCap = useMemo(() => Math.max(100000, Math.ceil(Math.max(...facetSource.map(p => p.price), 0) / 100000) * 100000), [facetSource]);
+  // Preserve facet options discovered on this category/query so selecting a
+  // brand or narrowing price doesn't hide the remaining sidebar checkboxes.
+  const [facetCache, setFacetCache] = useState({ key: null, brands: [], priceCap: 100000 });
+  useEffect(() => {
+    if (!isServer) return;
+    setFacetCache(prev => {
+      const sameScope = prev.key === serverKey;
+      const nextBrands = new Set(sameScope ? prev.brands : []);
+      pageItems.forEach(p => {
+        const b = (p.brand || '').trim();
+        if (b) nextBrands.add(b);
+      });
+      const batchMax = Math.max(...pageItems.map(p => p.price), 0);
+      const batchCap = Math.max(100000, Math.ceil(batchMax / 100000) * 100000);
+      const nextCap = sameScope ? Math.max(prev.priceCap, batchCap) : batchCap;
+      return { key: serverKey, brands: [...nextBrands].sort(), priceCap: nextCap };
+    });
+  }, [isServer, serverKey, pageItems]);
 
-  // Server mode: Brand/Rating/On-sale narrow further (Price/In-stock already
-  // applied server-side above) — scoped to this one loaded page.
-  const refined = useMemo(() => {
-    if (!isServer) return null;
-    return pageItems.filter(p =>
-      (f.brands.length === 0 || f.brands.includes(p.brand)) &&
-      p.rating >= f.minRating &&
-      (!f.onSale || p.off > 0)
-    );
-  }, [isServer, pageItems, f.brands, f.minRating, f.onSale]);
+  const brands = useMemo(() => {
+    if (isServer) return facetCache.key === serverKey ? facetCache.brands : [...new Set(pageItems.map(p => (p.brand || '').trim()).filter(Boolean))].sort();
+    return [...new Set((baseList || []).map(p => (p.brand || '').trim()).filter(Boolean))].sort();
+  }, [isServer, facetCache, serverKey, pageItems, baseList]);
 
-  // Client mode (small baseList): identical to this page's existing behaviour.
+  const priceCap = useMemo(() => {
+    if (isServer) {
+      if (facetCache.key === serverKey) return facetCache.priceCap;
+      return Math.max(100000, Math.ceil(Math.max(...pageItems.map(p => p.price), 0) / 100000) * 100000);
+    }
+    return Math.max(100000, Math.ceil(Math.max(...(baseList || []).map(p => p.price), 0) / 100000) * 100000);
+  }, [isServer, facetCache, serverKey, pageItems, baseList]);
+
+  // Client mode (curated sub-deal baseList): identical to existing behaviour.
   const filtered = useMemo(() => {
     if (isServer) return null;
-    let r = baseList.filter(p =>
+    let r = (baseList || []).filter(p =>
       p.price <= (f.maxPrice ?? Infinity) &&
       (f.brands.length === 0 || f.brands.includes(p.brand)) &&
       p.rating >= f.minRating &&
@@ -187,8 +205,10 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
   }, [isServer, baseList, f, sort, preserveBaseOrder]);
 
   const loading = isServer && serverLoading;
-  const shown = isServer ? (refined || []) : (filtered || []).slice((page - 1) * perPage, page * perPage);
-  const pages = isServer ? Math.max(1, pagination?.last_page || 1) : Math.max(1, Math.ceil((filtered?.length || 0) / perPage));
+  const shown = isServer ? pageItems : (filtered || []).slice((page - 1) * perPage, page * perPage);
+  const pages = isServer
+    ? Math.max(1, Number(pagination?.last_page ?? pagination?.total_pages ?? (pagination?.total ? Math.ceil(pagination.total / perPage) : 1)) || 1)
+    : Math.max(1, Math.ceil((filtered?.length || 0) / perPage));
   const displayCount = isServer ? (pagination?.total ?? shown.length) : (filtered?.length || 0);
   const activeCount = f.brands.length + (f.onSale ? 1 : 0) + (f.inStock ? 1 : 0) + (f.minRating ? 1 : 0) + (f.maxPrice != null ? 1 : 0);
 
@@ -196,7 +216,7 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
     <div className="page page-fade">
       <div className="wrap">
         {!hideChrome && <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: crumbLabel }]} />}
-        <div className="shop-head">
+        <div className="shop-head" ref={shopHeadRef}>
           <div>
             {!hideChrome && eyebrow && <div className="eyebrow">{eyebrow}</div>}
             {!hideChrome && <h1 style={{ fontSize: 30 }}>{title}</h1>}
@@ -232,6 +252,8 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
           <div className="shop-main">
             {loading ? (
               <ProductGridSkeleton count={perPage} className="shop-grid" />
+            ) : isServer && serverError && shown.length === 0 ? (
+              <EmptyState icon="refresh" title="Could not load products" body="We hit a temporary connection issue loading this catalog page." action="Try again" onAction={retry} />
             ) : shown.length === 0 ? (
               <EmptyState icon="search" title="No products match your filters" body="Try widening your price range or clearing some filters." action="Clear filters" onAction={() => setF(DEFAULT_FILTERS)} />
             ) : view === 'grid' ? (
@@ -242,13 +264,13 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
 
             {!loading && pages > 1 && (
               <div className="pager">
-                <button className="pg" disabled={page === 1} onClick={() => setPage(p => p - 1)}><Icon name="chevleft" size={16} /></button>
+                <button className="pg" disabled={page === 1} onClick={() => goToPage(page - 1)}><Icon name="chevleft" size={16} /></button>
                 {pagerList(page, pages).map((n, i) => (
                   n === '…'
                     ? <span key={'e' + i} className="pg-gap">…</span>
-                    : <button key={n} className={'pg' + (page === n ? ' on' : '')} onClick={() => setPage(n)}>{n}</button>
+                    : <button key={n} className={'pg' + (page === n ? ' on' : '')} onClick={() => goToPage(n)}>{n}</button>
                 ))}
-                <button className="pg" disabled={page === pages} onClick={() => setPage(p => p + 1)}><Icon name="chevright" size={16} /></button>
+                <button className="pg" disabled={page === pages} onClick={() => goToPage(page + 1)}><Icon name="chevright" size={16} /></button>
               </div>
             )}
           </div>
@@ -288,13 +310,20 @@ export function ListCard({ product, onOpen, onAdd }) {
   );
 }
 
-export function ShopPage({ cat, sub }) {
-  const { go } = useStore();
+export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory = null }) {
+  const { go, catalogVersion } = useStore();
+  void catalogVersion;
   const isDeals = cat === 'deals';
   const isNew = cat === 'new';
   const isTrending = cat === 'trending';
   const isAll = cat === 'all' || !cat;
-  const meta = CATEGORIES.find(c => c.slug === cat);
+  const storeMeta = CATEGORIES.find(c => c.slug === cat);
+  const meta = storeMeta || (initialCategory ? {
+    id: initialCategory.id,
+    slug: initialCategory.slug || cat,
+    name: initialCategory.name,
+    count: Number(initialCategory.products_count ?? initialCategory.count ?? 0) || 0,
+  } : null);
   const [dealsConfig, setDealsConfig] = useState(DEFAULT_DEALS);
 
   useEffect(() => {
@@ -309,46 +338,51 @@ export function ShopPage({ cat, sub }) {
   const activeDeals = useMemo(() => dealsConfig.filter(d => d.active !== false), [dealsConfig]);
   const selectedDeal = isDeals && sub ? activeDeals.find(d => d.slug === sub || d.id === sub) : null;
 
-  const subInfo = !isDeals && sub ? getSubcatIndex()[cat + '/' + sub] : null;
+  const subInfo = !isDeals && sub
+    ? (getSubcatIndex()[cat + '/' + sub] || (initialSubcategory ? { label: initialSubcategory.name, parent: cat } : null))
+    : null;
 
-  // `base` (client mode) is used for Deals/New/Trending — no backend filter
-  // exists for discount/bestseller/recency (confirmed live: a
-  // discount_active query param is silently ignored, and there's no
-  // is_bestseller/is_featured param at all — see lib/api.json), so these
-  // stay a best-effort scan over the small catalog sample StoreProvider
-  // loads for Home/mega-menu. `source` (server mode) drives the plain
-  // category/subcategory/All-Products path, querying the real backend
-  // directly — this used to filter that same small PRODUCTS sample via
-  // byCat(cat), which only ever covered a tiny fraction of the real
-  // catalog's 11,000+ products.
+  // All catalog views (All, Category, Subcategory, Deals, New Arrivals,
+  // Trending) query the real backend with server-driven pagination so every
+  // page shows complete products and accurate page counts. Only a curated
+  // CMS sub-deal with explicitly pinned product IDs falls back to client mode.
   let base = null;
   let source = null;
+  let defaultSort = null;
   if (isDeals) {
-    const seen = new Set();
-    const merged = [];
-    const pushIfDiscounted = (p) => {
-      if (p && hasProductDiscount(p) && !seen.has(p.id)) {
-        seen.add(p.id);
-        merged.push(p);
-      }
-    };
-    if (selectedDeal) {
-      (selectedDeal.productIds || []).forEach(id => pushIfDiscounted(byId(id)));
+    if (selectedDeal && Array.isArray(selectedDeal.productIds) && selectedDeal.productIds.length > 0) {
+      const seen = new Set();
+      const merged = [];
+      const pushIfDiscounted = (p) => {
+        if (p && hasProductDiscount(p) && !seen.has(p.id)) {
+          seen.add(p.id);
+          merged.push(p);
+        }
+      };
+      selectedDeal.productIds.forEach(id => pushIfDiscounted(byId(id)));
       if (selectedDeal.id === 'flash-sales' || selectedDeal.slug === 'flash-sales') {
         PRODUCTS.filter(p => isExpiringWithinDays(p, 3)).forEach(pushIfDiscounted);
       }
+      if (merged.length > 0) {
+        base = merged;
+      } else {
+        source = { on_sale: 1 };
+      }
     } else {
-      activeDeals.forEach(d => (d.productIds || []).forEach(id => pushIfDiscounted(byId(id))));
-      PRODUCTS.filter(p => isExpiringWithinDays(p, 3)).forEach(pushIfDiscounted);
-      PRODUCTS.filter(hasProductDiscount).forEach(pushIfDiscounted);
+      source = { on_sale: 1 };
     }
-    base = merged;
-  } else if (isNew || isTrending) {
-    base = isNew ? PRODUCTS.filter(p => (p.badges || []).includes('new')) : PRODUCTS.filter(p => p.bestseller);
-    if (subInfo) base = base.filter(p => p.subcategoryName === subInfo.label);
+  } else if (isNew) {
+    source = {};
+    defaultSort = 'new';
+  } else if (isTrending) {
+    source = { bestseller: 1 };
   } else {
-    const subcategoryId = subInfo ? SUBCAT_IDS[`${cat}/${subInfo.label}`] : undefined;
-    source = { category_id: isAll ? undefined : meta?.id, subcategory_id: subcategoryId };
+    const resolvedCatId = isAll ? undefined : meta?.id;
+    const resolvedSubId = initialSubcategory?.id ?? (subInfo ? SUBCAT_IDS[`${cat}/${subInfo.label}`] : undefined);
+    source = {
+      ...(resolvedCatId != null ? { category_id: resolvedCatId } : (!isAll && cat ? { category_slug: cat } : {})),
+      ...(resolvedSubId != null ? { subcategory_id: resolvedSubId } : (!isDeals && sub ? { subcategory_slug: sub } : {})),
+    };
   }
 
   const title = selectedDeal ? selectedDeal.title : subInfo ? subInfo.label : isDeals ? 'Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isAll ? 'All Products' : (meta?.name || 'Shop');
@@ -369,7 +403,7 @@ export function ShopPage({ cat, sub }) {
           </div>
         </div>
       )}
-      <ShopShell baseList={base} source={source} title={title} eyebrow={eyebrow} crumbLabel={title} />
+      <ShopShell baseList={base} source={source} defaultSort={defaultSort} title={title} eyebrow={eyebrow} crumbLabel={title} />
     </>
   );
 }

@@ -20,8 +20,9 @@ async function findCategoryPair(catSlug, subSlug) {
   const data = await fetchApiJson('/categories', { revalidate: 600 });
   const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
   const category = list.find((c) => c?.slug === catSlug) || null;
+  const slugifyName = (s) => String(s || '').toLowerCase().replace(/[’'`]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const subcategory = Array.isArray(category?.subcategories)
-    ? category.subcategories.find((s) => s?.slug === subSlug) || null
+    ? category.subcategories.find((s) => s?.slug === subSlug || slugifyName(s?.name) === subSlug) || null
     : null;
   return { category, subcategory };
 }
@@ -75,7 +76,7 @@ export default async function ShopCatSubPage({ params }) {
   return (
     <>
       <JsonLd data={jsonLd} />
-      <ShopPage cat={cat} sub={sub} />
+      <ShopPage cat={cat} sub={sub} initialCategory={category} initialSubcategory={subcategory} />
     </>
   );
 }

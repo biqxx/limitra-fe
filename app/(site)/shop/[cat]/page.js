@@ -69,7 +69,7 @@ export default async function ShopCatPage({ params }) {
   return (
     <>
       <JsonLd data={jsonLd} />
-      <ShopPage cat={cat} />
+      <ShopPage cat={cat} initialCategory={category} />
     </>
   );
 }
