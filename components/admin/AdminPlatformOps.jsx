@@ -18,6 +18,7 @@ import { hasPermission } from '@/lib/auth/permissions';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, EmptyState, Pager, SkeletonRows, usePager } from './AdminShared';
 import { AdminAiRecategorizeCard } from './AdminAiRecategorizeCard';
+import { AdminBulkUpdateQueueCard } from './AdminBulkUpdateQueueCard';
 
 const asList = (res) => (Array.isArray(res) ? res : res?.items || res?.data || []);
 
@@ -374,6 +375,7 @@ export function AdminSettings() {
   const { user } = useStore();
   const canManage = hasPermission(user, 'settings.manage');
   const canRecategorizeAi = hasPermission(user, 'catalog.ai_recategorize');
+  const canBulkUpdateQueue = hasPermission(user, 'catalog.bulk_update_queue');
   const addToast = useAdminToast();
   const [health, setHealth] = useState(null);
   const [settings, setSettings] = useState([]);
@@ -418,6 +420,7 @@ export function AdminSettings() {
         </div>
       )}
       {canRecategorizeAi && <AdminAiRecategorizeCard />}
+      {canBulkUpdateQueue && <AdminBulkUpdateQueueCard />}
       <div className="panel" style={{ padding: 0 }}>
         {!loaded ? <SkeletonRows rows={6} /> : shown.length === 0 ? (
           <EmptyState icon="lock" title="No settings returned" description="System configuration keys will appear here when available." />
