@@ -92,6 +92,9 @@ export function MicrostoreProvider({ children }) {
   const [products, setProducts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [analyticsError, setAnalyticsError] = useState('');
+  const [earnings, setEarnings] = useState(null);
+  const [earningsLoading, setEarningsLoading] = useState(true);
+  const [earningsError, setEarningsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
@@ -102,11 +105,20 @@ export function MicrostoreProvider({ children }) {
     setLoading(true);
     setError('');
     setAnalyticsError('');
+    setEarningsLoading(true);
+    setEarningsError('');
     try {
       myMicrostoreApi.analytics().then((result) => {
         if (id === refreshId.current) setAnalytics(result?.analytics || result || null);
       }).catch((error) => {
         if (id === refreshId.current) setAnalyticsError(messageFrom(error));
+      });
+      myMicrostoreApi.earnings().then((result) => {
+        if (id === refreshId.current) setEarnings(result || null);
+      }).catch((error) => {
+        if (id === refreshId.current) setEarningsError(messageFrom(error));
+      }).finally(() => {
+        if (id === refreshId.current) setEarningsLoading(false);
       });
       const storeRes = await myMicrostoreApi.get();
       if (id !== refreshId.current) return;
@@ -165,8 +177,8 @@ export function MicrostoreProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
-    [store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
+    () => ({ store, products, analytics, analyticsError, earnings, earningsLoading, earningsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
+    [store, products, analytics, analyticsError, earnings, earningsLoading, earningsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
   );
 
   return <MicrostoreCtx.Provider value={value}>{children}</MicrostoreCtx.Provider>;
@@ -361,17 +373,22 @@ export function ComingSoon({ title, desc, icon, bullets }) {
 export function MSOverview() { return <StoreOverview api={myMicrostoreApi} dashboard={useMicrostore()} />; }
 
 export function StoreOverview({ api, dashboard }) {
-  const { products, analytics, analyticsError, refresh } = dashboard;
-  const [balance, setBalance] = useState({ loading: true });
+  const { products, analytics, analyticsError, earnings, earningsLoading, earningsError, refresh } = dashboard;
+  const hasProviderEarnings = 'earnings' in (dashboard || {});
+  const [fallbackBalance, setFallbackBalance] = useState({ loading: !hasProviderEarnings });
   useEffect(() => {
+    if (hasProviderEarnings) return;
     let active = true;
     api.earnings().then((result) => {
-      if (active) setBalance({ value: result?.available_balance });
+      if (active) setFallbackBalance({ value: result?.available_balance });
     }).catch((error) => {
-      if (active) setBalance({ error: messageFrom(error) });
+      if (active) setFallbackBalance({ error: messageFrom(error) });
     });
     return () => { active = false; };
-  }, [api]);
+  }, [api, hasProviderEarnings]);
+  const balance = hasProviderEarnings
+    ? { loading: Boolean(earningsLoading), value: earnings?.available_balance, error: earningsError || '' }
+    : fallbackBalance;
   const totalSales = analytics?.total_sales ?? analytics?.total_revenue ?? null;
   const ordersCount = analytics?.orders_count ?? analytics?.total_orders ?? null;
   const series = Array.isArray(analytics?.series) ? analytics.series : [];
@@ -1258,7 +1275,7 @@ export function MSInventory() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myMicrostoreApi.inventory({ per_page: 100 })
+    myMicrostoreApi.inventory({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((i) => ({
         product: pick(i, ['name', 'product_name'], null) || pick(i.product || {}, ['name', 'title'], `Product #${pick(i, ['product_id'], '—')}`),
         stock: Number(pick(i, ['stock', 'quantity', 'stock_quantity'], 0)),
@@ -1317,7 +1334,7 @@ export function MSCustomers() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myMicrostoreApi.customers({ per_page: 100 })
+    myMicrostoreApi.customers({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((c) => ({
         name: pick(c, ['name'], null) || pick(c.user || c.customer || {}, ['name'], 'Customer'),
         email: pick(c, ['email'], null) || pick(c.user || c.customer || {}, ['email'], ''),
@@ -1362,7 +1379,7 @@ export function MSReviews() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myMicrostoreApi.reviews({ per_page: 100 })
+    myMicrostoreApi.reviews({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((r) => ({
         product: pick(r, ['product_name'], null) || pick(r.product || {}, ['name', 'title'], `Product #${pick(r, ['product_id'], '—')}`),
         customer: pick(r, ['customer_name'], null) || pick(r.user || r.customer || {}, ['name'], 'Customer'),
@@ -1605,7 +1622,7 @@ export function MSTransactions() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myMicrostoreApi.transactions({ per_page: 100 })
+    myMicrostoreApi.transactions({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((t) => ({
         type: pick(t, ['type'], 'transaction'),
         amount: Number(pick(t, ['amount'], 0)),
@@ -1652,7 +1669,7 @@ export function MSMessages() {
   const [activeId, setActiveId] = useState(null);
 
   const loadConversations = useCallback(async () => {
-    const result = await myMicrostoreApi.chats({ per_page: 50 });
+    const result = await myMicrostoreApi.chats({ per_page: 25 });
     setConvos(unwrapList(result).map(normalizeConvoSummary));
   }, []);
 

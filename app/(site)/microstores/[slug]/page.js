@@ -8,6 +8,8 @@ import {
   truncateText,
 } from '@/lib/seo';
 
+export const revalidate = 60;
+
 async function getMicrostore(slug) {
   if (!slug) return null;
   const data = await fetchApiJson(`/microstores/${encodeURIComponent(slug)}`, { revalidate: 300 });

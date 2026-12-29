@@ -36,7 +36,7 @@ export function AdminProcurement() {
       const jobs = [];
       if (canReadOrders) {
         jobs.push(
-          adminProcurementApi.list({ per_page: 100 })
+          adminProcurementApi.list({ per_page: 30 })
             .then((res) => setOrders(asList(res)))
             .catch((err) => addToast(messageFrom(err)))
         );
@@ -334,7 +334,7 @@ export function AdminReviews() {
 
   const load = useCallback(async () => {
     try {
-      const res = await adminReviewsApi.list({ per_page: 100 });
+      const res = await adminReviewsApi.list({ per_page: 30 });
       setReviews(asList(res));
     } catch (err) {
       addToast(messageFrom(err));

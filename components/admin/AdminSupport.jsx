@@ -158,7 +158,7 @@ export function AdminSupport() {
 
   const loadAll = useCallback(async () => {
     try {
-      const res = await adminSupportTicketsApi.list({ per_page: 100 });
+      const res = await adminSupportTicketsApi.list({ per_page: 30 });
       setTickets(asList(res).map(normalizeTicket));
     } catch (error) {
       toast(messageFrom(error));

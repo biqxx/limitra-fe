@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi } from '@/components/charts/Charts';
@@ -153,7 +153,7 @@ export function AdminCustomers() {
 
   const load = useCallback(async () => {
     try {
-      const res = await adminUsersApi.list({ role: 'user', per_page: 100 });
+      const res = await adminUsersApi.list({ role: 'user', per_page: 30 });
       setUsers(asList(res));
     } catch (error) {
       addToast(messageFrom(error));
@@ -461,6 +461,7 @@ export function AdminAffiliates() {
   const [section, setSection] = useState('partners');
   const [affiliates, setAffiliates] = useState([]);
   const [pendingApps, setPendingApps] = useState(null);
+  const [pendingWdCount, setPendingWdCount] = useState(null);
   const [applicationPage, setApplicationPage] = useState(1);
   const [applicationPerPage, setApplicationPerPage] = useState(10);
   const [applicationResult, setApplicationResult] = useState(null);
@@ -477,30 +478,45 @@ export function AdminAffiliates() {
   const [payout, setPayout] = useState(null);
   const [settling, setSettling] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadedSections, setLoadedSections] = useState({});
+  const loadedSectionsRef = useRef(new Set());
   const [view, setView] = useState(null);
   const [invite, setInvite] = useState(false);
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('all');
 
-  const loadAll = useCallback(async () => {
+  const loadSection = useCallback(async (targetSection, { force = false } = {}) => {
+    if (!force && loadedSectionsRef.current.has(targetSection)) return;
     try {
-      const [affRes, appRes, wdRes, commRes, resList, rulesRes] = await Promise.all([
-        adminAffiliatesApi.list({ per_page: 100 }).catch(() => []),
-        adminAffiliatesApi.applications({ status: 'pending', per_page: 1 }).catch(() => null),
-        adminAffiliatesApi.withdrawals({ per_page: 100 }).catch(() => []),
-        adminAffiliatesApi.commissions({ per_page: 100 }).catch(() => []),
-        adminAffiliatesApi.resources({ per_page: 100 }).catch(() => []),
-        adminAffiliatesApi.rules().catch(() => null),
-      ]);
-      setAffiliates(asList(affRes));
-      setPendingApps(appRes?.pagination?.total ?? null);
-      setWithdrawals(asList(wdRes));
-      setCommissions(asList(commRes));
-      setResources(asList(resList));
-      if (rulesRes) {
-        setRules(rulesRes);
-        setRulesDraft(JSON.stringify(rulesRes, null, 2));
+      if (targetSection === 'partners') {
+        const [affRes, appRes, wdCountRes] = await Promise.all([
+          adminAffiliatesApi.list({ per_page: 25 }).catch(() => []),
+          adminAffiliatesApi.applications({ status: 'pending', per_page: 1 }).catch(() => null),
+          adminAffiliatesApi.withdrawals({ status: 'pending', per_page: 1 }).catch(() => null),
+        ]);
+        setAffiliates(asList(affRes));
+        setPendingApps(appRes?.pagination?.total ?? null);
+        setPendingWdCount(wdCountRes?.pagination?.total ?? asList(wdCountRes).length);
+      } else if (targetSection === 'withdrawals') {
+        const wdRes = await adminAffiliatesApi.withdrawals({ per_page: 25 }).catch(() => []);
+        const list = asList(wdRes);
+        setWithdrawals(list);
+        setPendingWdCount(list.filter(w => String(w.status || '').toLowerCase() === 'pending').length);
+      } else if (targetSection === 'commissions') {
+        const commRes = await adminAffiliatesApi.commissions({ per_page: 25 }).catch(() => []);
+        setCommissions(asList(commRes));
+      } else if (targetSection === 'resources') {
+        const resList = await adminAffiliatesApi.resources({ per_page: 25 }).catch(() => []);
+        setResources(asList(resList));
+      } else if (targetSection === 'rules') {
+        const rulesRes = await adminAffiliatesApi.rules().catch(() => null);
+        if (rulesRes) {
+          setRules(rulesRes);
+          setRulesDraft(JSON.stringify(rulesRes, null, 2));
+        }
       }
+      loadedSectionsRef.current.add(targetSection);
+      setLoadedSections(prev => (prev[targetSection] ? prev : { ...prev, [targetSection]: true }));
     } catch (error) {
       addToast(messageFrom(error));
     } finally {
@@ -508,8 +524,24 @@ export function AdminAffiliates() {
     }
   }, [addToast]);
 
+  const loadAll = useCallback(async () => {
+    loadedSectionsRef.current.clear();
+    setLoadedSections({});
+    const jobs = [loadSection('partners', { force: true })];
+    if (section !== 'partners' && section !== 'applications') {
+      jobs.push(loadSection(section, { force: true }));
+    }
+    await Promise.all(jobs);
+  }, [loadSection, section]);
+
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { loadAll(); }, [loadAll]);
+  useEffect(() => { loadSection('partners'); }, [loadSection]);
+
+  useEffect(() => {
+    if (section !== 'partners' && section !== 'applications') {
+      loadSection(section);
+    }
+  }, [section, loadSection]);
 
   const applicationFilter = q.trim();
   const applicationKey = JSON.stringify([tab, applicationFilter, applicationPage, applicationPerPage, applicationRevision]);
@@ -563,7 +595,7 @@ export function AdminAffiliates() {
   const { shown, pagerProps } = usePager(filteredRows, q + tab + section);
 
   const totalEarnings = affiliates.reduce((s, a) => s + Number(a.total_earnings ?? a.earnings ?? 0), 0);
-  const pendingWd = withdrawals.filter(w => String(w.status || '').toLowerCase() === 'pending').length;
+  const pendingWd = pendingWdCount ?? withdrawals.filter(w => String(w.status || '').toLowerCase() === 'pending').length;
 
   const act = async (fn, msg) => {
     try {
@@ -637,9 +669,9 @@ export function AdminAffiliates() {
         {[
           ['partners', `Partners (${affiliates.length})`],
           ['applications', pendingApps === null ? 'Applications' : `Applications (${pendingApps} pending)`],
-          ['withdrawals', `Withdrawals (${withdrawals.length})`],
-          ['commissions', `Commissions (${commissions.length})`],
-          ['resources', `Resources (${resources.length})`],
+          ['withdrawals', loadedSections.withdrawals ? `Withdrawals (${withdrawals.length})` : 'Withdrawals'],
+          ['commissions', loadedSections.commissions ? `Commissions (${commissions.length})` : 'Commissions'],
+          ['resources', loadedSections.resources ? `Resources (${resources.length})` : 'Resources'],
           ['rules', 'Program rules'],
         ].map(([k, lbl]) => (
           <button key={k} className={'adm-chip' + (section === k ? ' on' : '')} onClick={() => { setSection(k); setTab(k === 'applications' ? 'pending' : 'all'); setApplicationPage(1); setQ(''); }}>{lbl}</button>

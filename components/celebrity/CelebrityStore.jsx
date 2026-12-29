@@ -87,6 +87,9 @@ export function CelebrityStoreProvider({ children }) {
   const [products, setProducts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [analyticsError, setAnalyticsError] = useState('');
+  const [earnings, setEarnings] = useState(null);
+  const [earningsLoading, setEarningsLoading] = useState(true);
+  const [earningsError, setEarningsError] = useState('');
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
@@ -97,11 +100,20 @@ export function CelebrityStoreProvider({ children }) {
     setLoading(true);
     setError('');
     setAnalyticsError('');
+    setEarningsLoading(true);
+    setEarningsError('');
     try {
       myCelebrityStoreApi.analytics().then((result) => {
         if (id === refreshId.current) setAnalytics(result?.analytics || result || null);
       }).catch((error) => {
         if (id === refreshId.current) setAnalyticsError(messageFrom(error));
+      });
+      myCelebrityStoreApi.earnings().then((result) => {
+        if (id === refreshId.current) setEarnings(result || null);
+      }).catch((error) => {
+        if (id === refreshId.current) setEarningsError(messageFrom(error));
+      }).finally(() => {
+        if (id === refreshId.current) setEarningsLoading(false);
       });
       const storeRes = await myCelebrityStoreApi.get();
       if (id !== refreshId.current) return;
@@ -160,8 +172,8 @@ export function CelebrityStoreProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
-    [store, products, analytics, analyticsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
+    () => ({ store, products, analytics, analyticsError, earnings, earningsLoading, earningsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal }),
+    [store, products, analytics, analyticsError, earnings, earningsLoading, earningsError, loading, notFound, error, refresh, updateStoreLocal, addProductLocal, updateProductLocal, removeProductLocal],
   );
 
   return <CelebrityStoreCtx.Provider value={value}>{children}</CelebrityStoreCtx.Provider>;
@@ -493,7 +505,7 @@ export function CSInventory() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myCelebrityStoreApi.inventory({ per_page: 100 })
+    myCelebrityStoreApi.inventory({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((i) => ({
         product: pick(i, ['name', 'product_name'], null) || pick(i.product || {}, ['name', 'title'], `Product #${pick(i, ['product_id'], '—')}`),
         stock: Number(pick(i, ['stock', 'quantity', 'stock_quantity'], 0)),
@@ -552,7 +564,7 @@ export function CSCustomers() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myCelebrityStoreApi.customers({ per_page: 100 })
+    myCelebrityStoreApi.customers({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((c) => ({
         name: pick(c, ['name'], null) || pick(c.user || c.customer || {}, ['name'], 'Customer'),
         email: pick(c, ['email'], null) || pick(c.user || c.customer || {}, ['email'], ''),
@@ -597,7 +609,7 @@ export function CSReviews() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myCelebrityStoreApi.reviews({ per_page: 100 })
+    myCelebrityStoreApi.reviews({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((r) => ({
         product: pick(r, ['product_name'], null) || pick(r.product || {}, ['name', 'title'], `Product #${pick(r, ['product_id'], '—')}`),
         customer: pick(r, ['customer_name'], null) || pick(r.user || r.customer || {}, ['name'], 'Customer'),
@@ -764,7 +776,7 @@ export function CSTransactions() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    myCelebrityStoreApi.transactions({ per_page: 100 })
+    myCelebrityStoreApi.transactions({ per_page: 25 })
       .then((res) => setItems(unwrapList(res).map((t) => ({
         type: pick(t, ['type'], 'transaction'),
         amount: Number(pick(t, ['amount'], 0)),
@@ -811,7 +823,7 @@ export function CSMessages() {
   const [activeId, setActiveId] = useState(null);
 
   const loadConversations = useCallback(async () => {
-    const result = await myCelebrityStoreApi.chats({ per_page: 50 });
+    const result = await myCelebrityStoreApi.chats({ per_page: 25 });
     setConvos(unwrapList(result).map(normalizeConvoSummary));
   }, []);
 

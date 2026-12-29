@@ -44,9 +44,10 @@ export function priceSort(a, b, s) {
 // sort_by=rating request is rejected outright). 'relevance'/'new'/'rating'
 // all become newest-first since there's no real relevance ranking,
 // recency filter, or rating sort server-side.
-function sortToServer(sort) {
+function sortToServer(sort, hasQuery = false) {
   if (sort === 'low') return { sort_by: 'price', sort_dir: 'asc' };
   if (sort === 'high') return { sort_by: 'price', sort_dir: 'desc' };
+  if (hasQuery && sort === 'relevance') return { sort: 'relevance' };
   return { sort_by: 'id', sort_dir: 'desc' };
 }
 
@@ -122,9 +123,10 @@ export function FilterPanel({ f, setF, brands, priceCap, idPrefix = 'a' }) {
 // small PRODUCTS sample), just now correctly scoped per-category instead of
 // one global stale cache. Price range and In-stock *are* real backend
 // filters, so in server mode those go into the query itself.
-function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = false, preserveBaseOrder = false }) {
+function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = false, preserveBaseOrder = false, initialPageData = null, initialPageParams = null }) {
   const { go } = useStore();
   const isServer = !!source;
+  const hasQuery = Boolean(source?.q);
   const [f, setF] = useState(DEFAULT_FILTERS);
   const [sort, setSort] = useState('relevance');
   const [view, setView] = useState('grid');
@@ -144,10 +146,14 @@ function ShopShell({ baseList, source, title, eyebrow, crumbLabel, hideChrome = 
     in_stock: f.inStock ? 1 : undefined,
     per_page: perPage,
     page,
-    ...sortToServer(sort),
-  } : null), [isServer, serverKey, f.maxPrice, f.inStock, page, sort]);
+    ...sortToServer(sort, hasQuery),
+  } : null), [isServer, serverKey, hasQuery, f.maxPrice, f.inStock, page, sort]);
 
-  const { items: pageItems, pagination, loading: serverLoading } = useProductSearch(serverParams || {}, { enabled: isServer });
+  const { items: pageItems, pagination, loading: serverLoading } = useProductSearch(serverParams || {}, {
+    enabled: isServer,
+    initialData: initialPageData,
+    initialParams: initialPageParams,
+  });
 
   const facetSource = isServer ? pageItems : baseList;
   const brands = useMemo(() => [...new Set(facetSource.map(p => (p.brand || '').trim()).filter(Boolean))].sort(), [facetSource]);
@@ -387,48 +393,24 @@ export function CategoryBanner({ meta }) {
   );
 }
 
-export function SearchPage({ q }) {
-  const { go, query, catalogVersion, catalogLoading, searchHistory } = useStore();
-  const term = q ?? query ?? '';
-  const clean = term.toLowerCase().trim();
+export function SearchPage({ q, initialSearch = null }) {
+  const { go, query, searchHistory } = useStore();
+  const term = (q ?? query ?? '').trim();
+  const clean = term.toLowerCase();
   const isBlank = !clean;
-  const [remoteState, setRemoteState] = useState({ query: '', items: [], failed: false });
-
-  useEffect(() => {
-    if (!clean) return;
-    let cancelled = false;
-    productsApi.list({ q: term.trim(), sort: 'relevance', per_page: 100, summary: 1 })
-      .then(res => {
-        if (cancelled) return;
-        const raw = Array.isArray(res) ? res : res?.items || res?.data?.items || res?.data || [];
-        const mapped = applyStoredVariants(raw.map(p => mapStorefrontProduct(p)));
-        setRemoteState({ query: clean, items: mapped, failed: false });
-      })
-      .catch(() => {
-        if (!cancelled) setRemoteState({ query: clean, items: [], failed: true });
-      });
-    return () => { cancelled = true; };
-  }, [clean, term]);
-
-  // catalogVersion isn't read inside — it's here so the fallback / blank list
-  // recomputes once the async catalog load populates PRODUCTS.
-  const localResults = useMemo(() => {
-    if (isBlank) return PRODUCTS;
-    const words = clean.split(/\s+/).filter(Boolean);
-    return PRODUCTS.filter(p => {
-      const hay = [p.name, p.brand, p.category, p.subcategoryName, p.desc].filter(Boolean).join(' ').toLowerCase();
-      return words.every(w => hay.includes(w));
-    });
-  }, [clean, isBlank, catalogVersion]);
-
-  const searching = !isBlank && remoteState.query !== clean;
-  const results = isBlank || remoteState.failed ? localResults : remoteState.items;
   const popular = ['Smartphones', 'Power bank', 'Headphones', 'Sneakers', 'Watches'];
 
-  if (isBlank && catalogLoading) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Loading products…</div>;
-  if (searching) return <div className="page-loader" role="status"><div className="page-loader-spinner" />Searching products…</div>;
+  const searchSource = useMemo(() => (isBlank ? {} : { q: term }), [isBlank, term]);
+  const initialPageParams = useMemo(
+    () => (isBlank ? null : { q: term, sort: 'relevance', per_page: 30, page: 1 }),
+    [isBlank, term]
+  );
 
-  if (results.length === 0) {
+  // Use server-driven pagination (per_page: 30, summary=1) with optional SSR
+  // initialSearch data so direct loads render immediately with zero spinner,
+  // and in-app searches show a grid skeleton instead of a full-page loader.
+  const hasKnownEmptySsr = !isBlank && initialSearch && Array.isArray(initialSearch.items) && initialSearch.items.length === 0;
+  if (hasKnownEmptySsr) {
     return (
       <div className="page page-fade"><div className="wrap">
         <Breadcrumbs items={[{ label: 'Home', to: ['home'] }, { label: 'Search' }]} />
@@ -458,7 +440,16 @@ export function SearchPage({ q }) {
         </div>
       )}
     </div>
-      <ShopShell key={clean} baseList={results} preserveBaseOrder={!isBlank && !remoteState.failed} title={(isBlank ? 'All products' : 'Search results')} crumbLabel="Search" hideChrome />
+      <ShopShell
+        key={clean}
+        source={searchSource}
+        initialPageData={initialSearch}
+        initialPageParams={initialPageParams}
+        preserveBaseOrder={!isBlank}
+        title={isBlank ? 'All products' : 'Search results'}
+        crumbLabel="Search"
+        hideChrome
+      />
     </div>
   );
 }

@@ -40,31 +40,36 @@ export function AdminDeals() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cRes, pRes] = await Promise.allSettled([
-        adminContentApi.list({ per_page: 100 }),
-        adminProductsApi.list({ per_page: 100 }),
-      ]);
-      if (cRes.status === 'fulfilled') {
-        const list = asList(cRes.value);
-        const entry = list.find(e => e.slug === DEALS_CONTENT_SLUG || e.key === DEALS_CONTENT_SLUG);
-        if (entry) {
-          setEntryId(entry.id);
-          setDeals(parseDeals(entry));
-        }
+      const cRes = await adminContentApi.list({ slug: DEALS_CONTENT_SLUG, per_page: 1 });
+      const list = asList(cRes);
+      const entry = list.find(e => e.slug === DEALS_CONTENT_SLUG || e.key === DEALS_CONTENT_SLUG);
+      const parsedDeals = entry ? parseDeals(entry) : DEFAULT_DEALS;
+      if (entry) {
+        setEntryId(entry.id);
+        setDeals(parsedDeals);
       }
-      if (pRes.status === 'fulfilled') {
-        const firstRes = pRes.value;
-        const firstItems = asList(firstRes);
-        const lastPage = Math.min(Number(firstRes?.pagination?.last_page ?? firstRes?.data?.pagination?.last_page) || 1, 20);
-        const restItems = lastPage > 1
-          ? (await Promise.all(
-              Array.from({ length: lastPage - 1 }, (_, i) =>
-                adminProductsApi.list({ per_page: 100, page: i + 2 }).then(asList).catch(() => [])
-              )
-            )).flat()
-          : [];
+
+      // Fetch ONLY the products referenced in the configured deals instead of
+      // downloading 20 pages of the entire catalog.
+      const neededIds = Array.from(new Set(
+        parsedDeals.flatMap(d => (Array.isArray(d?.productIds) ? d.productIds : []))
+          .map(id => Number(id))
+          .filter(id => Number.isFinite(id) && id > 0)
+      ));
+      if (neededIds.length > 0) {
+        const chunks = [];
+        for (let i = 0; i < neededIds.length; i += 100) {
+          chunks.push(neededIds.slice(i, i + 100));
+        }
+        const results = await Promise.all(
+          chunks.map(chunk =>
+            adminProductsApi.list({ ids: chunk.join(','), per_page: chunk.length, summary: 1 })
+              .then(asList)
+              .catch(() => [])
+          )
+        );
         const map = {};
-        [...firstItems, ...restItems].forEach(p => { if (p?.id != null) map[p.id] = p; });
+        results.flat().forEach(p => { if (p?.id != null) map[p.id] = p; });
         setProductMap(prev => ({ ...prev, ...map }));
       }
     } finally {
@@ -89,7 +94,7 @@ export function AdminDeals() {
     let active = true;
     setSearching(true);
     const timer = setTimeout(() => {
-      adminProductsApi.list({ q, per_page: 15 })
+      adminProductsApi.list({ q, per_page: 15, summary: 1 })
         .then(res => {
           if (!active) return;
           const items = asList(res);

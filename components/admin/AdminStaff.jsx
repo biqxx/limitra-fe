@@ -434,7 +434,7 @@ export function AdminStaff() {
   const load = useCallback(async () => {
     try {
       const [usersRes, rolesRes, invRes] = await Promise.allSettled([
-        adminUsersApi.list({ per_page: 100 }),
+        adminUsersApi.list({ per_page: 30 }),
         adminRolesApi.list(),
         adminRolesApi.invitations(),
       ]);

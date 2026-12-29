@@ -67,8 +67,8 @@ export function AdminCareers() {
 
   const load = useCallback(async () => {
     const [jRes, aRes] = await Promise.allSettled([
-      adminCareersApi.jobs({ per_page: 100 }),
-      adminCareersApi.applications({ per_page: 100 }),
+      adminCareersApi.jobs({ per_page: 30 }),
+      adminCareersApi.applications({ per_page: 30 }),
     ]);
     if (jRes.status === 'fulfilled') setJobs(asList(jRes.value));
     if (aRes.status === 'fulfilled') setApps(asList(aRes.value));
@@ -263,7 +263,7 @@ export function AdminNotifications() {
 
   const load = useCallback(async () => {
     const [nRes, sRes] = await Promise.allSettled([
-      adminNotificationsApi.list({ per_page: 100 }),
+      adminNotificationsApi.list({ per_page: 30 }),
       canManage ? adminNotificationsApi.settings() : Promise.resolve([]),
     ]);
     if (nRes.status === 'fulfilled') setItems(asList(nRes.value));
@@ -324,7 +324,7 @@ export function AdminMailLogs() {
 
   const load = useCallback(async () => {
     try {
-      const res = await adminMailLogsApi.list({ per_page: 100 });
+      const res = await adminMailLogsApi.list({ per_page: 30 });
       setLogs(asList(res));
     } catch (err) {
       addToast(messageFrom(err));

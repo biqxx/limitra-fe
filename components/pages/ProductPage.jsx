@@ -4,6 +4,7 @@ import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
+import { hasAnyAdminAccess } from '@/lib/auth/permissions';
 import { Thumb, REAL_IMG, Placeholder, Stars, QtyStepper, Breadcrumbs, SectionHead, ProductCard, EmptyState, DiscountTimer, Skel, SkeletonLines } from '@/components/ui/Shared';
 import { ShareButton } from '@/components/share/Share';
 import { VideoStage, normalizeVideo } from '@/components/video/Video';
@@ -243,10 +244,10 @@ function ReviewBreakdown({ product }) {
 }
 
 export function ProductPage({ id, initialProduct }) {
-  const { go, addToCart, toggleWish, wish, catalogLoading, isAuthenticated, toast, trackEvent } = useStore();
+  const { go, addToCart, toggleWish, wish, catalogLoading, isAuthenticated, user, toast, trackEvent } = useStore();
   const catalogProduct = bySlug(id) || byId(id);
   const [productDetails, setProductDetails] = useState(() => initialProduct ? mapProductDetails(initialProduct, false) : null);
-  const [detailLoading, setDetailLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(() => !initialProduct);
   const product = useMemo(() => {
     if (catalogProduct && productDetails && (productDetails.id === catalogProduct.id || productDetails.slug === catalogProduct.slug)) {
       return { ...catalogProduct, ...productDetails };
@@ -321,17 +322,33 @@ export function ProductPage({ id, initialProduct }) {
   const [relatedRemote, setRelatedRemote] = useState([]);
   const [alternativesRemote, setAlternativesRemote] = useState([]);
 
+  const isStaffPreview = hasAnyAdminAccess(user);
+
   useEffect(() => {
     if (!id) { setDetailLoading(false); return; }
 
     let cancelled = false;
-    setDetailLoading(true);
-    productsApi.get(id)
-      .then(details => {
-        if (!cancelled && details) setProductDetails(mapProductDetails(details));
-      })
-      .catch(() => { /* the safe catalog shape remains usable if detail loading fails */ })
-      .finally(() => { if (!cancelled) setDetailLoading(false); });
+    const hasInitialForId = Boolean(
+      initialProduct &&
+      (String(initialProduct.slug) === String(id) || String(initialProduct.id) === String(id))
+    );
+
+    if (hasInitialForId) {
+      const mapped = mapProductDetails(initialProduct, true);
+      setProductDetails(mapped);
+    }
+
+    if (!hasInitialForId || isStaffPreview) {
+      setDetailLoading(!hasInitialForId);
+      productsApi.get(id)
+        .then(details => {
+          if (!cancelled && details) setProductDetails(mapProductDetails(details));
+        })
+        .catch(() => { /* the safe catalog shape remains usable if detail loading fails */ })
+        .finally(() => { if (!cancelled) setDetailLoading(false); });
+    } else {
+      setDetailLoading(false);
+    }
 
     productsApi.related(id)
       .then(res => { if (!cancelled) setRelatedRemote((Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []).map(product => mapProductDetails(product))); })
@@ -341,7 +358,7 @@ export function ProductPage({ id, initialProduct }) {
       .catch(() => { });
 
     return () => { cancelled = true; };
-  }, [id]);
+  }, [id, initialProduct, isStaffPreview]);
   const related = relatedRemote.length > 0
     ? relatedRemote.slice(0, 5)
     : (product ? byCat(product.category).filter(p => p.id !== product.id).slice(0, 5) : []);

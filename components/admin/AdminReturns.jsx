@@ -163,8 +163,8 @@ export function AdminReturns() {
   const loadAll = useCallback(async () => {
     try {
       const [r, f] = await Promise.all([
-        adminReturnsApi.list({ per_page: 100 }),
-        adminRefundsApi.list({ per_page: 100 }),
+        adminReturnsApi.list({ per_page: 30 }),
+        adminRefundsApi.list({ per_page: 30 }),
       ]);
       setReturns(asList(r).map(normalizeReturn));
       setRefunds(asList(f).map(normalizeRefund));

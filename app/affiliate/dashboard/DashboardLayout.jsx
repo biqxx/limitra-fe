@@ -36,7 +36,7 @@ import '@/styles/aff-dashboard.css';
 export default function AffiliateDashboardLayout({ children }) {
   return (
     <Suspense fallback={null}>
-      <StoreProvider>
+      <StoreProvider mode="affiliate">
         <AffiliateProvider>
           <AffiliateDashboardShell>{children}</AffiliateDashboardShell>
         </AffiliateProvider>
@@ -48,17 +48,17 @@ export default function AffiliateDashboardLayout({ children }) {
 function AffiliateDashboardShell({ children }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user, isAuthenticated, authLoading, logout, theme, toggleTheme } = useStore();
+  const { user, isAuthenticated, userResolved, logout, theme, toggleTheme } = useStore();
   const { dashboard, availableBalance } = useAffiliate() || {};
 
   /* route guard — real session + affiliate role check */
   const allowedAffiliate = isAuthenticated && hasAffiliateAccess(user);
   useEffect(() => {
-    if (authLoading) return;
+    if (!userResolved) return;
     if (!allowedAffiliate) {
       router.replace('/access-denied?need=affiliate');
     }
-  }, [authLoading, allowedAffiliate, router]);
+  }, [userResolved, allowedAffiliate, router]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobOpen, setMobOpen] = useState(false);
@@ -67,7 +67,25 @@ function AffiliateDashboardShell({ children }) {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setMobOpen(false); window.scrollTo(0, 0); }, [pathname]);
 
-  if (authLoading || !allowedAffiliate) return null;
+  if (!userResolved) {
+    return (
+      <div className="adm">
+        <aside className="adm-side" aria-hidden="true" />
+        <div className="adm-main">
+          <div className="adm-top" />
+          <div className="adm-body">
+            <div className="adm-skel" style={{ width: 220, height: 24, marginBottom: 18 }} />
+            <div className="kpi-grid">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="kpi"><div className="adm-skel" style={{ width: '60%', height: 24 }} /></div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!allowedAffiliate) return null;
 
   const displayName = user?.name || user?.username || 'Affiliate';
   const displayEmail = user?.email || '';

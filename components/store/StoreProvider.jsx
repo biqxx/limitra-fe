@@ -21,17 +21,36 @@ const CATALOG_CACHE_KEY = 'lim_catalog_cache_v4';
 let _catalogFetchedAt = 0;
 let _catalogPromise = null;
 
-function needsCatalogOnRoute(pathname) {
+function needsCatalogOnRoute(pathname, mode = 'storefront') {
+  if (mode === 'admin' || mode === 'affiliate') return false;
   if (!pathname || pathname === '/') return false;
-  if (pathname.startsWith('/admin')) return true;
-  return ['/shop', '/search', '/checkout', '/deals', '/category', '/product', '/cart', '/wishlist', '/channels', '/microstore', '/celebrity-store', '/store'].some(
+  if (
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/affiliate/dashboard') ||
+    pathname.startsWith('/microstore/dashboard') ||
+    pathname.startsWith('/celebrity-store/dashboard') ||
+    pathname === '/search' ||
+    pathname.startsWith('/product/')
+  ) {
+    return false;
+  }
+  return ['/shop', '/checkout', '/deals', '/category', '/cart', '/wishlist', '/channels', '/store'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
 
-function needsAccountBootstrapOnRoute(pathname) {
+function needsAccountBootstrapOnRoute(pathname, mode = 'storefront') {
+  if (mode === 'admin' || mode === 'affiliate') return false;
   if (!pathname) return false;
-  return ['/account', '/cart', '/checkout', '/orders', '/tracking', '/affiliate', '/wishlist', '/product'].some(
+  if (
+    pathname.startsWith('/admin') ||
+    pathname.startsWith('/affiliate/dashboard') ||
+    pathname.startsWith('/microstore/dashboard') ||
+    pathname.startsWith('/celebrity-store/dashboard')
+  ) {
+    return false;
+  }
+  return ['/account', '/cart', '/checkout', '/orders', '/tracking', '/wishlist'].some(
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
@@ -46,7 +65,8 @@ function defaultVariantFor(product) {
   return list.find(v => (v.status ?? 'active') === 'active' && (v.stock ?? 1) > 0) || list[0];
 }
 
-export function StoreProvider({ children }) {
+export function StoreProvider({ children, mode = 'storefront' }) {
+  const isPortalMode = mode === 'admin' || mode === 'affiliate';
   const router = useRouter();
   const pathname = usePathname();
   const route = useMemo(() => parseRoute(pathname), [pathname]);
@@ -143,8 +163,9 @@ export function StoreProvider({ children }) {
   }, [pathname]);
 
   useEffect(() => {
+    if (isPortalMode) return;
     publicSettingsApi.get().then(setPublicSettings).catch(() => {});
-  }, []);
+  }, [isPortalMode]);
 
   useEffect(() => {
     if (pathname && hasAnalyticsConsent()) {
@@ -320,10 +341,15 @@ export function StoreProvider({ children }) {
       if (typeof me?.unread_notifications_count === 'number') setInitialUnreadNotifs(me.unread_notifications_count);
       setUserResolved(true);
 
-      const tasks = [loadCartAndFavorites()];
-      if (typeof me?.has_microstore !== 'boolean') tasks.push(loadHasMicrostore());
-      if (typeof me?.has_celebrity_store !== 'boolean') tasks.push(loadHasCelebrityStore());
-      await Promise.all(tasks);
+      // Admin & Affiliate portals (and admin accounts, which are blocked from
+      // storefront cart/wishlist) do not need cart, favorites, or store probes.
+      const skipStorefrontAuthBootstrap = isPortalMode || hasAnyAdminAccess(resolved);
+      if (!skipStorefrontAuthBootstrap) {
+        const tasks = [loadCartAndFavorites()];
+        if (typeof me?.has_microstore !== 'boolean') tasks.push(loadHasMicrostore());
+        if (typeof me?.has_celebrity_store !== 'boolean') tasks.push(loadHasCelebrityStore());
+        await Promise.all(tasks);
+      }
       return resolved;
     } catch (e) {
       if (e?.status === 401 || e?.status === 403) {
@@ -347,7 +373,7 @@ export function StoreProvider({ children }) {
     } finally {
       setAuthLoading(false);
     }
-  }, [loadCartAndFavorites, loadHasMicrostore, loadHasCelebrityStore]);
+  }, [isPortalMode, loadCartAndFavorites, loadHasMicrostore, loadHasCelebrityStore]);
   useEffect(() => { refreshUser(); }, [refreshUser]);
   useEffect(() => {
     const clearSession = () => refreshUser();
@@ -481,19 +507,19 @@ export function StoreProvider({ children }) {
   }, [applyCatalogPayload]);
 
   useEffect(() => {
-    if (!needsCatalogOnRoute(pathname)) {
+    if (!needsCatalogOnRoute(pathname, mode)) {
       setCatalogLoading(false);
       return;
     }
     loadCatalog();
-  }, [loadCatalog, pathname]);
+  }, [loadCatalog, pathname, mode]);
 
   useEffect(() => {
     const onSignup = () => setSpinUsed(false);
     const onCatalogDirty = () => {
       _catalogFetchedAt = 0;
       try { sessionStorage.removeItem(CATALOG_CACHE_KEY); } catch (e) {}
-      if (needsCatalogOnRoute(pathname)) loadCatalog(true);
+      if (needsCatalogOnRoute(pathname, mode)) loadCatalog(true);
     };
     window.addEventListener('lim:signup', onSignup);
     window.addEventListener('lim:catalog-dirty', onCatalogDirty);
@@ -501,7 +527,7 @@ export function StoreProvider({ children }) {
       window.removeEventListener('lim:signup', onSignup);
       window.removeEventListener('lim:catalog-dirty', onCatalogDirty);
     };
-  }, [loadCatalog, pathname]);
+  }, [loadCatalog, pathname, mode]);
 
   /* theme */
   useEffect(() => {
@@ -619,7 +645,7 @@ export function StoreProvider({ children }) {
   // 4 extra authenticated requests on initial load.
   useEffect(() => {
     const userId = user?.id;
-    if (userId == null || !needsAccountBootstrapOnRoute(pathname)) return;
+    if (userId == null || !needsAccountBootstrapOnRoute(pathname, mode)) return;
     if (accountDataLoadedForUserRef.current === userId) return;
     accountDataLoadedForUserRef.current = userId;
     Promise.all([
@@ -628,7 +654,7 @@ export function StoreProvider({ children }) {
       loadReferral(),
       loadCards().catch(() => {}),
     ]);
-  }, [user?.id, pathname, loadAddresses, loadWallet, loadReferral, loadCards]);
+  }, [user?.id, pathname, mode, loadAddresses, loadWallet, loadReferral, loadCards]);
 
   const removeCard = useCallback(async (id) => {
     try { await savedCardsApi.remove(id); await loadCards(); toast('Card removed'); }

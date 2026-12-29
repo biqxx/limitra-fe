@@ -135,43 +135,61 @@ function StoreConsole({ celebrity = false }) {
   const [stores, setStores] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(25);
+  const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, total: 0 });
+  const [summary, setSummary] = useState(null);
   const [review, setReview] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [showWithdrawals, setShowWithdrawals] = useState(false);
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQ(q.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
   const load = useCallback(async () => {
     try {
-      const first = await api.list({ per_page: 100 });
-      const pages = Number(first?.pagination?.last_page) || 1;
-      const stores = [...asList(first)];
-      for (let page = 2; page <= pages; page++) {
-        stores.push(...asList(await api.list({ per_page: 100, page })));
-      }
-      setStores(stores);
+      const params = { page, per_page: perPage };
+      if (debouncedQ) params.search = debouncedQ;
+      if (statusFilter === 'featured') params.featured = 1;
+      else if (statusFilter !== 'all') params.moderation_status = statusFilter;
+
+      const res = await api.list(params);
+      const list = asList(res);
+      setStores(list);
+      const pg = res?.pagination || {};
+      const total = Number(pg.total ?? list.length) || 0;
+      setPagination({
+        current_page: Math.max(1, Number(pg.current_page ?? page) || 1),
+        last_page: Math.max(1, Number(pg.last_page ?? Math.ceil(total / perPage)) || 1),
+        total,
+      });
+      if (res?.summary) setSummary(res.summary);
     } catch (err) {
       addToast(messageFrom(err));
     } finally {
       setLoaded(true);
     }
-  }, [addToast, api]);
+  }, [addToast, api, page, perPage, debouncedQ, statusFilter]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
 
-  const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return stores.filter((s) => {
-      if (statusFilter === 'featured' && !s.is_featured) return false;
-      if (statusFilter !== 'all' && statusFilter !== 'featured' && String(s.moderation_status || s.status || '').toLowerCase() !== statusFilter) {
-        return false;
-      }
-      if (!needle) return true;
-      return `${s.name || ''} ${s.slug || ''} ${s.user?.username || ''} ${s.user?.email || ''}`.toLowerCase().includes(needle);
-    });
-  }, [q, statusFilter, stores]);
-
-  const { shown, pagerProps } = usePager(filtered, q + statusFilter);
+  const shown = stores;
+  const pagerProps = {
+    page: pagination.current_page,
+    pages: pagination.last_page,
+    total: pagination.total,
+    perPage,
+    onPage: setPage,
+    onPerPage: (n) => { setPerPage(n); setPage(1); },
+  };
 
   const moderate = async (store, moderation_status, notes, confirmed) => {
     try {
@@ -204,9 +222,10 @@ function StoreConsole({ celebrity = false }) {
     }
   };
 
-  const activeCount = stores.filter((s) => s.status === 'active' && s.moderation_status === 'approved').length;
-  const pendingCount = stores.filter((s) => s.moderation_status === 'pending' || s.moderation_status === 'pending_review').length;
-  const featuredCount = stores.filter((s) => Boolean(s.is_featured)).length;
+  const totalCount = summary?.total ?? pagination.total;
+  const activeCount = summary?.active ?? stores.filter((s) => s.status === 'active' && s.moderation_status === 'approved').length;
+  const pendingCount = summary?.pending ?? stores.filter((s) => s.moderation_status === 'pending' || s.moderation_status === 'pending_review').length;
+  const featuredCount = summary?.featured ?? stores.filter((s) => Boolean(s.is_featured)).length;
 
   return (
     <>
@@ -220,7 +239,7 @@ function StoreConsole({ celebrity = false }) {
 
       {canManage && showWithdrawals && <WithdrawalQueue api={api} />}
       <div className="kpi-grid">
-        <Kpi ic="store" tint="#0438B6" label="Total stores" val={loaded ? stores.length : '—'} delta="" up />
+        <Kpi ic="store" tint="#0438B6" label="Total stores" val={loaded ? totalCount : '—'} delta="" up />
         <Kpi ic="check" tint="#1F8A5B" label="Approved / Active" val={loaded ? activeCount : '—'} delta="" up />
         <Kpi ic="clock" tint="#F5A623" label="Pending review" val={loaded ? pendingCount : '—'} delta="" />
         <Kpi ic="star" tint="#7A5AE0" label="Featured" val={loaded ? featuredCount : '—'} delta="" up />
@@ -232,7 +251,7 @@ function StoreConsole({ celebrity = false }) {
           <input placeholder="Search store name, slug, owner…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {['all', 'approved', 'pending', 'rejected', 'suspended', 'featured'].map((st) => (
-          <button key={st} className={'adm-chip' + (statusFilter === st ? ' on' : '')} onClick={() => setStatusFilter(st)} style={{ textTransform: 'capitalize' }}>
+          <button key={st} className={'adm-chip' + (statusFilter === st ? ' on' : '')} onClick={() => { setStatusFilter(st); setPage(1); }} style={{ textTransform: 'capitalize' }}>
             {st}
           </button>
         ))}

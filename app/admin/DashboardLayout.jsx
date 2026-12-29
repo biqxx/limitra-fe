@@ -32,7 +32,7 @@ const pathForKey = (key) => '/admin' + (key === 'dashboard' ? '' : '/' + key);
 export default function AdminLayout({ children }) {
   return (
     <Suspense fallback={null}>
-      <StoreProvider>
+      <StoreProvider mode="admin">
         <AdminShell>{children}</AdminShell>
       </StoreProvider>
     </Suspense>
@@ -42,15 +42,16 @@ export default function AdminLayout({ children }) {
 function AdminShell({ children }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { user, isAuthenticated, authLoading, logout, theme, toggleTheme } = useStore();
+  const { user, isAuthenticated, userResolved, logout, theme, toggleTheme } = useStore();
 
   /* route guard — strictly permission-based via user.permissions (authApi.me()).
-     Wait for authLoading so a permitted user isn't bounced during hydration. */
+     Gate on userResolved so admin renders immediately after /me without waiting
+     on storefront cart/favorites/catalog state. */
   const allowedAdmin = isAuthenticated && hasAnyAdminAccess(user);
   const allowedRoute = allowedAdmin && canAccessAdminRoute(user, pathname);
 
   useEffect(() => {
-    if (authLoading) return;
+    if (!userResolved) return;
     if (!allowedAdmin) {
       router.replace('/access-denied?need=admin');
       return;
@@ -63,7 +64,7 @@ function AdminShell({ children }) {
         router.replace('/access-denied?need=' + encodeURIComponent(routeKeyFromPath(pathname)));
       }
     }
-  }, [authLoading, allowedAdmin, allowedRoute, pathname, user, router]);
+  }, [userResolved, allowedAdmin, allowedRoute, pathname, user, router]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobOpen, setMobOpen] = useState(false);
@@ -141,7 +142,25 @@ function AdminShell({ children }) {
     email: user?.email || '',
   };
 
-  if (authLoading || !allowedAdmin || !allowedRoute) return null;
+  if (!userResolved) {
+    return (
+      <div className="adm">
+        <aside className="adm-side" aria-hidden="true" />
+        <div className="adm-main">
+          <div className="adm-top" />
+          <div className="adm-body">
+            <div className="adm-skel" style={{ width: 220, height: 24, marginBottom: 18 }} />
+            <div className="kpi-grid">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="kpi"><div className="adm-skel" style={{ width: '60%', height: 24 }} /></div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!allowedAdmin || !allowedRoute) return null;
 
   const unread = Math.max(unreadCount, notifs.filter(n => !n.read).length);
   const counts = { orders: 0, affiliates: 0 };

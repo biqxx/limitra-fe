@@ -1,7 +1,7 @@
 'use client';
 /* System nav group (Content/CMS, Roles & Access, Reports) — ported verbatim from
    legacy/admin-sections.jsx. `window.admToast` calls replaced with `useAdminToast()`. */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HelpFaqEditor } from './HelpFaqEditor';
 import { StaticPagesEditor } from './StaticPagesEditor';
 import { downloadBlob } from '@/lib/download';
@@ -72,15 +72,13 @@ export function AdminCMS() {
     }
   };
 
-  const load = useCallback(async () => {
-    const [cRes, bRes, mRes, nRes] = await Promise.allSettled([
-      canReadCms ? adminContentApi.list({ per_page: 100 }) : Promise.resolve([]),
-      canReadCms ? adminContentApi.blogPosts({ per_page: 100 }) : Promise.resolve([]),
-      canReadMedia ? adminContentApi.media({ per_page: 100 }) : Promise.resolve([]),
-      canReadCms ? adminContentApi.newsletter({ per_page: 100 }) : Promise.resolve([]),
-    ]);
-    if (cRes.status === 'fulfilled') {
-      const list = asList(cRes.value);
+  const loadedGroupsRef = useRef(new Set());
+
+  const loadGroup = useCallback(async (group, { force = false } = {}) => {
+    if (!force && loadedGroupsRef.current.has(group)) return;
+    if (group === 'content' && canReadCms) {
+      const cRes = await adminContentApi.list({ per_page: 50 }).catch(() => []);
+      const list = asList(cRes);
       setEntries(list);
       const heroEntry = list.find(e => e.slug === HERO_CONTENT_SLUG || e.key === HERO_CONTENT_SLUG);
       if (heroEntry) {
@@ -97,15 +95,33 @@ export function AdminCMS() {
         setAuthModalEntryId(authEntry.id);
         setAuthModal(parseAuthModal(authEntry));
       }
+      loadedGroupsRef.current.add('content');
+    } else if (group === 'blog' && canReadCms) {
+      const bRes = await adminContentApi.blogPosts({ per_page: 30 }).catch(() => []);
+      setPosts(asList(bRes));
+      loadedGroupsRef.current.add('blog');
+    } else if (group === 'media' && canReadMedia) {
+      const mRes = await adminContentApi.media({ per_page: 30 }).catch(() => []);
+      setMedia(asList(mRes));
+      loadedGroupsRef.current.add('media');
+    } else if (group === 'newsletter' && canReadCms) {
+      const nRes = await adminContentApi.newsletter({ per_page: 30 }).catch(() => []);
+      setSubscribers(asList(nRes));
+      loadedGroupsRef.current.add('newsletter');
     }
-    if (bRes.status === 'fulfilled') setPosts(asList(bRes.value));
-    if (mRes.status === 'fulfilled') setMedia(asList(mRes.value));
-    if (nRes.status === 'fulfilled') setSubscribers(asList(nRes.value));
     setLoaded(true);
   }, [canReadCms, canReadMedia]);
 
+  const groupForTab = (t) => (t === 'blog' || t === 'media' || t === 'newsletter' ? t : 'content');
+
+  const load = useCallback(async () => {
+    const grp = groupForTab(tab);
+    loadedGroupsRef.current.delete(grp);
+    await loadGroup(grp, { force: true });
+  }, [loadGroup, tab]);
+
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadGroup(groupForTab(tab)); }, [tab, loadGroup]);
 
   const activeList = useMemo(() => {
     const needle = q.trim().toLowerCase();

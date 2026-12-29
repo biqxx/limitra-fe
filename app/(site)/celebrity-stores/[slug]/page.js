@@ -8,6 +8,8 @@ import {
   truncateText,
 } from '@/lib/seo';
 
+export const revalidate = 60;
+
 async function getCelebrityStore(slug) {
   if (!slug) return null;
   const data = await fetchApiJson(`/celebrity-stores/${encodeURIComponent(slug)}`, { revalidate: 300 });
@@ -74,7 +76,7 @@ export default async function CelebrityStoreRoutePage({ params }) {
   return (
     <>
       <JsonLd data={jsonLd} />
-      <CelebrityStorePage slug={slug} />
+      <CelebrityStorePage key={slug} slug={slug} initialStore={store} />
     </>
   );
 }

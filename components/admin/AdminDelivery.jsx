@@ -104,9 +104,9 @@ export function AdminDelivery() {
   const loadAll = useCallback(async () => {
     try {
       const [z, m, p] = await Promise.all([
-        adminDeliveryZonesApi.list({ per_page: 100 }),
-        adminDeliveryMethodsApi.list({ per_page: 100 }),
-        adminPickupLocationsApi.list({ per_page: 100 }),
+        adminDeliveryZonesApi.list({ per_page: 30 }),
+        adminDeliveryMethodsApi.list({ per_page: 30 }),
+        adminPickupLocationsApi.list({ per_page: 30 }),
       ]);
       setZones(asList(z));
       setMethods(asList(m));

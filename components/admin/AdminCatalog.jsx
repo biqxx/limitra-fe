@@ -373,6 +373,7 @@ export function AdminProducts({ editId }) {
     const params = {
       page: overridePage ?? page,
       per_page: overridePerPage ?? perPage,
+      summary: 1,
       sort_by: useRelevance ? 'relevance' : chosenSort.sort_by,
       ...(useRelevance ? {} : { sort_dir: chosenSort.sort_dir }),
     };
@@ -2238,7 +2239,7 @@ export function AdminOrders() {
 
   const loadOrders = useCallback(async () => {
     try {
-      const res = await adminOrdersApi.list({ per_page: 100 });
+      const res = await adminOrdersApi.list({ per_page: 30 });
       const list = Array.isArray(res) ? res : (res?.data ?? res?.items ?? res?.orders ?? []);
       setOrders((Array.isArray(list) ? list : []).map(normalizeAdminOrder));
     } catch (error) {
@@ -2536,7 +2537,7 @@ export function AdminCoupons() {
 
   const load = useCallback(async () => {
     try {
-      const res = await adminPromotionsApi.list({ per_page: 100 });
+      const res = await adminPromotionsApi.list({ per_page: 30 });
       const list = Array.isArray(res) ? res : (res?.items || res?.data || []);
       setCoupons(list);
     } catch (err) {
@@ -2671,18 +2672,31 @@ export function AdminInventory() {
   const highlight = useSearchParams().get('highlight');
   useHighlight(highlight);
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [stat, setStat] = useState('All');
   const [sort, setSort] = useState('stock-low');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(25);
   const [invItems, setInvItems] = useState([]);
+  const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, total: 0, per_page: 25 });
+  const [summary, setSummary] = useState(null);
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [inventoryError, setInventoryError] = useState(null);
   const inventoryRequest = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [adjustments, setAdjustments] = useState([]);
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQ(q.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
   const loadAdjustments = async () => {
     try {
-      const res = await adminInventoryApi.adjustments({ per_page: 50 });
+      const res = await adminInventoryApi.adjustments({ per_page: 30 });
       setAdjustments(Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []);
       setHistoryOpen(true);
     } catch (err) {
@@ -2709,50 +2723,69 @@ export function AdminInventory() {
     setInventoryLoading(true);
     setInventoryError(null);
     try {
-      const items = [];
-      let page = 1;
-      let lastPage;
-      do {
-        const response = await adminInventoryApi.list({ per_page: 100, page });
-        if (inventoryRequest.current !== request) return;
-        items.push(...response.items);
-        lastPage = response.pagination.last_page;
-        page += 1;
-      } while (page <= lastPage);
+      const statusMap = {
+        'In stock': 'in_stock',
+        'Low stock': 'low_stock',
+        'Out of stock': 'out_of_stock',
+      };
+      const sortMap = {
+        'stock-low': 'stock_asc',
+        'stock-high': 'stock_desc',
+        'name-az': 'name_asc',
+      };
+      const params = {
+        page,
+        per_page: perPage,
+        summary: 1,
+        sort: sortMap[sort] || 'stock_asc',
+      };
+      if (debouncedQ) params.search = debouncedQ;
+      if (statusMap[stat]) params.status = statusMap[stat];
 
+      const response = await adminInventoryApi.list(params);
+      if (inventoryRequest.current !== request) return;
+      const items = Array.isArray(response?.items) ? response.items : Array.isArray(response) ? response : [];
       setInvItems(items.map((item) => ({
         id: item.id,
         name: item.name,
         slug: item.sku || item.slug || String(item.id),
-        stock: Number(item.stock),
-        threshold: Number(item.low_stock_threshold),
+        stock: Number(item.stock ?? 0),
+        threshold: Number(item.low_stock_threshold ?? 6),
+        image: item.image || item.images?.[0]?.url || item.images?.[0] || null,
       })));
+      const pg = response?.pagination || {};
+      const total = Number(pg.total ?? items.length) || 0;
+      const lastPage = Math.max(1, Number(pg.last_page ?? Math.ceil(total / perPage)) || 1);
+      setPagination({
+        current_page: Math.max(1, Number(pg.current_page ?? page) || 1),
+        last_page: lastPage,
+        total,
+        per_page: Number(pg.per_page ?? perPage) || perPage,
+      });
+      if (response?.summary) {
+        setSummary(response.summary);
+      }
     } catch (error) {
       if (inventoryRequest.current === request) setInventoryError(messageFrom(error));
     } finally {
       if (inventoryRequest.current === request) setInventoryLoading(false);
     }
-  }, []);
+  }, [page, perPage, sort, stat, debouncedQ]);
 
   useEffect(() => {
     loadInventory();
     return () => { inventoryRequest.current += 1; };
   }, [loadInventory]);
 
-  const sourceList = invItems;
   const stk = (p) => p.stock ?? 0;
   const statusOf = (p) => {
     const s = stk(p);
     const th = p.threshold ?? 6;
     return s === 0 ? 'Out of stock' : s <= th ? 'Low stock' : 'In stock';
   };
-  let low = sourceList.filter(p => (!q || p.name.toLowerCase().includes(q.toLowerCase()) || String(p.slug || '').toLowerCase().includes(q.toLowerCase())) && (stat === 'All' || statusOf(p) === stat));
-  low = [...low].sort((a, b) => {
-    if (sort === 'stock-high') return stk(b) - stk(a);
-    if (sort === 'name-az') return a.name.localeCompare(b.name);
-    return stk(a) - stk(b);
-  });
-  const { shown: invShown, pagerProps: invPager } = usePager(low, q + stat + sort);
+  const totalTracked = summary?.total_skus ?? pagination.total;
+  const lowStockCount = summary?.low_stock ?? invItems.filter(p => statusOf(p) === 'Low stock').length;
+  const outStockCount = summary?.out_of_stock ?? invItems.filter(p => statusOf(p) === 'Out of stock').length;
 
   const adjustStock = async (p) => {
     const raw = window.prompt(`Adjust stock for ${p.name} (enter positive or negative integer):`, '10');
@@ -2775,23 +2808,23 @@ export function AdminInventory() {
         <button className="adm-btn ghost" onClick={loadInventory} disabled={inventoryLoading}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
-        <Kpi ic="package" tint="#0438B6" label="SKUs tracked" val={sourceList.length} delta="" up />
-        <Kpi ic="info" tint="#F5A623" label="Low stock" val={sourceList.filter(p => statusOf(p) === 'Low stock').length} delta="" up />
-        <Kpi ic="close" tint="#E5484D" label="Out of stock" val={sourceList.filter(p => statusOf(p) === 'Out of stock').length} delta="" up />
+        <Kpi ic="package" tint="#0438B6" label="SKUs tracked" val={totalTracked} delta="" up />
+        <Kpi ic="info" tint="#F5A623" label="Low stock" val={lowStockCount} delta="" up />
+        <Kpi ic="close" tint="#E5484D" label="Out of stock" val={outStockCount} delta="" up />
       </div>
       <div className="adm-filters">
         <div className="adm-mini-search"><Icon name="search" size={16} className="muted" /><input placeholder="Search products or SKU…" value={q} onChange={e => setQ(e.target.value)} /></div>
         <div className="adm-filters-r">
-          <AdmSelect compact icon="filter" title="Filter by status" value={stat} options={['All', 'In stock', 'Low stock', 'Out of stock']} onChange={setStat} />
-          <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }]} onChange={setSort} />
+          <AdmSelect compact icon="filter" title="Filter by status" value={stat} options={['All', 'In stock', 'Low stock', 'Out of stock']} onChange={v => { setStat(v); setPage(1); }} />
+          <AdmSelect compact icon="sort" title="Sort by" value={sort} options={[{ value: 'stock-low', label: 'Stock: Low → High' }, { value: 'stock-high', label: 'Stock: High → Low' }, { value: 'name-az', label: 'Name: A → Z' }]} onChange={v => { setSort(v); setPage(1); }} />
         </div>
       </div>
       <div className="panel" style={{ padding: 0 }}>
         <div className="panel-h" style={{ padding: '18px 20px 0' }}><h3>Stock levels</h3></div>
         <div className="adm-table-wrap"><table className="adm-table">
           <thead><tr><th>Product</th><th>SKU</th><th>In stock</th><th>Status</th><th></th></tr></thead>
-          <tbody>{invShown.map((p) => { const s = stk(p); const st = statusOf(p); return (
-            <tr key={p.id} data-hlkey={p.name}><td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b></div></div></td>
+          <tbody>{invItems.map((p) => { const s = stk(p); const st = statusOf(p); return (
+            <tr key={p.id} data-hlkey={p.name}><td><div className="adm-prod"><span className="adm-prod-thumb"><Thumb product={p} src={p.image || REAL_IMG[p.id]} /></span><div><b>{p.name.split(',')[0]}</b></div></div></td>
               <td className="muted">{String(p.slug || '').slice(0, 12).toUpperCase()}</td><td>{s}</td>
               <td><span className={'adm-pill ' + (s === 0 ? 'bad' : st === 'Low stock' ? 'warn' : 'ok')}>{st}</span></td>
               <td><div className="adm-rowact">
@@ -2799,7 +2832,7 @@ export function AdminInventory() {
                 <button title="Adjust stock" disabled={inventoryLoading || !!inventoryError} onClick={() => adjustStock(p)}><Icon name="plus" size={15} /></button>
               </div></td></tr>
           ); })}</tbody>
-        </table>{(inventoryLoading || inventoryError || low.length === 0) && <div role={inventoryError ? "alert" : "status"} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>{inventoryLoading ? "Loading inventory..." : inventoryError || "No products match your filters."}</div>}<Pager {...invPager} /></div>
+        </table>{(inventoryLoading || inventoryError || invItems.length === 0) && <div role={inventoryError ? "alert" : "status"} style={{ padding: '28px', textAlign: 'center', color: 'var(--text-faint)' }}>{inventoryLoading ? "Loading inventory..." : inventoryError || "No products match your filters."}</div>}<Pager page={pagination.current_page} pages={pagination.last_page} total={pagination.total} perPage={perPage} onPage={setPage} onPerPage={n => { setPerPage(n); setPage(1); }} /></div>
       </div>
       {historyOpen && (
         <>

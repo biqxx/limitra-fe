@@ -75,7 +75,7 @@ export function useAffiliate() {
 }
 
 export function AffiliateProvider({ children }) {
-  const { user, isAuthenticated, authLoading } = useStore();
+  const { user, isAuthenticated, userResolved } = useStore();
   const [dashboard, setDashboard] = useState(null);
   const [availableBalance, setAvailableBalance] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -104,13 +104,13 @@ export function AffiliateProvider({ children }) {
   }, [allowed]);
 
   useEffect(() => {
-    if (authLoading) return;
+    if (!userResolved) return;
     if (!allowed) {
       setLoading(false);
       return;
     }
     refreshDashboard();
-  }, [authLoading, allowed, refreshDashboard]);
+  }, [userResolved, allowed, refreshDashboard]);
 
   const ctxValue = useMemo(
     () => ({ dashboard, availableBalance, loading, error, refreshDashboard }),
@@ -453,19 +453,9 @@ function AffPerformance() {
     setLoading(true);
     setAnalyticsError('');
     const params = { from_date: fmt(fromDate), to_date: fmt(toDate) };
-    async function allSales() {
-      const first = await affiliateApi.sales({ ...params, page: 1, per_page: 100 });
-      const items = [...(first?.items || [])];
-      const last = Number(first?.pagination?.last_page) || 1;
-      for (let page = 2; active && page <= last; page += 1) {
-        const next = await affiliateApi.sales({ ...params, page, per_page: 100 });
-        items.push(...(next?.items || []));
-      }
-      return items;
-    }
     Promise.all([
       affiliateApi.analytics(params),
-      allSales(),
+      affiliateApi.sales({ ...params, page: 1, per_page: 25 }).then((res) => (Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [])),
     ]).then(([aRes, items]) => {
       if (!active) return;
       setSeries(Array.isArray(aRes?.series) ? aRes.series : []);
