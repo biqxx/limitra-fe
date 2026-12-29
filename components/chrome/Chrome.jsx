@@ -834,7 +834,7 @@ Fast nationwide delivery.</p>
       </div>
       <div className="foot-bottom wrap">
         <span>© 2026 Limitra Ltd. All rights reserved.</span>
-        <span className="row" style={{ gap: 20 }}><Link href={POLICY_PATHS.privacy}>Privacy</Link><Link href={POLICY_PATHS.terms}>Terms</Link><Link href={POLICY_PATHS.cookies}>Cookies</Link><Link href="/pages/returns-and-refunds">Returns</Link></span>
+        <span className="row" style={{ gap: 20 }}><Link href={POLICY_PATHS.privacy}>Privacy</Link><Link href={POLICY_PATHS.terms}>Terms</Link><Link href={POLICY_PATHS.cookies}>Cookies</Link><Link href={POLICY_PATHS.returns}>Returns</Link></span>
       </div>
     </footer>);
 
