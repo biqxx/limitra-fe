@@ -10,6 +10,7 @@ import { naira, byId, unitPriceOf } from '@/lib/data';
 import { ordersApi, checkoutApi, paymentsApi, promotionsApi, deliveryApi, pickupLocationsApi, gigApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
+import { usePaymentSocket } from '@/lib/usePaymentSocket';
 import { storeSourcesForCart, storeAttributionSession } from '@/lib/storeAttribution';
 
 // Real payment_method values the backend accepts (POST /checkout/quote) — the
@@ -703,7 +704,20 @@ export function CheckoutPage() {
     }
   };
 
-  if (orderId) return <OrderSuccess orderId={orderId} trackingId={orderPublicId ?? orderId} email={email} eta={isPickupMode ? 'Ready for pickup' : selectedOption?.sub} pending={paymentPending} transferInfo={transferInfo} paymentError={placeError} paying={placing} onPay={retryOrderPayment} />;
+  async function checkOrderPaymentStatus() {
+    if (!orderId) return;
+    try {
+      const latest = await ordersApi.get(orderId);
+      if (latest?.payment_status === 'paid') {
+        setPaymentPending(false);
+        setTransferInfo(null);
+        setPlaceError('');
+        trackEvent?.('purchase', { transaction_id: latest.public_id || orderPublicId || orderId, value: Number(latest.total_amount ?? latest.total ?? cartTotal ?? 0), currency: 'NGN' });
+      }
+    } catch {}
+  }
+
+  if (orderId) return <OrderSuccess orderId={orderId} trackingId={orderPublicId ?? orderId} email={email} eta={isPickupMode ? 'Ready for pickup' : selectedOption?.sub} pending={paymentPending} transferInfo={transferInfo} paymentError={placeError} paying={placing} onPay={retryOrderPayment} onStatusCheck={checkOrderPaymentStatus} />;
 
   const shipFee = selectedOption?.fee ?? 0;
   const methodLabel = selectedOption ? `${selectedOption.label}${selectedOption.sub ? ' · ' + selectedOption.sub : ''}${shipFee === 0 ? ' (Free)' : ''}` : '';
@@ -1007,9 +1021,23 @@ export function CheckoutPage() {
   );
 }
 
-export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pending, transferInfo, paymentError, paying, onPay }) {
+export function OrderSuccess({ orderId, trackingId = orderId, email, eta, pending, transferInfo, paymentError, paying, onPay, onStatusCheck }) {
   const { go, toast } = useStore();
   const [copied, setCopied] = useState('');
+  usePaymentSocket(Boolean(pending && orderId && onStatusCheck), (payload) => {
+    if (!payload) {
+      onStatusCheck?.();
+      return;
+    }
+    if (payload.kind !== 'order') return;
+    if (
+      String(payload.order_id) === String(orderId)
+      || String(payload.order_number) === String(orderId)
+      || String(payload.order_number) === String(trackingId)
+    ) {
+      onStatusCheck?.();
+    }
+  }, 15000);
   eta = eta || 'Delivery timing will be confirmed on your order page';
   const copy = (txt, key) => { navigator.clipboard?.writeText(txt); setCopied(key); toast('Copied'); setTimeout(() => setCopied(''), 1600); };
   return (

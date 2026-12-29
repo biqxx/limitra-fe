@@ -17,6 +17,7 @@ import {
 import { apiFetch } from '@/lib/api/client';
 import { messageFrom } from '@/lib/api/errors';
 import { isPaid, paymentFailed, paymentRedirect, startOrderPayment } from '@/lib/orderPayment';
+import { usePaymentSocket } from '@/lib/usePaymentSocket';
 
 // GET /orders and /orders/{id} have no documented response shape (generic
 // SuccessResponse) — every field below is read defensively under several
@@ -345,9 +346,16 @@ function OrderList({ orders, onChange }) {
 }
 
 function Orders() {
+  const { toast } = useStore();
   const [filter, setFilter] = useState('all');
   const [page, setPage] = useState(1);
   const { orders, loaded, pagination, error, reload } = useOrders(filter === 'all' ? { page } : { page, status: filter });
+  usePaymentSocket(true, (payload) => {
+    if (!payload || payload.kind === 'order') {
+      reload();
+      if (payload?.status === 'succeeded') toast('Payment confirmed for your order!');
+    }
+  });
   const tabs = [['all', 'All'], ['active', 'Active'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
   return (
     <>
@@ -1015,6 +1023,14 @@ function AccountWallet() {
       setTxs(Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : []);
     } catch {}
   };
+  usePaymentSocket(true, (payload) => {
+    if (!payload || payload.kind === 'deposit') {
+      load();
+      loadWallet?.();
+      if (payload?.status === 'completed') toast('Wallet deposit confirmed!');
+      else if (payload?.status === 'failed') toast('Wallet deposit failed', 'error');
+    }
+  });
   useEffect(() => {
     load();
     loadWallet?.();

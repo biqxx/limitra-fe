@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { Icon } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
 import { paymentsApi, walletApi } from '@/lib/api/endpoints';
+import { usePaymentSocket } from '@/lib/usePaymentSocket';
 import { messageFrom } from '@/lib/api/errors';
 import { naira } from '@/lib/data';
 
@@ -84,9 +85,16 @@ function PaymentCallbackContent() {
     return () => { cancelled = true; };
   }, [ref, isDeposit, orderId, loadWallet, refreshCart, trackEvent, checkCount]);
 
+  usePaymentSocket(Boolean(ref) && (state === 'loading' || state === 'pending'), (payload) => {
+    if (!payload?.reference || payload.reference === ref) {
+      setCheckCount((c) => c + 1);
+    }
+  });
+
   useEffect(() => {
-    if (state !== 'pending' || checkCount >= 5) return undefined;
-    const timer = setTimeout(() => setCheckCount((c) => c + 1), 4000);
+    if (state !== 'pending' || checkCount >= 68) return undefined;
+    const delayMs = checkCount < 12 ? 5000 : 15000;
+    const timer = setTimeout(() => setCheckCount((c) => c + 1), delayMs);
     return () => clearTimeout(timer);
   }, [state, checkCount]);
 
@@ -108,7 +116,7 @@ function PaymentCallbackContent() {
         : state === 'success'
           ? (isDeposit ? 'Your wallet has been credited and is ready to use at checkout.' : 'Your order payment has been confirmed.')
           : state === 'pending'
-            ? 'Your transaction has not settled yet. Refresh in a moment or check your account.'
+            ? 'Waiting for payment confirmation — bank transfers can take a few minutes. This page updates automatically once confirmed.'
             : 'We could not confirm a successful payment for this transaction.';
 
   return (
