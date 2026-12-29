@@ -324,6 +324,7 @@ export function AdminProducts({ editId }) {
   const [bulkDiscount, setBulkDiscount] = useState(null);
   const [bulkStatus, setBulkStatus] = useState(null);
   const [bulkRecalc, setBulkRecalc] = useState(null);
+  const [bulkQueueBusy, setBulkQueueBusy] = useState(false);
   const requestIdRef = useRef(0);
   const t = (m) => addToast(m);
 
@@ -580,6 +581,25 @@ export function AdminProducts({ editId }) {
             <div className="row" style={{ gap: 8 }}>
               <button className="adm-btn ghost" onClick={() => setBulkStatus({ status: 'active' })}><Icon name="edit" size={14} /> Change status</button>
               <button className="adm-btn ghost" onClick={() => setBulkRecalc({ autoApprove: true })}><Icon name="refresh" size={14} /> Recalculate price</button>
+              <button
+                className="adm-btn ghost"
+                disabled={bulkQueueBusy}
+                onClick={async () => {
+                  setBulkQueueBusy(true);
+                  try {
+                    const res = await sourcingApi.enqueueProductUpdates([...selected]);
+                    t(res?.message || 'Products queued for extension update.');
+                    clearSelection();
+                    await loadProducts();
+                  } catch (err) {
+                    t(messageFrom(err));
+                  } finally {
+                    setBulkQueueBusy(false);
+                  }
+                }}
+              >
+                <Icon name="refresh" size={14} /> {bulkQueueBusy ? 'Queueing…' : 'Queue supplier update'}
+              </button>
               <button className="adm-btn primary" onClick={() => setBulkDiscount({ mode: 'pct', value: '', startsAt: '', endsAt: '' })}><Icon name="tag" size={14} /> Apply discount</button>
               <button className="adm-btn ghost" onClick={clearSelection}>Clear</button>
             </div>
@@ -1186,6 +1206,8 @@ export function ProductEditDrawer({ draft, categories: propCategories, onCategor
     return () => { cancelled = true; };
   }, [propCategories]);
   const [pricingBusy, setPricingBusy] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queuedItem, setQueuedItem] = useState(() => draft._raw?.latest_update_queue_item || null);
   const toLocalDt = (iso) => {
     if (!iso) return '';
     const d = new Date(iso);
@@ -1477,6 +1499,12 @@ export function ProductEditDrawer({ draft, categories: propCategories, onCategor
                   ) : (
                     <small className="muted">Unknown</small>
                   )}
+                  {(source?.last_synced_at || f._raw?.updated_at) && (
+                    <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <small className="muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', fontSize: 11 }}>Last updated</small>
+                      <small className="muted">{new Date(source?.last_synced_at || f._raw?.updated_at).toLocaleString()}</small>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1615,10 +1643,31 @@ export function ProductEditDrawer({ draft, categories: propCategories, onCategor
                   <div className="adm-supplier-head">
                     <div>
                       <b>Supplier pricing</b>
-                      <small className="muted" style={{ display: 'block', marginTop: 2 }}>{source.supplier} · {source.external_product_id}</small>
+                      <small className="muted" style={{ display: 'block', marginTop: 2 }}>
+                        {source.supplier} · {source.external_product_id}
+                        {source.last_synced_at ? ` · Last synced ${new Date(source.last_synced_at).toLocaleString()}` : ''}
+                      </small>
                     </div>
-                    <span className={'adm-pill ' + (pricingApproved ? 'ok' : source.pricing_status === 'blocked' ? 'bad' : 'warn')}>{String(source.pricing_status || 'pending').replaceAll('_', ' ')}</span>
+                    <div className="row" style={{ gap: 6 }}>
+                      {queuedItem?.status && (
+                        <span className={'adm-pill ' + (queuedItem.status === 'completed' ? 'ok' : queuedItem.status === 'failed' ? 'bad' : 'warn')}>
+                          {queuedItem.status === 'pending'
+                            ? 'Queued for update'
+                            : queuedItem.status === 'processing'
+                              ? 'Updating…'
+                              : queuedItem.status === 'failed'
+                                ? 'Update failed'
+                                : 'Synced'}
+                        </span>
+                      )}
+                      <span className={'adm-pill ' + (pricingApproved ? 'ok' : source.pricing_status === 'blocked' ? 'bad' : 'warn')}>{String(source.pricing_status || 'pending').replaceAll('_', ' ')}</span>
+                    </div>
                   </div>
+                  {queuedItem?.status === 'failed' && queuedItem.error_message && (
+                    <div className="adm-note" style={{ color: 'var(--red)' }}>
+                      <Icon name="info" size={14} /> Last extension update failed: {queuedItem.error_message}
+                    </div>
+                  )}
 
                   <div className="adm-field-row">
                     <label className="adm-field"><span>Supplier price</span><input type="number" min="0" step="0.01" value={pricingInputs.supplier_price} onChange={e => setPricingInputs(current => ({ ...current, supplier_price: e.target.value }))} /></label>
@@ -1642,7 +1691,30 @@ export function ProductEditDrawer({ draft, categories: propCategories, onCategor
                     />
                   )}
 
-                  <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+                  <div className="row" style={{ gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    {source.supplier_url && (
+                      <button
+                        type="button"
+                        className="adm-btn ghost"
+                        disabled={queueBusy || queuedItem?.status === 'pending' || queuedItem?.status === 'processing'}
+                        onClick={async () => {
+                          setQueueBusy(true);
+                          try {
+                            const res = await sourcingApi.enqueueProductUpdates([f.id]);
+                            const nextItem = res?.queued?.[0] || res?.already_queued?.[0] || { status: 'pending' };
+                            setQueuedItem(nextItem);
+                            onMutated?.();
+                            addToast(res?.message || 'Added to extension product update queue.');
+                          } catch (err) {
+                            addToast(messageFrom(err));
+                          } finally {
+                            setQueueBusy(false);
+                          }
+                        }}
+                      >
+                        <Icon name="refresh" size={14} /> {queueBusy ? 'Queueing…' : queuedItem?.status === 'pending' ? 'Queued for extension' : queuedItem?.status === 'processing' ? 'Updating…' : 'Queue extension update'}
+                      </button>
+                    )}
                     <button type="button" className="adm-btn ghost" onClick={recalculate} disabled={pricingBusy}>{pricingBusy ? 'Working…' : 'Recalculate'}</button>
                     {source.pricing_status === 'pending_approval' && <button type="button" className="adm-btn primary" onClick={approve} disabled={pricingBusy}>Approve price</button>}
                   </div>
