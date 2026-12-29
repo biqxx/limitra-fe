@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdmHead } from '@/components/admin/AdminShared';
 import { Icon } from '@/components/icons/Icon';
 import { sourcingApi } from '@/lib/api/endpoints';
-import { messageFrom } from '@/lib/utils/errors';
+import { messageFrom } from '@/lib/api/errors';
 
 export default function ExtensionDownloadPage() {
   const [downloading, setDownloading] = useState(false);
