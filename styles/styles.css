@@ -532,3 +532,91 @@ h1,h2,h3,h4,h5 { font-family: var(--font-display); font-weight: 700; line-height
     gap: 12px;
   }
 }
+
+/* ---------- AI chat markdown formatting ---------- */
+.chat-md {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: inherit;
+  word-break: break-word;
+}
+.chat-md-p { margin: 0; }
+.chat-md strong { font-weight: 700; color: var(--text); }
+.chat-md em { font-style: italic; }
+.chat-md-h {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+  margin-top: 2px;
+}
+.chat-md-h.h1, .chat-md-h.h2 { font-size: 15px; }
+.chat-md-h.h3, .chat-md-h.h4 { font-size: 14px; }
+.chat-md-list {
+  margin: 0;
+  padding-left: 19px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.chat-md-list li {
+  padding-left: 2px;
+  line-height: 1.5;
+}
+.chat-md-list li::marker {
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+.chat-md-pick {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chat-md-pick-head {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--text);
+}
+.chat-md-pick-body {
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+.chat-md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.chat-md-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 600;
+}
+.chat-md-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--primary);
+  background: var(--surface-2);
+  border-radius: 0 8px 8px 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.chat-md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 2px 0;
+}

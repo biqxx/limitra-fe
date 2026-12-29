@@ -13,6 +13,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
 import { useAdminToast } from './AdminToastContext';
 import { AdmHead, SkeletonRows } from './AdminShared';
+import { ChatMarkdown } from '@/components/ui/ChatMarkdown';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // Deliberately not toLocaleDateString — ICU-data divergence between server
@@ -499,7 +500,9 @@ export function AdminElo() {
                       <div style={{ fontSize: 11, fontWeight: 700, opacity: isUser ? 0.85 : 0.65, marginBottom: 3, textTransform: 'uppercase', letterSpacing: '.04em' }}>
                         {isUser ? 'Customer' : (msg.role || 'Elo AI')}
                       </div>
-                      <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{msg.content || ''}</div>
+                      {isUser
+                        ? <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{msg.content || ''}</div>
+                        : <ChatMarkdown text={msg.content || ''} />}
                       {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
                         <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
                           {msg.attachments.map((att, ai) => {

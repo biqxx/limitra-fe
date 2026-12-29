@@ -4,6 +4,7 @@ import '@/styles/lucy.css';
 import { useState, useRef, useEffect } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { Thumb, REAL_IMG } from '@/components/ui/Shared';
+import { ChatMarkdown } from '@/components/ui/ChatMarkdown';
 import { useStore } from '@/components/store/StoreProvider';
 import { PRODUCTS, naira, byId } from '@/lib/data';
 import { aiConversationsApi } from '@/lib/api/endpoints';
@@ -139,6 +140,77 @@ export function EloAI() {
   }, [hydrated, conversationId, guestToken, msgs]);
 
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [msgs, open, busy, pending]);
+
+  // Lock background page scroll on mobile while Elo modal is open (iOS & Android safe).
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 860px)');
+    let locked = false;
+    let savedScrollY = 0;
+    let prev = null;
+
+    const lock = () => {
+      if (locked) return;
+      locked = true;
+      savedScrollY = window.scrollY || window.pageYOffset || 0;
+      const html = document.documentElement;
+      const body = document.body;
+      prev = {
+        htmlOverflow: html.style.overflow,
+        htmlOverscroll: html.style.overscrollBehavior,
+        bodyOverflow: body.style.overflow,
+        bodyPosition: body.style.position,
+        bodyTop: body.style.top,
+        bodyLeft: body.style.left,
+        bodyRight: body.style.right,
+        bodyWidth: body.style.width,
+        bodyOverscroll: body.style.overscrollBehavior,
+      };
+      html.style.overflow = 'hidden';
+      html.style.overscrollBehavior = 'none';
+      body.style.overflow = 'hidden';
+      body.style.position = 'fixed';
+      body.style.top = `-${savedScrollY}px`;
+      body.style.left = '0';
+      body.style.right = '0';
+      body.style.width = '100%';
+      body.style.overscrollBehavior = 'none';
+    };
+
+    const unlock = () => {
+      if (!locked) return;
+      locked = false;
+      const html = document.documentElement;
+      const body = document.body;
+      if (prev) {
+        html.style.overflow = prev.htmlOverflow;
+        html.style.overscrollBehavior = prev.htmlOverscroll;
+        body.style.overflow = prev.bodyOverflow;
+        body.style.position = prev.bodyPosition;
+        body.style.top = prev.bodyTop;
+        body.style.left = prev.bodyLeft;
+        body.style.right = prev.bodyRight;
+        body.style.width = prev.bodyWidth;
+        body.style.overscrollBehavior = prev.bodyOverscroll;
+      }
+      window.scrollTo(0, savedScrollY);
+    };
+
+    const sync = () => {
+      if (mq.matches) lock();
+      else unlock();
+    };
+
+    sync();
+    if (mq.addEventListener) mq.addEventListener('change', sync);
+    else mq.addListener(sync);
+
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', sync);
+      else mq.removeListener(sync);
+      unlock();
+    };
+  }, [open]);
 
   const suggestions = ['Recommend a phone under ₦400k', 'Best wireless headphones', 'Track my latest order', 'I have an issue with my order'];
 
@@ -300,7 +372,9 @@ export function EloAI() {
       </button>
 
       {open && (
-        <div className={'lucy-panel' + (expanded ? ' expanded' : '')} role="dialog" aria-label="Elo"
+        <>
+          <div className="lucy-mobile-scrim" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className={'lucy-panel' + (expanded ? ' expanded' : '')} role="dialog" aria-label="Elo"
           onDragOver={e => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={e => { if (e.currentTarget === e.target) setDragOver(false); }}
           onPaste={onPaste}
@@ -329,7 +403,11 @@ export function EloAI() {
                       {m.images.map((src, j) => <img key={j} src={src} alt="shared" />)}
                     </div>
                   )}
-                  {m.text && <span>{m.text}</span>}
+                  {m.text && (
+                    m.role === 'assistant'
+                      ? <ChatMarkdown text={m.text} />
+                      : <span className="lucy-user-text">{m.text}</span>
+                  )}
                   {Array.isArray(m.actions) && m.actions.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                       {m.actions.map((a, ai) => {
@@ -495,6 +573,7 @@ export function EloAI() {
             <button type="submit" className="lucy-send" disabled={(!input.trim() && pending.length === 0) || busy} aria-label="Send"><Icon name="arrowr" size={18} /></button>
           </form>
         </div>
+        </>
       )}
     </>
   );

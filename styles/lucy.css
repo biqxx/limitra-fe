@@ -30,11 +30,13 @@ body:has(.adm-drawer-scrim) .lucy-fab { opacity: 0; pointer-events: none; visibi
 @keyframes lucyPulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); } 70% { box-shadow: 0 0 0 14px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 [data-glow="off"] .lucy-pulse { display: none; }
 
+.lucy-mobile-scrim { display: none; }
 .lucy-panel {
   position: fixed; right: 26px; bottom: 100px; z-index: 1000;
   width: 380px; max-width: calc(100vw - 32px); height: 560px; max-height: calc(100vh - 140px);
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl);
   box-shadow: var(--shadow-pop); display: flex; flex-direction: column; overflow: hidden;
+  overscroll-behavior: contain;
   animation: lucyIn .26s var(--ease);
   transition: width .22s var(--ease), height .22s var(--ease);
 }
@@ -54,14 +56,15 @@ body:has(.adm-drawer-scrim) .lucy-fab { opacity: 0; pointer-events: none; visibi
 .lucy-avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--primary); display: grid; place-items: center; flex: none; }
 .lucy-av-text { color: #fff; }
 
-.lucy-body { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 14px; background: var(--bg-subtle); }
+.lucy-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 18px; display: flex; flex-direction: column; gap: 14px; background: var(--bg-subtle); }
 .lucy-msg { display: flex; gap: 9px; align-items: flex-end; max-width: 88%; }
 .lucy-msg.user { align-self: flex-end; flex-direction: row-reverse; }
 .lucy-msg.assistant { align-self: flex-start; }
 .lucy-msg-av { width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: #fff; display: grid; place-items: center; flex: none; }
 .lucy-msg-av.user { background: linear-gradient(135deg, var(--navy), var(--navy-700)); }
 [data-theme="dark"] .lucy-msg-av.user { background: linear-gradient(135deg, var(--primary), #3A48A8); }
-.lucy-bubble { padding: 11px 15px; border-radius: 18px; font-size: 14px; line-height: 1.5; text-wrap: pretty; }
+.lucy-bubble { padding: 11px 15px; border-radius: 18px; font-size: 14px; line-height: 1.5; text-wrap: pretty; min-width: 0; overflow-wrap: anywhere; }
+.lucy-user-text { white-space: pre-wrap; word-break: break-word; }
 .lucy-msg.assistant .lucy-bubble { background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 6px; color: var(--text); box-shadow: var(--shadow-sm); }
 .lucy-msg.user .lucy-bubble { background: var(--navy); color: #fff; border-bottom-right-radius: 6px; }
 [data-theme="dark"] .lucy-msg.user .lucy-bubble { background: var(--primary); }
@@ -150,13 +153,22 @@ body:has(.adm-drawer-scrim) .lucy-fab { opacity: 0; pointer-events: none; visibi
 .lucy-send:disabled { opacity: .4; cursor: not-allowed; }
 
 @media (max-width: 860px) {
+  .lucy-mobile-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    background: rgba(7, 13, 38, .42);
+    backdrop-filter: blur(2px);
+    touch-action: none;
+  }
   .lucy-fab { bottom: 78px; right: 16px; height: 50px; padding: 0 18px; z-index: 700; }
   body:has(.drawer.on) .lucy-fab,
   body:has(.search-modal-overlay) .lucy-fab,
   body:has(.scrim.on) .lucy-fab,
   body:has(.ms-modal-scrim) .lucy-fab,
   body:has(.adm-drawer-scrim) .lucy-fab { opacity: 0; pointer-events: none; visibility: hidden; }
-  .lucy-fab.open { width: 50px; padding: 0; }
+  .lucy-fab.open { width: 50px; padding: 0; z-index: 1001; }
   .lucy-panel.expanded .lucy-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
