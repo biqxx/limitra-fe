@@ -168,10 +168,19 @@ body:has(.adm-drawer-scrim) .lucy-fab { opacity: 0; pointer-events: none; visibi
   body:has(.scrim.on) .lucy-fab,
   body:has(.ms-modal-scrim) .lucy-fab,
   body:has(.adm-drawer-scrim) .lucy-fab { opacity: 0; pointer-events: none; visibility: hidden; }
-  .lucy-fab.open { width: 50px; padding: 0; z-index: 1001; }
+  .lucy-fab.open { display: none; }
   .lucy-panel.expanded .lucy-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  .lucy-panel, .lucy-panel.expanded { bottom: 78px; right: 8px; left: 8px; width: auto; max-width: none; height: calc(100vh - 150px); }
+  .lucy-panel, .lucy-panel.expanded {
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-width: none;
+    height: calc(100vh - 140px);
+    height: calc(100dvh - 140px);
+    max-height: calc(100dvh - 86px - env(safe-area-inset-bottom, 0px));
+  }
   .lucy-expand-btn { display: none; }
 }
