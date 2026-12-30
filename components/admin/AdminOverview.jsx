@@ -15,39 +15,46 @@ function fmtPct(v) {
   return `${Math.abs(n).toFixed(1)}%`;
 }
 
+function localYmd(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function fmtDateRange(preset) {
   const now = new Date();
-  const to = now.toISOString().slice(0, 10);
+  const to = localYmd(now);
   if (preset === 'This Month') {
-    const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    const from = localYmd(new Date(now.getFullYear(), now.getMonth(), 1));
     return { from, to };
   }
   if (preset === '7 Days') {
-    return { from: new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10), to };
+    return { from: localYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)), to };
   }
   if (preset === '90 Days') {
-    return { from: new Date(Date.now() - 89 * 86400000).toISOString().slice(0, 10), to };
+    return { from: localYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 89)), to };
   }
   if (preset === 'This Year') {
-    const from = new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10);
+    const from = localYmd(new Date(now.getFullYear(), 0, 1));
     return { from, to };
   }
   if (preset === 'All Time') {
     return { from: '2024-01-01', to };
   }
-  return { from: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10), to };
+  return { from: localYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)), to };
 }
 
 function overviewRangeParams(range) {
   const now = new Date();
-  const to = now.toISOString().slice(0, 10);
+  const to = localYmd(now);
   if (range === 'week') {
-    return { from: new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10), to, group_by: 'day' };
+    return { from: localYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)), to, group_by: 'day' };
   }
   if (range === 'year') {
-    return { from: new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10), to, group_by: 'month' };
+    return { from: localYmd(new Date(now.getFullYear(), 0, 1)), to, group_by: 'month' };
   }
-  return { from: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10), to, group_by: 'day' };
+  return { from: localYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)), to, group_by: 'day' };
 }
 
 function shortPeriodLabel(raw) {
@@ -179,8 +186,8 @@ export function AdminOverview() {
     {
       ic: 'wallet', tint: '#0E9F6E', label: 'Total Profit',
       val: dash ? naira(profit) : '—',
-      delta: grossMargin !== 0 ? `${grossMargin.toFixed(1)}% margin` : '',
-      up: profit >= 0,
+      delta: grossMargin !== 0 ? `${Math.abs(grossMargin).toFixed(1)}% margin` : '',
+      up: profit >= 0 && grossMargin >= 0,
       sub: dash ? `Net profit: ${naira(netProfit)}` : '',
     },
     {
@@ -492,8 +499,8 @@ export function AdminAnalytics() {
         <Kpi
           ic="wallet" tint="#0E9F6E" label="Profit This Month"
           val={loading && !overview ? '—' : naira(Number(mtd.profit ?? 0))}
-          delta={mtd.gross_margin_pct ? `${Number(mtd.gross_margin_pct).toFixed(1)}% margin` : ''}
-          up={Number(mtd.profit ?? 0) >= 0}
+          delta={mtd.gross_margin_pct ? `${Math.abs(Number(mtd.gross_margin_pct)).toFixed(1)}% margin` : ''}
+          up={Number(mtd.profit ?? 0) >= 0 && Number(mtd.gross_margin_pct ?? 0) >= 0}
           sub={`Net MTD: ${naira(Number(mtd.net_profit ?? 0))}`}
         />
         <Kpi
@@ -522,8 +529,8 @@ export function AdminAnalytics() {
         <Kpi
           ic="dollar" tint="#1F8A5B" label={`Gross Profit (${range})`}
           val={loading && !sales ? '—' : naira(Number(sSum.gross_profit ?? 0))}
-          delta={sSum.gross_margin_pct ? `${Number(sSum.gross_margin_pct).toFixed(1)}%` : ''}
-          up={Number(sSum.gross_profit ?? 0) >= 0}
+          delta={sSum.gross_margin_pct ? `${Math.abs(Number(sSum.gross_margin_pct)).toFixed(1)}%` : ''}
+          up={Number(sSum.gross_profit ?? 0) >= 0 && Number(sSum.gross_margin_pct ?? 0) >= 0}
           sub={`Net Profit: ${naira(Number(sSum.net_profit ?? 0))} (${Number(sSum.net_margin_pct ?? 0).toFixed(1)}%)`}
         />
         <Kpi
@@ -583,9 +590,10 @@ export function AdminAnalytics() {
           </div>
           <MetricRow label="Gross Item Sales" value={naira(Number(sSum.gross_sales ?? 0))} />
           <MetricRow label={`Discounts (${Number(sSum.discount_orders ?? 0)} orders · ${Number(sSum.discount_rate_pct ?? 0)}%)`} value={`-${naira(Number(sSum.discounts ?? 0))}`} muted />
+          <MetricRow label="Net Item Revenue" value={naira(Number(sSum.net_item_revenue ?? 0))} bold />
           <MetricRow label="Cost of Goods Sold (Landed COGS)" value={`-${naira(Number(sSum.cogs ?? 0))}`} accent="#E5484D" />
-          <MetricRow label={`Gross Profit (${Number(sSum.gross_margin_pct ?? 0).toFixed(1)}% margin)`} value={naira(Number(sSum.gross_profit ?? 0))} bold accent="#1F8A5B" />
-          <MetricRow label={`Processed Refunds (${Number(sSum.refunded_orders ?? 0)} · ${Number(sSum.return_rate_pct ?? 0)}%)`} value={`-${naira(Number(sSum.refunds_amount ?? 0))}`} muted />
+          <MetricRow label={`Gross Profit (${Number(sSum.gross_margin_pct ?? 0).toFixed(1)}% margin)`} value={naira(Number(sSum.gross_profit ?? 0))} bold accent={Number(sSum.gross_profit ?? 0) >= 0 ? '#1F8A5B' : '#E5484D'} />
+          <MetricRow label={`Refunds Deducted (${Number(sSum.refunded_orders ?? 0)} · ${Number(sSum.return_rate_pct ?? 0)}%)`} value={`-${naira(Number(sSum.refunds_deducted ?? sSum.refunds_amount ?? 0))}`} muted />
           <MetricRow label="Partner & Affiliate Commissions" value={`-${naira(Number(sSum.total_commissions ?? 0))}`} muted />
           <MetricRow label={`Net Profit (${Number(sSum.net_margin_pct ?? 0).toFixed(1)}% net margin)`} value={naira(Number(sSum.net_profit ?? 0))} bold accent={Number(sSum.net_profit ?? 0) >= 0 ? '#0E9F6E' : '#E5484D'} />
           <MetricRow label="Shipping Fees Collected" value={naira(Number(sSum.shipping_revenue ?? 0))} muted />
