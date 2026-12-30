@@ -327,31 +327,204 @@ function CategoryStrip() {
 
 function FlashDeals({ dealsConfig = DEFAULT_DEALS, items = null }) {
   const { go } = useStore();
+  const railRef = useRef(null);
   const flashDeal = (dealsConfig || []).find((d) => d.id === 'flash-sales' || d.slug === 'flash-sales');
-  if (flashDeal && flashDeal.active === false) return null;
-  let deals;
-  if (Array.isArray(items)) {
-    deals = items.slice(0, 6);
-  } else {
-    const seen = new Set();
-    const flashProducts = [];
-    (flashDeal?.productIds || []).forEach((id) => {
-      const p = byId(id);
-      if (p && hasProductDiscount(p) && !seen.has(p.id)) {
-        seen.add(p.id);
-        flashProducts.push(p);
-      }
-    });
-    PRODUCTS.filter((p) => isExpiringWithinDays(p, 3)).forEach((p) => {
-      if (!seen.has(p.id)) {
-        seen.add(p.id);
-        flashProducts.push(p);
-      }
-    });
-    const discounted = PRODUCTS.filter(hasProductDiscount);
-    deals = (flashProducts.length > 0 ? flashProducts : discounted).slice(0, 6);
+  const isDisabled = Boolean(flashDeal && flashDeal.active === false);
+  let deals = [];
+  if (!isDisabled) {
+    if (Array.isArray(items)) {
+      deals = items.slice(0, 6);
+    } else {
+      const seen = new Set();
+      const flashProducts = [];
+      (flashDeal?.productIds || []).forEach((id) => {
+        const p = byId(id);
+        if (p && hasProductDiscount(p) && !seen.has(p.id)) {
+          seen.add(p.id);
+          flashProducts.push(p);
+        }
+      });
+      PRODUCTS.filter((p) => isExpiringWithinDays(p, 3)).forEach((p) => {
+        if (!seen.has(p.id)) {
+          seen.add(p.id);
+          flashProducts.push(p);
+        }
+      });
+      const discounted = PRODUCTS.filter(hasProductDiscount);
+      deals = (flashProducts.length > 0 ? flashProducts : discounted).slice(0, 6);
+    }
   }
-  if (deals.length === 0) return null;
+  const dealsCount = deals.length;
+
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el || dealsCount <= 1 || typeof window === 'undefined') return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const SPEED_PX_PER_SEC = 28;
+    const RESUME_DELAY_MS = 1200;
+    const END_PAUSE_MS = 900;
+
+    let rafId = 0;
+    let resumeTimer = null;
+    let endTimer = null;
+    let paused = false;
+    let pointerDown = false;
+    let hovered = false;
+    let resetting = false;
+    let lastTs = 0;
+    let pos = el.scrollLeft;
+    let lastAutoLeft = el.scrollLeft;
+
+    const clearResume = () => {
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+    };
+    const clearEnd = () => {
+      if (endTimer) { clearTimeout(endTimer); endTimer = null; }
+    };
+
+    const scheduleResume = () => {
+      clearResume();
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (pointerDown || hovered) return;
+        pos = el.scrollLeft;
+        lastAutoLeft = el.scrollLeft;
+        lastTs = 0;
+        paused = false;
+      }, RESUME_DELAY_MS);
+    };
+
+    const pauseAndResumeLater = () => {
+      paused = true;
+      resetting = false;
+      clearEnd();
+      scheduleResume();
+    };
+
+    const onPointerDown = () => {
+      pointerDown = true;
+      paused = true;
+      resetting = false;
+      clearEnd();
+      clearResume();
+    };
+
+    const onPointerUp = () => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      scheduleResume();
+    };
+
+    const onRailScroll = () => {
+      if (resetting) {
+        if (el.scrollLeft <= 2) {
+          resetting = false;
+          pos = 0;
+          lastAutoLeft = 0;
+          lastTs = 0;
+        }
+        return;
+      }
+      if (Math.abs(el.scrollLeft - lastAutoLeft) > 2) {
+        pos = el.scrollLeft;
+        lastAutoLeft = el.scrollLeft;
+        pauseAndResumeLater();
+      }
+    };
+
+    const onPointerEnter = (e) => {
+      if (e.pointerType !== 'mouse') return;
+      hovered = true;
+      paused = true;
+      clearResume();
+    };
+
+    const onPointerLeave = (e) => {
+      if (e.pointerType !== 'mouse') return;
+      hovered = false;
+      scheduleResume();
+    };
+
+    const tick = (ts) => {
+      if (!paused && !resetting && !document.hidden) {
+        const maxScroll = el.scrollWidth - el.clientWidth;
+        if (maxScroll > 2) {
+          if (lastTs === 0) {
+            lastTs = ts;
+            pos = el.scrollLeft;
+          } else {
+            const dt = Math.min((ts - lastTs) / 1000, 0.05);
+            lastTs = ts;
+            pos += SPEED_PX_PER_SEC * dt;
+            if (pos >= maxScroll) {
+              pos = maxScroll;
+              lastAutoLeft = pos;
+              el.scrollLeft = pos;
+              resetting = true;
+              clearEnd();
+              endTimer = setTimeout(() => {
+                endTimer = null;
+                if (!paused) {
+                  el.scrollTo({ left: 0, behavior: 'smooth' });
+                  endTimer = setTimeout(() => {
+                    endTimer = null;
+                    if (resetting) {
+                      resetting = false;
+                      pos = el.scrollLeft;
+                      lastAutoLeft = pos;
+                      lastTs = 0;
+                    }
+                  }, 700);
+                } else {
+                  resetting = false;
+                }
+              }, END_PAUSE_MS);
+            } else {
+              lastAutoLeft = pos;
+              el.scrollLeft = pos;
+            }
+          }
+        }
+      } else {
+        lastTs = 0;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
+    window.addEventListener('touchstart', onPointerDown, { passive: true });
+    window.addEventListener('touchend', onPointerUp, { passive: true });
+    window.addEventListener('touchcancel', onPointerUp, { passive: true });
+    window.addEventListener('scroll', pauseAndResumeLater, { passive: true });
+    window.addEventListener('wheel', pauseAndResumeLater, { passive: true });
+    el.addEventListener('scroll', onRailScroll, { passive: true });
+    el.addEventListener('pointerenter', onPointerEnter);
+    el.addEventListener('pointerleave', onPointerLeave);
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      clearResume();
+      clearEnd();
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('touchstart', onPointerDown);
+      window.removeEventListener('touchend', onPointerUp);
+      window.removeEventListener('touchcancel', onPointerUp);
+      window.removeEventListener('scroll', pauseAndResumeLater);
+      window.removeEventListener('wheel', pauseAndResumeLater);
+      el.removeEventListener('scroll', onRailScroll);
+      el.removeEventListener('pointerenter', onPointerEnter);
+      el.removeEventListener('pointerleave', onPointerLeave);
+    };
+  }, [dealsCount]);
+
+  if (isDisabled || dealsCount === 0) return null;
   return (
     <section className="sec">
       <div className="wrap">
@@ -367,65 +540,14 @@ function FlashDeals({ dealsConfig = DEFAULT_DEALS, items = null }) {
             </div>
             <button className="btn flash-see-top" style={{ background: 'rgba(255,255,255,.16)', color: '#fff' }} onClick={() => go('shop', 'deals')}>See all <Icon name="arrowr" size={16} /></button>
           </div>
-          <div className="rail flash-rail">
-            {deals.map((p) => <div key={p.id} style={{ width: 220 }}><ProductCard product={p} /></div>)}
+          <div className="rail flash-rail" ref={railRef}>
+            {deals.map((p) => <div key={p.id} className="flash-rail-item"><ProductCard product={p} /></div>)}
           </div>
-          <FlashStack deals={deals} />
           <button className="btn flash-see-bottom" style={{ background: 'rgba(255,255,255,.16)', color: '#fff' }} onClick={() => go('shop', 'deals')}>See all deals <Icon name="arrowr" size={16} /></button>
         </div>
       </div>
     </section>);
 
-}
-
-/* Mobile-only swipeable card stack for flash deals */
-function FlashStack({ deals }) {
-  const [top, setTop] = useState(0);
-  const [drag, setDrag] = useState(0);
-  const [flyOut, setFlyOut] = useState(0); // -1 left, 1 right, 0 none
-  const startX = useRef(null);
-  const n = deals.length;
-
-  const advance = (dir) => {
-    setFlyOut(dir);
-    setTimeout(() => { setTop(t => (t + 1) % n); setDrag(0); setFlyOut(0); }, 260);
-  };
-  const onStart = (e) => { startX.current = e.touches[0].clientX; };
-  const onMove = (e) => { if (startX.current != null) setDrag(e.touches[0].clientX - startX.current); };
-  const onEnd = () => {
-    if (Math.abs(drag) > 80) advance(drag < 0 ? -1 : 1);
-    else setDrag(0);
-    startX.current = null;
-  };
-
-  // render up to 3 stacked cards from the top index
-  const stack = [];
-  for (let d = Math.min(2, n - 1); d >= 0; d--) {
-    const idx = (top + d) % n;
-    const isTop = d === 0;
-    const off = flyOut ? flyOut * ((typeof window !== 'undefined' && window.innerWidth) || 400) : drag;
-    const rot = isTop ? off * 0.05 : 0;
-    const style = isTop
-      ? { transform: `translateX(${off}px) rotate(${rot}deg)`, transition: (flyOut || drag === 0) ? 'transform .26s cubic-bezier(.22,1,.36,1)' : 'none', zIndex: 30, opacity: flyOut ? 0 : 1 }
-      : { transform: `translateY(${d * 12}px) scale(${1 - d * 0.06})`, zIndex: 30 - d, opacity: 1 - d * 0.16, transition: 'transform .26s var(--ease), opacity .26s var(--ease)' };
-    stack.push(
-      <div className="flash-stack-card" key={deals[idx].id + '-' + d} style={style}
-        onTouchStart={isTop ? onStart : undefined} onTouchMove={isTop ? onMove : undefined} onTouchEnd={isTop ? onEnd : undefined}>
-        <ProductCard product={deals[idx]} />
-      </div>
-    );
-  }
-  return (
-    <div className="flash-stack">
-      <div className="flash-stack-deck">{stack}</div>
-      <div className="flash-stack-foot">
-        <button className="fs-nav" onClick={() => advance(-1)} aria-label="Previous"><Icon name="chevleft" size={18} /></button>
-        <div className="fs-dots">{deals.map((_, i) => <span key={i} className={'fs-dot' + (i === top ? ' on' : '')} />)}</div>
-        <button className="fs-nav" onClick={() => advance(1)} aria-label="Next"><Icon name="chevright" size={18} /></button>
-      </div>
-      <p className="fs-hint">Swipe cards to browse deals</p>
-    </div>
-  );
 }
 
 export function ImageShowcase() {
