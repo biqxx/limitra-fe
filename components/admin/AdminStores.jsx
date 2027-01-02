@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { Kpi } from '@/components/charts/Charts';
 import { adminCelebrityStoresApi, adminMicrostoresApi } from '@/lib/api/endpoints';
+import { apiFetch } from '@/lib/api/client';
 import { messageFrom } from '@/lib/api/errors';
 import { useStore } from '@/components/store/StoreProvider';
 import { hasPermission } from '@/lib/auth/permissions';
@@ -72,9 +73,71 @@ function SocialReview({ store, canManage, busy, onClose, onDecision }) {
   );
 }
 
+function RecordPayoutModal({ store, celebrity, busy, onClose, onSubmit }) {
+  const dialog = useRef(null);
+  const available = Number(store?.available_balance ?? 0);
+  const [amount, setAmount] = useState(available > 0 ? String(available) : '');
+  const [payoutRef, setPayoutRef] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [notes, setNotes] = useState('');
+
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    onSubmit({
+      amount: Number(amount),
+      payout_reference: payoutRef.trim(),
+      bank_name: bankName.trim() || undefined,
+      account_number: accountNumber.trim() || undefined,
+      account_name: accountName.trim() || undefined,
+      notes: notes.trim() || undefined,
+    });
+  };
+
+  return (
+    <dialog ref={dialog} className="adm-modal" aria-labelledby="record-payout-title"
+      style={{ margin: 0, padding: 0, color: 'inherit' }}
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+      <form onSubmit={handleSubmit}>
+        <div className="adm-drawer-h">
+          <h3 id="record-payout-title">Mark payout paid — {store.name}</h3>
+          <button type="button" className="adm-icon-btn" aria-label="Close" disabled={busy} onClick={onClose}><Icon name="close" size={18} /></button>
+        </div>
+        <div className="adm-drawer-body" style={{ overflowY: 'auto' }}>
+          <p className="muted" style={{ fontSize: 13.5, marginBottom: 12 }}>
+            Available balance: <b>₦{available.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
+            {(store.owner_phone || store.user?.profile?.phone) && <> · Phone: <b>{store.owner_phone || store.user?.profile?.phone}</b></>}
+          </p>
+          <label className="adm-field">
+            <span>Amount paid (NGN)</span>
+            <input type="number" min="100" max={available > 0 ? available : undefined} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </label>
+          <label className="adm-field">
+            <span>Bank transfer reference</span>
+            <input maxLength={100} required placeholder="e.g. NIP-20270115-001" value={payoutRef} onChange={(e) => setPayoutRef(e.target.value)} />
+          </label>
+          <div className="adm-field-row">
+            <label className="adm-field"><span>Bank name (optional)</span><input maxLength={120} value={bankName} onChange={(e) => setBankName(e.target.value)} /></label>
+            <label className="adm-field"><span>Account number (optional)</span><input maxLength={40} inputMode="numeric" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} /></label>
+          </div>
+          <label className="adm-field"><span>Account name (optional)</span><input maxLength={150} value={accountName} onChange={(e) => setAccountName(e.target.value)} /></label>
+          <label className="adm-field"><span>Notes (optional)</span><textarea maxLength={500} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        </div>
+        <div className="adm-drawer-foot">
+          <button type="button" className="adm-btn ghost" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="submit" className="adm-btn primary" disabled={busy || available < 100}>{busy ? 'Saving…' : 'Mark as paid'}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 function WithdrawalQueue({ api }) {
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('pending');
+  const [status, setStatus] = useState('');
   const [result, setResult] = useState(null);
   const [decision, setDecision] = useState(null);
   const [error, setError] = useState('');
@@ -149,6 +212,8 @@ function StoreConsole({ celebrity = false }) {
   const [summary, setSummary] = useState(null);
   const [review, setReview] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [payoutStore, setPayoutStore] = useState(null);
+  const [payoutBusy, setPayoutBusy] = useState(false);
   const [showWithdrawals, setShowWithdrawals] = useState(false);
 
   useEffect(() => {
@@ -218,6 +283,22 @@ function StoreConsole({ celebrity = false }) {
     finally { setReviewBusy(false); }
   };
 
+  const submitPayout = async (payload) => {
+    if (!payoutStore) return;
+    setPayoutBusy(true);
+    try {
+      const base = celebrity ? '/admin/celebrity-stores' : '/admin/microstores';
+      await apiFetch(`${base}/${payoutStore.id}/payouts`, { method: 'POST', body: payload });
+      addToast(`Payout marked as paid for ${payoutStore.name}`);
+      setPayoutStore(null);
+      await load();
+    } catch (err) {
+      addToast(messageFrom(err));
+    } finally {
+      setPayoutBusy(false);
+    }
+  };
+
   const toggleFeature = async (store) => {
     try {
       await api.toggleFeatured(store.id, { is_featured: !store.is_featured });
@@ -239,7 +320,7 @@ function StoreConsole({ celebrity = false }) {
         title={celebrity ? "Celebrity Stores" : "MicroStores"}
         sub="Moderate creator storefronts, featured placements, and store status."
       >
-        {canManage && <button className="adm-btn ghost" onClick={() => setShowWithdrawals((visible) => !visible)}>{showWithdrawals ? 'Hide withdrawals' : 'Review withdrawals'}</button>}
+        {canManage && <button className="adm-btn ghost" onClick={() => setShowWithdrawals((visible) => !visible)}>{showWithdrawals ? 'Hide payout history' : 'Payout history'}</button>}
         <button className="adm-btn ghost" onClick={load}><Icon name="refresh" size={14} /> Refresh</button>
       </AdmHead>
 
@@ -270,6 +351,7 @@ function StoreConsole({ celebrity = false }) {
               <tr>
                 <th>Store</th>
                 <th>Owner</th>
+                <th>Balance</th>
                 <th>Moderation</th>
                 <th>Featured</th>
                 <th></th>
@@ -284,15 +366,17 @@ function StoreConsole({ celebrity = false }) {
                       <div className="adm-skel" style={{ width: 90, height: 10 }} />
                     </td>
                     <td><div className="adm-skel" style={{ width: 120, height: 13 }} /></td>
+                    <td><div className="adm-skel" style={{ width: 80, height: 13 }} /></td>
                     <td><div className="adm-skel" style={{ width: 80, height: 20, borderRadius: 99 }} /></td>
                     <td><div className="adm-skel" style={{ width: 40, height: 20, borderRadius: 99 }} /></td>
                     <td><div className="adm-skel" style={{ width: 60, height: 24, borderRadius: 8, marginLeft: 'auto' }} /></td>
                   </tr>
                 ))
               ) : shown.length === 0 ? (
-                <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 28 }}>No stores match your filters.</td></tr>
+                <tr><td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 28 }}>No stores match your filters.</td></tr>
               ) : shown.map((s) => {
                 const mod = String(s.moderation_status || s.status || 'pending').toLowerCase();
+                const avail = Number(s.available_balance ?? 0);
                 return (
                   <tr key={s.id}>
                     <td>
@@ -307,6 +391,10 @@ function StoreConsole({ celebrity = false }) {
                         : <small className="muted" style={{ display: 'block', fontStyle: 'italic' }}>No phone yet</small>}
                     </td>
                     <td>
+                      <b>₦{avail.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
+                      {Number(s.withdrawn_total ?? 0) > 0 && <small className="muted" style={{ display: 'block' }}>Paid: ₦{Number(s.withdrawn_total).toLocaleString('en-NG')}</small>}
+                    </td>
+                    <td>
                       <span className={'adm-pill ' + (mod === 'approved' || mod === 'active' ? 'ok' : mod === 'suspended' || mod === 'rejected' ? 'bad' : 'warn')} style={{ textTransform: 'capitalize' }}>
                         {mod.replace(/_/g, ' ')}
                       </span>
@@ -318,6 +406,9 @@ function StoreConsole({ celebrity = false }) {
                     </td>
                     <td>
                       <div className="adm-rowact">
+                        {canManage && avail >= 100 && (
+                          <button type="button" className="adm-btn primary" style={{ width: 'auto', paddingInline: 8 }} onClick={() => setPayoutStore(s)}>Mark paid</button>
+                        )}
                         <button type="button" className="adm-btn ghost" style={{ width: 'auto', paddingInline: 8 }} onClick={() => setReview(s)}>Review</button>
                         {canManage && (
                           <>
@@ -336,6 +427,7 @@ function StoreConsole({ celebrity = false }) {
         </div>
       </div>
       {review && <SocialReview key={review.id} store={review} canManage={canManage} busy={reviewBusy} onClose={() => setReview(null)} onDecision={submitReview} />}
+      {payoutStore && <RecordPayoutModal key={payoutStore.id} store={payoutStore} celebrity={celebrity} busy={payoutBusy} onClose={() => setPayoutStore(null)} onSubmit={submitPayout} />}
     </>
   );
 }

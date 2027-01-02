@@ -1566,14 +1566,9 @@ export function MSEarnings() {
 export function MSWithdrawals() { return <StoreWithdrawals api={myMicrostoreApi} storeLabel="Microstore" />; }
 
 export function StoreWithdrawals({ api, storeLabel }) {
-  const { toast } = useStore();
   const [result, setResult] = useState(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState('');
-  const [request, setRequest] = useState(null);
-  const [requestError, setRequestError] = useState('');
-  const [saving, setSaving] = useState(false);
-  useModalLock(Boolean(request), () => { if (!saving) setRequest(null); });
   const load = useCallback(async () => {
     setError('');
     try { setResult(await api.withdrawals({ page, per_page: 20 })); }
@@ -1581,69 +1576,29 @@ export function StoreWithdrawals({ api, storeLabel }) {
   }, [api, page]);
   useEffect(() => { load(); }, [load]);
   const balance = result?.available_balance;
-  const fields = [['bank_name', 'Bank name', 120], ['account_number', 'Account number', 40], ['account_name', 'Account holder', 150]];
-  const submit = async (event) => {
-    event.preventDefault();
-    if (saving || balance == null) return;
-    const data = new FormData(event.currentTarget);
-    const amount = Number(data.get('amount'));
-    if (!Number.isFinite(amount) || amount < 100 || amount > balance) return;
-    const payout_details = Object.fromEntries(fields.map(([key]) => [key, data.get(key).trim()]));
-    setSaving(true);
-    setRequestError('');
-    try {
-      await api.requestWithdrawal({ amount, payout_details });
-      setRequest(null);
-      toast('Withdrawal requested');
-      if (page === 1) await load();
-      else setPage(1);
-    } catch (error) { setRequestError(messageFrom(error)); }
-    finally { setSaving(false); }
-  };
+  const totalPaid = result?.withdrawn_total;
   return <div className="panel">
     <div className="panel-h">
-      <h3>Withdrawals</h3>
-      <button className="adm-btn primary" disabled={balance == null || balance < 100} onClick={() => { setRequestError(''); setRequest(true); }}>Request withdrawal</button>
+      <h3>Payouts</h3>
+      <span className="adm-pill info">Paid on the 15th</span>
     </div>
-    <p>Available balance <strong>{balance == null ? 'Unavailable' : fn(balance)}</strong></p>
-    {storeLabel === 'Microstore' && (
-      <p className="muted" style={{ fontSize: 13, marginTop: 6, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-        <Icon name="clock" size={14} style={{ color: 'var(--orange, #F67208)', flex: 'none' }} />
-        <span>Monthly payments are made on the <b>15th</b> of every month for settled (delivered) qualifying orders.</span>
-      </p>
-    )}
+    <p>Available balance <strong>{balance == null ? 'Unavailable' : fn(balance)}</strong>{totalPaid != null ? <> · Total paid <strong>{fn(totalPaid)}</strong></> : null}</p>
+    <p className="muted" style={{ fontSize: 13, marginTop: 6, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+      <Icon name="clock" size={14} style={{ color: 'var(--orange, #F67208)', flex: 'none' }} />
+      <span>{storeLabel} payouts are processed manually by the Limitra team on the <b>15th</b> of every month for settled (delivered) qualifying orders and marked paid here.</span>
+    </p>
     {error && <p role="alert">{error} <button className="link-btn" onClick={load}>Retry</button></p>}
     {result && <div className="adm-table-wrap"><table className="adm-table">
-      <thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+      <thead><tr><th>Reference</th><th>Amount</th><th>Bank Ref</th><th>Status</th><th>Date</th></tr></thead>
       <tbody>{result.items?.length ? result.items.map((item) => <tr key={item.id}>
-        <td>{item.reference}</td><td>{fn(Number(item.amount))}</td><td>{item.status}</td><td>{fmtDate(item.created_at)}</td>
-      </tr>) : <tr><td colSpan={4}>No withdrawal requests yet.</td></tr>}</tbody>
+        <td>{item.reference}</td>
+        <td><b>{fn(Number(item.amount))}</b></td>
+        <td>{item.payout_reference || '—'}</td>
+        <td><span className={'adm-pill ' + (item.status === 'paid' ? 'ok' : item.status === 'rejected' ? 'bad' : 'warn')} style={{ textTransform: 'capitalize' }}>{item.status}</span></td>
+        <td className="muted">{fmtDate(item.processed_at || item.created_at)}</td>
+      </tr>) : <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 20 }}>No payouts recorded yet.</td></tr>}</tbody>
     </table></div>}
     {result?.pagination && <Pager page={page} pages={result.pagination.last_page} total={result.pagination.total} perPage={20} onPage={setPage} />}
-    {request && typeof document !== 'undefined' && createPortal(
-      <>
-        <div className="adm-drawer-scrim ms-modal-scrim" onClick={() => { if (!saving) setRequest(null); }} />
-        <form className="adm-modal ms-modal ms-modal-sm" role="dialog" aria-modal="true" aria-label={'Request ' + storeLabel + ' withdrawal'} onSubmit={submit}>
-          <div className="adm-drawer-h">
-            <h3>Request withdrawal</h3>
-            <button type="button" className="adm-icon-btn" disabled={saving} onClick={() => setRequest(null)} aria-label="Close"><Icon name="close" size={20} /></button>
-          </div>
-          <div className="adm-drawer-body">
-            <p>Minimum withdrawal {fn(100)}</p>
-            <label className="adm-field"><span>Amount</span><input name="amount" type="number" min="100" max={balance} step="0.01" required /></label>
-            {fields.map(([key, label, maxLength]) => <label className="adm-field" key={key}><span>{label}</span><input name={key} maxLength={maxLength} inputMode={key === 'account_number' ? 'numeric' : undefined} required /></label>)}
-            {requestError && <p role="alert">{requestError}</p>}
-          </div>
-          <div className="adm-drawer-f ms-modal-footer">
-            <div className="ms-modal-footer-actions">
-              <button type="button" className="adm-btn ghost" disabled={saving} onClick={() => setRequest(null)}>Cancel</button>
-              <button type="submit" className="adm-btn primary" disabled={saving}>{saving ? 'Submitting...' : 'Request withdrawal'}</button>
-            </div>
-          </div>
-        </form>
-      </>,
-      document.body,
-    )}
   </div>;
 }
 
