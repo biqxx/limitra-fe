@@ -421,6 +421,7 @@ export function StoreProvider({ children, mode = 'storefront' }) {
         slug,
         name: c.name,
         icon: c.icon || null,
+        image: c.image?.url || c.image_url || null,
         bannerColor: c.banner_color || null,
         count: c.products_count ?? c.product_count ?? c.count ?? 0,
         tint: customBanner ? customBanner.tint : CAT_TINTS[i % CAT_TINTS.length],

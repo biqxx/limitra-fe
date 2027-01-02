@@ -13,7 +13,7 @@ import { FeaturedVideo, normalizeVideo } from '@/components/video/Video';
 import { StoreCard, normalizeStore } from '@/components/pages/MicroStoresDirectory';
 import { celebrityStoresApi, contentApi, microstoresApi } from '@/lib/api/endpoints';
 import { PRODUCTS, CATEGORIES, naira, byId, slugify } from '@/lib/data';
-import { CAT_TINTS, mapStorefrontProduct } from '@/lib/productMapper';
+import { CAT_TINTS, bannerColorFor, mapStorefrontProduct } from '@/lib/productMapper';
 import { DEFAULT_HERO_SLIDES, DEFAULT_HOME_CARDS, HERO_CONTENT_SLUG, HOME_CARDS_CONTENT_SLUG, isVideoSlide, parseHeroSlides, parseHomeCards } from '@/lib/heroSlides';
 import { DEALS_CONTENT_SLUG, DEFAULT_DEALS, hasProductDiscount, isExpiringWithinDays, parseDeals } from '@/lib/dealsContent';
 
@@ -304,25 +304,85 @@ export function FeaturedCelebrityStores({ stores = [] }) {
   );
 }
 
-function CategoryStrip() {
+function CategoryStrip({ categories = null }) {
   const { go } = useStore();
-  if (CATEGORIES.length === 0) return null;
+  const stripRef = useRef(null);
+  const list = useMemo(() => {
+    const raw = Array.isArray(categories) && categories.length > 0 ? categories : CATEGORIES;
+    return raw.map((c, i) => {
+      const slug = c.slug || slugify(c.name) || `category-${c.id}`;
+      const customBanner = bannerColorFor(c.bannerColor ?? c.banner_color);
+      return {
+        id: c.id ?? slug,
+        slug,
+        name: c.name,
+        icon: c.icon || CAT_ICON[slug] || 'grid',
+        image: c.image?.url || (typeof c.image === 'string' ? c.image : null) || c.image_url || null,
+        count: Number(c.count ?? c.products_count ?? c.product_count ?? 0) || 0,
+        bg: customBanner?.bg || c.tint?.[1] || CAT_TINTS[i % CAT_TINTS.length][1],
+        glow: customBanner?.tint?.[0] || c.tint?.[0] || CAT_TINTS[i % CAT_TINTS.length][0],
+        accent: customBanner?.accent || c.bannerAccent || null,
+      };
+    });
+  }, [categories]);
+
+  if (list.length === 0) return null;
+
+  const nudge = (dir) => {
+    const el = stripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(260, Math.round(el.clientWidth * 0.72)), behavior: 'smooth' });
+  };
+
   return (
-    <section className="sec" style={{ paddingTop: 40 }}>
+    <section className="sec" style={{ paddingTop: 36 }}>
       <div className="wrap">
-        <SectionHead eyebrow="Browse" title="Shop by category" onSeeAll={() => go('shop', 'all')} />
-        <div className="cat-strip">
-          {CATEGORIES.map((c) =>
-          <button key={c.slug} className="cat-tile reveal" onClick={() => go('shop', c.slug)}>
-              <span className="cat-tile-ic" style={{ '--ph-b': c.tint?.[1] }}><Icon name={CAT_ICON[c.slug]} size={26} /></span>
-              <b>{c.name}</b>
-              <small>{c.count.toLocaleString()} items</small>
-            </button>
-          )}
+        <SectionHead
+          eyebrow="Browse departments"
+          title="Shop by category"
+          onSeeAll={() => go('shop', 'all')}
+          seeAllLabel="All categories"
+          seeAllShort="All"
+        />
+        <div className="cat-strip-wrap">
+          <button type="button" className="cat-strip-arrow left" onClick={() => nudge(-1)} aria-label="Scroll categories left">
+            <Icon name="chevleft" size={18} />
+          </button>
+          <div className="cat-strip" ref={stripRef}>
+            {list.map((c) => (
+              <Link
+                key={c.slug}
+                href={routeFor('shop', [c.slug])}
+                className="cat-tile reveal"
+                style={{
+                  '--cat-bg': c.bg,
+                  '--cat-glow': c.glow,
+                  ...(c.accent ? { '--cat-accent': c.accent } : {}),
+                }}
+              >
+                <span className={'cat-tile-visual' + (c.image ? ' has-img' : '')}>
+                  {c.image ? (
+                    <img src={c.image} alt={c.name} loading="lazy" decoding="async" />
+                  ) : (
+                    <span className="cat-tile-ic">
+                      <Icon name={c.icon} size={26} stroke={1.9} />
+                    </span>
+                  )}
+                </span>
+                <span className="cat-tile-body">
+                  <b>{c.name}</b>
+                  <small>{c.count > 0 ? `${c.count.toLocaleString()} items` : 'Explore'}</small>
+                </span>
+              </Link>
+            ))}
+          </div>
+          <button type="button" className="cat-strip-arrow right" onClick={() => nudge(1)} aria-label="Scroll categories right">
+            <Icon name="chevright" size={18} />
+          </button>
         </div>
       </div>
-    </section>);
-
+    </section>
+  );
 }
 
 function FlashDeals({ dealsConfig = DEFAULT_DEALS, items = null }) {
@@ -636,7 +696,7 @@ function ProductRow({ eyebrow, title, items, cat }) {
     <section className="sec">
       <div className="wrap">
         <SectionHead eyebrow={eyebrow} title={title} onSeeAll={() => go('shop', cat || 'all')} />
-        <div className={cat === 'new' ? 'grid-prod new-arrivals-grid' : 'grid-prod'}>
+        <div className="grid-prod new-arrivals-grid">
           {items.map((p) => <div key={p.id} className="reveal"><ProductCard product={p} /></div>)}
         </div>
       </div>
@@ -702,6 +762,7 @@ function parseHomePayload(payload) {
 
   const rawCatalog = dedupeRawProducts([
     payload.flash_deals,
+    payload.top_picks,
     payload.trending_products,
     payload.new_arrivals,
     payload.featured_products,
@@ -710,10 +771,13 @@ function parseHomePayload(payload) {
   const mappedAll = rawCatalog.map((p) => mapStorefrontProduct(p, catsById));
 
   const explicitFlash = mapList(payload.flash_deals);
+  const explicitTopPicks = mapList(payload.top_picks);
   const explicitTrending = mapList(payload.trending_products);
   const explicitArrivals = mapList(payload.new_arrivals);
 
   const fallbackFlash = mappedAll.filter(hasProductDiscount).slice(0, 6);
+  const flashIdSet = new Set((explicitFlash ?? fallbackFlash).map((p) => p.id));
+  const fallbackTopPicks = mappedAll.filter((p) => !flashIdSet.has(p.id)).slice(0, 10);
   const fallbackTrending = mappedAll.filter((p) => p.bestseller).slice(0, 5);
   const newTagged = mappedAll.filter((p) => p.badges.includes('new'));
   const seenNew = new Set(newTagged.map((p) => p.id));
@@ -730,6 +794,7 @@ function parseHomePayload(payload) {
     fullCategories: fullCats,
     rawCatalog,
     flashDeals: explicitFlash ?? fallbackFlash,
+    topPicks: (explicitTopPicks && explicitTopPicks.length > 0 ? explicitTopPicks : fallbackTopPicks).slice(0, 10),
     trending: (explicitTrending ?? fallbackTrending).slice(0, 5),
     arrivals: (explicitArrivals ?? fallbackArrivals).slice(0, 10),
   };
@@ -748,6 +813,8 @@ export function HomePage({ initialData = null }) {
   const [microstores, setMicrostores] = useState(() => initialParsed?.microstores || []);
   const [celebrityStores, setCelebrityStores] = useState(() => initialParsed?.celebrityStores || []);
   const [flashDealsItems, setFlashDealsItems] = useState(() => initialParsed?.flashDeals ?? null);
+  const [homeCategories, setHomeCategories] = useState(() => initialParsed?.fullCategories || []);
+  const [topPicksItems, setTopPicksItems] = useState(() => initialParsed?.topPicks ?? null);
   const [trendingItems, setTrendingItems] = useState(() => initialParsed?.trending ?? null);
   const [arrivalItems, setArrivalItems] = useState(() => initialParsed?.arrivals ?? null);
 
@@ -778,7 +845,9 @@ export function HomePage({ initialData = null }) {
           setVideos(parsed.videos);
           setMicrostores(parsed.microstores);
           setCelebrityStores(parsed.celebrityStores);
+          setHomeCategories(parsed.fullCategories);
           setFlashDealsItems(parsed.flashDeals);
+          setTopPicksItems(parsed.topPicks);
           setTrendingItems(parsed.trending);
           setArrivalItems(parsed.arrivals);
           hydrateCatalog(parsed.fullCategories, parsed.rawCatalog);
@@ -828,15 +897,19 @@ export function HomePage({ initialData = null }) {
   }
 
   void catalogVersion;
-  const trending = trendingItems ?? PRODUCTS.filter((p) => p.bestseller).slice(0, 5);
+  const topPicks = topPicksItems ?? PRODUCTS.slice(0, 10);
+  const topPickIds = new Set(topPicks.map((p) => p.id));
+  const trending = (trendingItems ?? PRODUCTS.filter((p) => p.bestseller).slice(0, 5)).filter((p) => !topPickIds.has(p.id));
   const newTagged = PRODUCTS.filter((p) => p.badges.includes('new'));
   const arrivalsSeen = new Set(newTagged.map((p) => p.id));
   const arrivals = arrivalItems ?? newTagged.concat(PRODUCTS.filter((p) => !arrivalsSeen.has(p.id))).slice(0, 10);
   return (
     <div className="page-fade">
       <div className="wrap" style={{ paddingTop: 28 }}><HeroGrid cards={homeCards} heroSlides={heroSlides} /></div>
+      <CategoryStrip categories={homeCategories} />
       <OurMicrostores microstores={microstores} />
       <FlashDeals dealsConfig={dealsConfig} items={flashDealsItems} />
+      <ProductRow eyebrow="Curated for you" title="Top picks" items={topPicks} cat="all" />
       <FeaturedCelebrityStores stores={celebrityStores} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />
