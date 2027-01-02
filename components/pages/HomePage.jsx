@@ -909,7 +909,7 @@ export function HomePage({ initialData = null }) {
       <CategoryStrip categories={homeCategories} />
       <OurMicrostores microstores={microstores} />
       <FlashDeals dealsConfig={dealsConfig} items={flashDealsItems} />
-      <ProductRow eyebrow="Curated for you" title="Top picks" items={topPicks} cat="all" />
+      <ProductRow eyebrow="Curated for you" title="Top picks" items={topPicks} cat="top-picks" />
       <FeaturedCelebrityStores stores={celebrityStores} />
       <ProductRow eyebrow="Best sellers" title="Trending this week" items={trending} cat="trending" />
       <PromoBanners cards={homeCards} />

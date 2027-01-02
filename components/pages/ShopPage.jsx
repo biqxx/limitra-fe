@@ -45,7 +45,7 @@ function sortToServer(sort, hasQuery = false, defaultSort = null) {
   if (sort === 'high') return { sort_by: 'price', sort_dir: 'desc' };
   if (sort === 'rating') return { sort: 'rating' };
   if (sort === 'new') return { sort: 'newest' };
-  if (hasQuery && sort === 'relevance') return { sort: 'relevance' };
+  if ((hasQuery || defaultSort === 'relevance') && sort === 'relevance') return { sort: 'relevance' };
   if (defaultSort === 'new') return { sort: 'newest' };
   return { sort_by: 'id', sort_dir: 'desc' };
 }
@@ -319,8 +319,9 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
   const isDeals = cat === 'deals';
   const isNew = cat === 'new';
   const isTrending = cat === 'trending';
+  const isTopPicks = cat === 'top-picks';
   const isAll = cat === 'all' || !cat;
-  const isSpecialFeed = isDeals || isNew || isTrending;
+  const isSpecialFeed = isDeals || isNew || isTrending || isTopPicks;
   const storeMeta = CATEGORIES.find(c => c.slug === cat);
   const ssrBanner = bannerColorFor(initialCategory?.banner_color);
   const meta = storeMeta || (initialCategory ? {
@@ -436,6 +437,9 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
     defaultSort = 'new';
   } else if (isTrending) {
     source = { bestseller: 1, ...(feedCategoryId != null ? { category_id: feedCategoryId } : {}) };
+  } else if (isTopPicks) {
+    source = { top_picks: 1, ...(feedCategoryId != null ? { category_id: feedCategoryId } : {}) };
+    defaultSort = 'relevance';
   } else {
     const resolvedCatId = isAll ? undefined : meta?.id;
     const resolvedSubId = activeSubObj?.id ?? (subInfo ? SUBCAT_IDS[`${cat}/${subInfo.label}`] : undefined);
@@ -445,8 +449,8 @@ export function ShopPage({ cat, sub, initialCategory = null, initialSubcategory 
     };
   }
 
-  const title = selectedDeal ? selectedDeal.title : subInfo ? subInfo.label : isDeals ? 'Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isAll ? 'All Products' : (meta?.name || 'Shop');
-  const eyebrow = selectedDeal ? (selectedDeal.eyebrow || 'Deals & Offers') : subInfo ? ((meta?.name) || 'Category') : isDeals ? 'Limited time' : isNew ? 'Just landed' : isTrending ? 'Best sellers' : meta ? 'Category' : 'Catalog';
+  const title = selectedDeal ? selectedDeal.title : subInfo ? subInfo.label : isDeals ? 'Deals & Offers' : isNew ? 'New Arrivals' : isTrending ? 'Trending This Week' : isTopPicks ? 'Top Picks' : isAll ? 'All Products' : (meta?.name || 'Shop');
+  const eyebrow = selectedDeal ? (selectedDeal.eyebrow || 'Deals & Offers') : subInfo ? ((meta?.name) || 'Category') : isDeals ? 'Limited time' : isNew ? 'Just landed' : isTrending ? 'Best sellers' : isTopPicks ? 'Curated for you' : meta ? 'Category' : 'Catalog';
 
   // Breadcrumbs: Home > Category_name > Subcategory_name when a subcategory is
   // active (clicking Category_name clears the subcategory in place).

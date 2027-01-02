@@ -16,8 +16,10 @@ function formatSlugTitle(slug) {
     .join(' ');
 }
 
+const SPECIAL_FEEDS = new Set(['all', 'top-picks', 'deals', 'new', 'trending']);
+
 async function findCategory(catSlug) {
-  if (!catSlug || catSlug === 'all') return null;
+  if (!catSlug || SPECIAL_FEEDS.has(catSlug)) return null;
   const data = await fetchApiJson('/categories', { revalidate: 600 });
   const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
   return list.find((c) => c?.slug === catSlug) || null;
@@ -27,7 +29,7 @@ export async function generateMetadata({ params }) {
   const { cat } = await params;
   const category = await findCategory(cat);
   const name = category?.name || formatSlugTitle(cat);
-  const title = cat === 'all' ? 'Shop All Products' : `Shop ${name}`;
+  const title = cat === 'all' ? 'Shop All Products' : cat === 'top-picks' ? 'Top Picks' : `Shop ${name}`;
   const description =
     truncateText(category?.description, 160) ||
     `Browse ${name.toLowerCase()} on ${SITE_NAME} — curated deals, verified brands, and fast delivery across Nigeria.`;
@@ -35,7 +37,7 @@ export async function generateMetadata({ params }) {
   return buildMetadata({
     title,
     description,
-    noindex: cat !== 'all' && !category,
+    noindex: !SPECIAL_FEEDS.has(cat) && !category,
     path: `/shop/${encodeURIComponent(cat || 'all')}`,
     images: category?.image?.url || category?.image_url,
   });
