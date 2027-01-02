@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { celebrityStoresApi } from '@/lib/api/endpoints';
 import { Icon } from '@/components/icons/Icon';
+import { useStore } from '@/components/store/StoreProvider';
 import { CELEBRITY_TIERS, CELEBRITY_RATES, COMMISSION_CATEGORIES, STORE_ADVANTAGE, ORDERS_COUNT_YES, ORDERS_COUNT_NO } from '@/lib/creatorPrograms';
 import { CreatorProgramSwitcher, PerformanceTierBlock, CommissionTable, WhichOrdersCount, ApplySection } from '@/components/pages/CreatorPrograms';
 
@@ -29,16 +30,31 @@ export function CelebrityStoresPage() {
     [copy("faqs.does-it-cost-anything-to-join"), copy("faqs.no-applying-for-a-celebrity-store-is")],
   ];
 
+  const { go, hasCelebrityStore } = useStore();
+  const primaryRoute = hasCelebrityStore ? 'celebrityStoreDashboard' : 'becomeCelebrity';
+  const primaryLabel = hasCelebrityStore ? 'Open My Celebrity Store Dashboard' : copy("become-a-celebrity-store-partner");
+  const finalLabel = hasCelebrityStore ? 'Open My Celebrity Store Dashboard' : copy("become-a-celebrity-store-partner-2");
+
   const [featuredStores, setFeaturedStores] = useState([]);
   useEffect(() => {
     let active = true;
     celebrityStoresApi.list({ featured: 1, per_page: 4 })
-      .then((result) => { if (active) setFeaturedStores(result?.items ?? []); })
+      .then((result) => {
+        const items = result?.items ?? [];
+        if (items.length > 0) {
+          if (active) setFeaturedStores(items);
+          return null;
+        }
+        return celebrityStoresApi.list({ per_page: 4 });
+      })
+      .then((fallback) => {
+        if (active && fallback) setFeaturedStores(fallback?.items ?? []);
+      })
       .catch(() => {});
     return () => { active = false; };
   }, []);
-  const scrollToApply = () => {
-    const el = document.getElementById('apply');
+  const scrollToHow = () => {
+    const el = document.getElementById('how-it-works');
     if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' });
   };
 
@@ -52,8 +68,8 @@ export function CelebrityStoresPage() {
             <h1>{copy("shop-your-favourite") + " "}<span className="hl">{copy("celebrity-s-picks")}</span></h1>
             <p>{copy("discover-exclusive-collections-curated-by-your-favourite")}</p>
             <div className="hero-cta">
-              <button className="btn btn-accent btn-lg" onClick={scrollToApply}>{copy("become-a-celebrity-store-partner") + " "}<Icon name="arrowr" size={18} /></button>
-              <button className="btn btn-ghost-light btn-lg" onClick={scrollToApply}>{copy("see-how-it-works")}</button>
+              <button className="btn btn-accent btn-lg" onClick={() => go(primaryRoute)}>{primaryLabel + " "}<Icon name="arrowr" size={18} /></button>
+              <button className="btn btn-ghost-light btn-lg" onClick={scrollToHow}>{copy("see-how-it-works")}</button>
             </div>
             <div className="aff-hero-trust">
               <span><Icon name="check" size={15} stroke={3} />{" " + copy("selective-approval")}</span>
@@ -90,9 +106,9 @@ export function CelebrityStoresPage() {
               <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("with-limitra-celebrity-stores-you-get-the")}</p>
             </div>
             <div className="aff-perks five">
-              {STORE_ADVANTAGE.map(([, t], index) => (
+              {STORE_ADVANTAGE.map(([ic, t], index) => (
                 <div key={t} className="aff-perk card">
-                  <span className="aff-perk-ic"><Icon name="wallet" size={20} /></span>
+                  <span className="aff-perk-ic"><Icon name={ic} size={20} /></span>
                   <b>{copy(`advantages.title-${index + 1}`)}</b>
                   <p className="muted">{copy(`advantages.description-${index + 1}`)}</p>
                 </div>
@@ -105,7 +121,7 @@ export function CelebrityStoresPage() {
       <PerformanceTierBlock tiers={CELEBRITY_TIERS} />
 
       {/* how it works */}
-      <section className="sec" style={{ paddingTop: 8 }}>
+      <section className="sec" id="how-it-works" style={{ paddingTop: 8 }}>
         <div className="wrap">
           <div className="aff-sec-head">
             <span className="eyebrow">{copy("how-it-works")}</span>
@@ -125,27 +141,29 @@ export function CelebrityStoresPage() {
       </section>
 
       {/* featured celebrity stores */}
-      <section className="sec" id="featured-stores">
-        <div className="wrap">
-          <div className="sec-head">
-            <div>
-              <div className="eyebrow">{copy("explore")}</div>
-              <h2>{copy("featured-celebrity-stores")}</h2>
+      {featuredStores.length > 0 && (
+        <section className="sec" id="featured-stores">
+          <div className="wrap">
+            <div className="sec-head">
+              <div>
+                <div className="eyebrow">{copy("explore")}</div>
+                <h2>{copy("featured-celebrity-stores")}</h2>
+              </div>
+              <Link className="see-all" href="/celebrity-stores/explore">{copy("explore-2") + " "}<Icon name="arrowr" size={15} /></Link>
             </div>
-            <Link className="see-all" href="/celebrity-stores/explore">{copy("explore-2") + " "}<Icon name="arrowr" size={15} /></Link>
+            <div className="cs-spotlight">
+              {featuredStores.map((store) => (
+                <Link key={store.slug} className="cs-spotlight-card" href={'/celebrity-stores/' + encodeURIComponent(store.slug)}>
+                  <div className="cs-spotlight-photo">
+                    <img src={store.banner_url || store.logo_url || '/assets/img/hero-microstores.jpg'} alt="" />
+                    <div className="cs-spotlight-caption"><b>{store.name}</b>{store.tagline && <small>{store.tagline}</small>}</div>
+                  </div>
+                </Link>
+              ))}
+            </div>
           </div>
-          {featuredStores.length > 0 && <div className="cs-spotlight">
-            {featuredStores.map((store) => (
-              <Link key={store.slug} className="cs-spotlight-card" href={'/celebrity-stores/' + encodeURIComponent(store.slug)}>
-                <div className="cs-spotlight-photo">
-                  <img src={store.banner_url || store.logo_url || '/assets/img/hero-microstores.jpg'} alt="" />
-                  <div className="cs-spotlight-caption"><b>{store.name}</b>{store.tagline && <small>{store.tagline}</small>}</div>
-                </div>
-              </Link>
-            ))}
-          </div>}
-        </div>
-      </section>
+        </section>
+      )}
 
       <CommissionTable
         channel="celebrity_store"
@@ -177,7 +195,7 @@ export function CelebrityStoresPage() {
           <div className="ms-cta">
             <h2>{copy("ready-to-be-limitra-s-next-celebrity")}</h2>
             <p>{copy("it-takes-a-few-minutes-to-apply")}</p>
-            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={scrollToApply}>{copy("become-a-celebrity-store-partner-2") + " "}<Icon name="arrowr" size={18} /></button>
+            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={() => go(primaryRoute)}>{finalLabel + " "}<Icon name="arrowr" size={18} /></button>
           </div>
         </div>
       </section>

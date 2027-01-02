@@ -14,6 +14,7 @@ import '@/styles/accents.css';
 
 const EloAI = dynamic(() => import('@/components/lucy/EloAI').then((m) => m.EloAI), { ssr: false });
 const SpinGate = dynamic(() => import('@/components/store/SpinGate').then((m) => m.SpinGate), { ssr: false });
+const StoreOwnerPhoneGate = dynamic(() => import('@/components/store/StoreOwnerPhoneGate').then((m) => m.StoreOwnerPhoneGate), { ssr: false });
 const CookieConsent = dynamic(() => import('@/components/ui/CookieConsent').then((m) => m.CookieConsent), { ssr: false });
 
 function SiteChrome({ children }) {
@@ -25,6 +26,7 @@ function SiteChrome({ children }) {
       <MobileBottomNav />
       <EloAI />
       <SpinGate />
+      <StoreOwnerPhoneGate />
       <CookieConsent />
       <Toasts />
     </>

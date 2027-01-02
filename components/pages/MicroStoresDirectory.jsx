@@ -7,7 +7,7 @@ import { useStore } from '@/components/store/StoreProvider';
 import { Breadcrumbs, Skel } from '@/components/ui/Shared';
 import { celebrityStoresApi, microstoresApi } from '@/lib/api/endpoints';
 
-const SORTS = [['popular', 'Most popular'], ['rating', 'Top rated'], ['az', 'Name: A → Z']];
+const SORTS = [['popular', 'Most popular'], ['latest', 'Newest'], ['name', 'Name: A → Z']];
 const TINTS = ['#0438B6', '#F67208', '#107A45', '#8E55E6', '#E5484D', '#C9890A'];
 
 function unwrapStores(res) {
@@ -46,7 +46,8 @@ function StoreCardSkeleton() {
 }
 
 export function StoreCard({ store, celebrity, source = 'directory' }) {
-  const { go } = useStore();
+  const { go, hasMicrostore, hasCelebrityStore } = useStore();
+  const ownsStore = celebrity ? hasCelebrityStore : hasMicrostore;
   const openStore = () => {
     const api = celebrity ? celebrityStoresApi : microstoresApi;
     api.trackClick(store.slug, { source }).catch(() => {});
@@ -79,7 +80,8 @@ export function StoreCard({ store, celebrity, source = 'directory' }) {
 
 export function MicroStoresDirectory({ celebrity = false }) {
   const copy = usePageCopy('store-directories');
-  const { go } = useStore();
+  const { go, hasMicrostore, hasCelebrityStore } = useStore();
+  const ownsStore = celebrity ? hasCelebrityStore : hasMicrostore;
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('popular');
   const [page, setPage] = useState(1);
@@ -167,7 +169,7 @@ export function MicroStoresDirectory({ celebrity = false }) {
           <div className="ms-sell-banner">
             <span className="ms-sell-ic"><Icon name="store" size={22} /></span>
             <div><b>{copy("want-to-sell-on-limitra")}</b><p>{copy("start-a-store-and-earn-commissions")}</p></div>
-            <button className="btn btn-accent" onClick={() => go(celebrity ? 'becomeCelebrity' : 'startMicrostore')}>{copy("create-a-store")}</button>
+            <button className="btn btn-accent" onClick={() => go(ownsStore ? (celebrity ? 'celebrityStoreDashboard' : 'microstoreDashboard') : (celebrity ? 'becomeCelebrity' : 'startMicrostore'))}>{ownsStore ? 'Open your dashboard' : copy("create-a-store")}</button>
           </div>
         </div>
       </section>

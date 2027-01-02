@@ -10,17 +10,17 @@ import { POLICY_PATHS } from '@/lib/policyRoutes';
    form + FAQ section. Keeping these in one place means the three pages stay
    visually and numerically consistent instead of drifting copies. */
 import { useEffect, useState } from 'react';
-import { StoreAudienceFields, emptyStoreApplication, storeAudiencePayload } from '@/components/forms/StoreAudienceFields';
 import Link from 'next/link';
 import { Icon, Logo } from '@/components/icons/Icon';
 import { useStore } from '@/components/store/StoreProvider';
-import { affiliateApi, myMicrostoreApi, myCelebrityStoreApi, publicCommissionsApi } from '@/lib/api/endpoints';
+import { hasAffiliateAccess } from '@/lib/auth/permissions';
+import { affiliateApi, publicCommissionsApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
 import { CREATOR_PROGRAMS } from '@/lib/creatorPrograms';
 
 export function CreatorProgramSwitcher({ active }) {
   const copy = usePageCopy('creator-program-sections');
-  const { go } = useStore();
+  const { go, user, isAuthenticated, hasMicrostore, hasCelebrityStore } = useStore();
   return (
     <section className="sec" style={{ paddingBottom: 8 }}>
       <div className="wrap">
@@ -30,26 +30,39 @@ export function CreatorProgramSwitcher({ active }) {
           <p className="muted" style={{ marginTop: 10, textWrap: 'pretty' }}>{copy("switcher.whether-you-are-sharing-products-building-your")}</p>
         </div>
         <div className="cp-switch">
-          {CREATOR_PROGRAMS.map(p => (
-            <div key={p.key} className={'cp-card card' + (active === p.key ? ' on' : '') + (p.dark ? ' dark' : '')}>
-              <img className="cp-card-photo" src={p.photo} alt="" aria-hidden="true" style={p.photoPosition ? { objectPosition: p.photoPosition } : undefined} />
-              <div className="cp-card-head">
-                <Logo height={18} white={p.dark} />
-                <b>{copy(`programs.${p.key}-name`)}</b>
-                <small>{copy(`programs.${p.key}-tagline`)}</small>
+          {CREATOR_PROGRAMS.map((p) => {
+            const alreadyEnrolled = p.key === 'affiliate'
+              ? isAuthenticated && hasAffiliateAccess(user)
+              : p.key === 'microstores'
+                ? hasMicrostore
+                : hasCelebrityStore;
+            const targetRoute = alreadyEnrolled
+              ? p.dashboardRoute
+              : active === p.key
+                ? p.signupRoute
+                : p.route;
+            const ctaLabel = alreadyEnrolled ? 'Open your dashboard' : copy(`programs.${p.key}-cta`);
+            return (
+              <div key={p.key} className={'cp-card card' + (active === p.key ? ' on' : '') + (p.dark ? ' dark' : '')}>
+                <img className="cp-card-photo" src={p.photo} alt="" aria-hidden="true" style={p.photoPosition ? { objectPosition: p.photoPosition } : undefined} />
+                <div className="cp-card-head">
+                  <Logo height={18} white={p.dark} />
+                  <b>{copy(`programs.${p.key}-name`)}</b>
+                  <small>{copy(`programs.${p.key}-tagline`)}</small>
+                </div>
+                <p className="cp-card-desc">{copy(`programs.${p.key}-desc`)}</p>
+                {p.ribbon && <span className="cp-card-ribbon">{copy(`programs.${p.key}-ribbon`)}</span>}
+                <div className="cp-card-stats">
+                  <div className="cp-card-min"><Icon name="user" size={18} /><div><small>{copy("switcher.minimum")}</small><b>{p.minValue}</b><small>{copy(`programs.${p.key}-minSub`)}</small></div></div>
+                  <ul className="cp-card-list">
+                    {p.bullets.map((bullet, index) => <li key={bullet}><Icon name="check" size={13} stroke={3} /> {copy(`programs.${p.key}-bullet-${index + 1}`)}</li>)}
+                  </ul>
+                </div>
+                <button className="btn btn-accent btn-block btn-sm" onClick={() => go(targetRoute)}>{ctaLabel} <Icon name="arrowr" size={14} /></button>
+                <span className="cp-card-foot">{copy(`programs.${p.key}-footer`)}</span>
               </div>
-              <p className="cp-card-desc">{copy(`programs.${p.key}-desc`)}</p>
-              {p.ribbon && <span className="cp-card-ribbon">{copy(`programs.${p.key}-ribbon`)}</span>}
-              <div className="cp-card-stats">
-                <div className="cp-card-min"><Icon name="user" size={18} /><div><small>{copy("switcher.minimum")}</small><b>{p.minValue}</b><small>{copy(`programs.${p.key}-minSub`)}</small></div></div>
-                <ul className="cp-card-list">
-                  {p.bullets.map((bullet, index) => <li key={bullet}><Icon name="check" size={13} stroke={3} /> {copy(`programs.${p.key}-bullet-${index + 1}`)}</li>)}
-                </ul>
-              </div>
-              <button className="btn btn-accent btn-block btn-sm" onClick={() => go(p.route)}>{copy(`programs.${p.key}-cta`)} <Icon name="arrowr" size={14} /></button>
-              <span className="cp-card-foot">{copy(`programs.${p.key}-footer`)}</span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </section>
@@ -202,63 +215,11 @@ function CreatorField({ label, value, onChange, err, placeholder, type = 'text',
   );
 }
 
-function StoreQuickCreate({ program }) {
-  const { go, toast } = useStore();
-  const isCelebrity = program === 'celebrity';
-  const label = isCelebrity ? 'Celebrity Store' : 'Microstore';
-  const [f, setF] = useState({ name: '', tagline: '', ...emptyStoreApplication });
-  const [err, setErr] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const set = (key, value) => setF((current) => ({ ...current, [key]: value }));
-
-  const submit = async (event) => {
-    event.preventDefault();
-    if (!f.name.trim()) { setErr('Enter a store name'); return; }
-    setErr('');
-    setSubmitting(true);
-    try {
-      const api = isCelebrity ? myCelebrityStoreApi : myMicrostoreApi;
-      await api.create({ name: f.name.trim(), tagline: f.tagline.trim() || undefined, ...storeAudiencePayload(f) });
-      setSubmitted(true);
-    } catch (error) {
-      toast(messageFrom(error, 'Could not submit your store application'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (submitted) {
-    return (
-      <div className="aff-success card">
-        <div className="success-check" style={{ width: 64, height: 64, marginBottom: 16 }}><Icon name="check" size={30} stroke={3} /></div>
-        <h3 style={{ fontSize: 22 }}>{label} application submitted</h3>
-        <p className="muted">Your storefront will become public after an admin approves it.</p>
-        <button className="btn btn-primary" style={{ marginTop: 14 }} onClick={() => go(isCelebrity ? 'celebrityStoreDashboard' : 'microstoreDashboard')}>Go to dashboard</button>
-      </div>
-    );
-  }
-
-  return (
-    <form className="aff-form card" onSubmit={submit}>
-      <h3 style={{ fontSize: 22, marginBottom: 12 }}>Apply for a {label}</h3>
-      <div className="form-grid">
-        <CreatorField label="Store name" full value={f.name} onChange={(value) => set('name', value)} err={err} />
-        <CreatorField label="Tagline (optional)" full value={f.tagline} onChange={(value) => set('tagline', value)} />
-        <StoreAudienceFields form={f} onChange={set} />
-      </div>
-      <button className="btn btn-primary btn-block btn-lg" type="submit" disabled={submitting} style={{ marginTop: 18 }}>
-        {submitting ? 'Submitting…' : 'Submit application'}
-      </button>
-    </form>
-  );
-}
-
 export function CreatorApplyForm({ rateNote: rateNoteProp, termsLabel = 'Affiliate', signupRoute, signupLabel: signupLabelProp, program = 'affiliate' }) {
   const copy = usePageCopy('creator-program-sections');
   const rateNote = rateNoteProp ?? copy("form.free-to-join-earn-commissions-on-a");
   const signupLabel = signupLabelProp ?? copy("form.create-your-account");
-  const { go, toast, isAuthenticated } = useStore();
+  const { go, toast, isAuthenticated, hasMicrostore, hasCelebrityStore } = useStore();
   const [f, setF] = useState({ name: '', email: '', channel: 'instagram', handle: '', audience: '10k-50k', about: '' });
   const [errs, setErrs] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -288,15 +249,35 @@ export function CreatorApplyForm({ rateNote: rateNoteProp, termsLabel = 'Affilia
     );
   }
 
-  // Already signed in: MicroStore creation is instant and self-service
-  // (no `applications` endpoint for it, unlike Affiliate) — skip straight
-  // to a focused create form instead of the affiliate-shaped fields below.
-  if (isAuthenticated && program === 'microstore') return <StoreQuickCreate program="microstore" />;
+  // MicroStore and Celebrity Store applications live in one canonical flow
+  // (/start-microstore and /become-celebrity) rather than duplicating a second
+  // embedded form on the marketing landing pages.
+  if (program === 'microstore' || program === 'celebrity') {
+    const isCelebrity = program === 'celebrity';
+    const alreadyOwns = isCelebrity ? hasCelebrityStore : hasMicrostore;
+    if (alreadyOwns) {
+      return (
+        <div className="aff-form card" style={{ textAlign: 'center' }}>
+          <div className="success-check" style={{ width: 64, height: 64, marginInline: 'auto', marginBottom: 16 }}><Icon name="check" size={30} stroke={3} /></div>
+          <h3 style={{ fontSize: 22, marginBottom: 8 }}>You’re already enrolled</h3>
+          <p className="muted" style={{ marginBottom: 20 }}>Your account already has a {isCelebrity ? 'Celebrity Store' : 'MicroStore'}.</p>
+          <button className="btn btn-primary btn-block btn-lg" onClick={() => go(isCelebrity ? 'celebrityStoreDashboard' : 'microstoreDashboard')}>
+            Open your dashboard <Icon name="arrowr" size={18} />
+          </button>
+        </div>
+      );
+    }
 
-  // Celebrity Store creation is instant and self-service (no `applications`
-  // endpoint for it, same as MicroStore) — skip straight to a focused create
-  // form instead of the affiliate-shaped fields below.
-  if (isAuthenticated && program === 'celebrity') return <StoreQuickCreate program="celebrity" />;
+    return (
+      <div className="aff-form card" style={{ textAlign: 'center' }}>
+        <h3 style={{ fontSize: 22, marginBottom: 8 }}>Ready to apply?</h3>
+        <p className="muted" style={{ marginBottom: 20 }}>{rateNote}</p>
+        <button className="btn btn-primary btn-block btn-lg" onClick={() => go(signupRoute || (isCelebrity ? 'becomeCelebrity' : 'startMicrostore'))}>
+          Apply with your account <Icon name="arrowr" size={18} />
+        </button>
+      </div>
+    );
+  }
 
   const submit = async (e) => {
     e.preventDefault();

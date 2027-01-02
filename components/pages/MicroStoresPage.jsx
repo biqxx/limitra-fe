@@ -61,7 +61,10 @@ export function MicroStoresPage() {
     [copy("faqs.does-it-cost-anything-to-join"), copy("faqs.no-the-limitra-microstores-program-is-free")],
   ];
 
-  const { go } = useStore();
+  const { go, hasMicrostore } = useStore();
+  const primaryRoute = hasMicrostore ? 'microstoreDashboard' : 'startMicrostore';
+  const primaryLabel = hasMicrostore ? 'Open My MicroStore Dashboard' : copy("become-a-microstore-partner");
+  const finalLabel = hasMicrostore ? 'Open My MicroStore Dashboard' : copy("become-a-microstore-partner-2");
 
   return (
     <div className="page page-fade">
@@ -73,7 +76,7 @@ export function MicroStoresPage() {
             <h1>{copy("become-a-limitra")}<br /><span className="hl">{copy("microstore-partner")}</span></h1>
             <p>{copy("curate-products-share-your-own-storefront-and") + " "}<b>{copy("commissions")}</b>{" " + copy("on-valid-orders")}</p>
             <div className="hero-cta">
-              <button className="btn btn-accent btn-lg" onClick={() => go('startMicrostore')}>{copy("become-a-microstore-partner") + " "}<Icon name="arrowr" size={18} /></button>
+              <button className="btn btn-accent btn-lg" onClick={() => go(primaryRoute)}>{primaryLabel + " "}<Icon name="arrowr" size={18} /></button>
               <button className="btn btn-ghost-light btn-lg" onClick={() => go('microstoresExplore')}>{copy("explore-microstores")}</button>
             </div>
             <div className="ms-hero-trust">
@@ -147,7 +150,7 @@ export function MicroStoresPage() {
                 <span className="ms-compare-ic"><Icon name="share" size={20} /></span>
                 <div><b>{copy("affiliate-2")}</b><p>{copy("shares-a-product-link-earns-on-tracked")}</p></div>
               </div>
-              <div className="ms-url-pill"><span>{copy("limitra-com-ng-product-123")}</span><Icon name="copy" size={15} /></div>
+              <div className="ms-url-pill"><span>{copy("limitra-com-ng-product-123")}</span><Icon name="link" size={14} /></div>
               <div className="ms-check-list">
                 {AFFILIATE_PERKS.map(p => <span key={p}><Icon name="check" size={13} stroke={3} /> {p}</span>)}
               </div>
@@ -160,7 +163,7 @@ export function MicroStoresPage() {
                 <span className="ms-compare-ic"><Icon name="store" size={20} /></span>
                 <div><b>{copy("microstore-partner-3")}</b><p>{copy("operates-a-personalized-limitra-storefront-builds-an")}</p></div>
               </div>
-              <div className="ms-url-pill"><span>{copy("limitra-com-ng-amara")}</span><Icon name="copy" size={15} /></div>
+              <div className="ms-url-pill"><span>{copy("limitra-com-ng-amara")}</span><Icon name="link" size={14} /></div>
               <div className="ms-check-list">
                 {STORE_PERKS.map(p => <span key={p}><Icon name="check" size={13} stroke={3} /> {p}</span>)}
               </div>
@@ -187,7 +190,7 @@ export function MicroStoresPage() {
                     <span className="ms-store-avatar" style={{ background: s.color }}>
                       {s.logoUrl ? <img src={s.logoUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} /> : <Icon name="store" size={18} />}
                     </span>
-                    <div><b>{s.name}</b><small>{copy("limitra-com-ng")}{s.slug}</small></div>
+                    <div><b>{s.name}</b><small>limitra.com.ng/microstores/{s.slug}</small></div>
                   </div>
                   {s.products.length > 0 && (
                     <div className="ms-store-thumbs">
@@ -238,7 +241,7 @@ export function MicroStoresPage() {
           <div className="ms-cta">
             <h2>{copy("ready-to-become-a-microstore-partner")}</h2>
             <p>{copy("it-takes-a-few-minutes-to-set")}</p>
-            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={() => go('startMicrostore')}>{copy("become-a-microstore-partner-2") + " "}<Icon name="arrowr" size={18} /></button>
+            <button className="btn btn-lg" style={{ background: '#fff', color: 'var(--orange)' }} onClick={() => go(primaryRoute)}>{finalLabel + " "}<Icon name="arrowr" size={18} /></button>
           </div>
         </div>
       </section>

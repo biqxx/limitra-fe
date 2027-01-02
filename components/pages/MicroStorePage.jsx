@@ -27,11 +27,30 @@ const toWaNumber = (raw) => {
 };
 
 export function MicroStorePage({ slug, initialStore }) {
-  const { go, toast, user, isAuthenticated } = useStore();
+  const { go, toast, user, isAuthenticated, hasMicrostore } = useStore();
   const [fallbackStore, setFallbackStore] = useState(null);
   const store = initialStore ?? fallbackStore;
   const [loading, setLoading] = useState(!initialStore);
   const [chatOpen, setChatOpen] = useState(false);
+
+  const shareStore = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
+    const title = store?.name || 'Limitra MicroStore';
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title, url: shareUrl });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast('Store link copied!');
+    } catch {
+      toast('Could not copy store link', 'error');
+    }
+  };
 
   const openChat = () => {
     if (!isAuthenticated) { toast('Sign in to chat with this store'); go('auth', 'signin'); return; }
@@ -174,7 +193,7 @@ export function MicroStorePage({ slug, initialStore }) {
                 {location && <span><Icon name="truck" size={14} /> Ships from {location}</span>}
               </div>
               <div className="ms-store-banner-cta">
-                <button className="btn btn-primary" onClick={() => toast('Following stores isn’t available yet')}><Icon name="heart" size={16} /> Follow Store</button>
+                <button className="btn btn-primary" onClick={shareStore}><Icon name="share" size={16} /> Share Store</button>
                 <button className="btn btn-ghost" onClick={openChat}><Icon name="chat" size={16} /> Chat with Store</button>
                 {chatHref && <a className="btn btn-ghost" href={chatHref} target="_blank" rel="noreferrer" title="Chat on WhatsApp/email instead"><Icon name="link" size={16} /></a>}
               </div>
@@ -259,10 +278,42 @@ export function MicroStorePage({ slug, initialStore }) {
           <div className="ms-sell-banner">
             <span className="ms-sell-ic"><Icon name="store" size={22} /></span>
             <div><b>Want to sell on Limitra?</b><p>Start your own MicroStore, earn commissions and reach thousands of customers.</p></div>
-            <button className="btn btn-accent" onClick={() => go('startMicrostore')}>Create your own MicroStore</button>
+            <button className="btn btn-accent" onClick={() => go(hasMicrostore ? 'microstoreDashboard' : 'startMicrostore')}>{hasMicrostore ? 'Open your MicroStore dashboard' : 'Create your own MicroStore'}</button>
           </div>
         </div>
       </section>
+
+      {drawer && (
+        <>
+          <div className="adm-drawer-scrim" style={{ zIndex: 800 }} onClick={() => setDrawer(false)} />
+          <div className="adm-drawer" role="dialog" aria-modal="true" aria-label="Filters" style={{ zIndex: 801 }}>
+            <div className="adm-drawer-h">
+              <h3>Filters</h3>
+              <button type="button" className="adm-icon-btn" onClick={() => setDrawer(false)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            <div className="adm-drawer-body" style={{ overflowY: 'auto' }}>
+              <div className="ms-search">
+                <Icon name="search" size={16} className="muted" />
+                <input className="input" placeholder={'Search ' + name + '…'} value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
+              <div className="filter-block">
+                <h5>Shop categories</h5>
+                {cats.map((c) => (
+                  <label key={c} className="check">
+                    <input type="radio" name="mobstorecat" checked={cat === c} onChange={() => setCat(c)} />
+                    <span className="cbox round"><Icon name="check" size={12} stroke={3} /></span>{c === 'all' ? 'All products' : <span style={{ textTransform: 'capitalize' }}>{c}</span>}
+                  </label>
+                ))}
+              </div>
+              <FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} />
+            </div>
+            <div className="adm-drawer-f" style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="adm-btn ghost" onClick={() => { setQ(''); setCat('all'); clearAll(); }}>Clear all</button>
+              <button type="button" className="adm-btn primary" onClick={() => setDrawer(false)}>Show {filtered.length} products</button>
+            </div>
+          </div>
+        </>
+      )}
 
       {chatOpen && isAuthenticated && (
         <>

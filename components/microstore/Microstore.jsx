@@ -24,6 +24,7 @@ import { Pager, usePager, SkeletonRows } from '@/components/admin/AdminShared';
 import { normalizeConvoSummary, StoreChatThread } from '@/components/microstore/Chat';
 import { useStoreChatSocket } from '@/lib/useStoreChatSocket';
 import { StoreApplicationResubmission } from '@/components/forms/StoreAudienceFields';
+import { isValidPhone, normalizePhone } from '@/components/store/StoreOwnerPhoneGate';
 import { naira, REAL_IMG } from '@/lib/data';
 import { myMicrostoreApi } from '@/lib/api/endpoints';
 import { messageFrom } from '@/lib/api/errors';
@@ -334,6 +335,15 @@ export function MicrostoreDashboardFrame({ children }) {
               </div>
             </div>
             <MsHeaderCtx.Provider value={setHeaderConfig}>
+              {!String(user?.phone || user?.profile?.phone || store?.owner_phone || '').trim() && (
+                <div className="panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16, borderColor: 'var(--orange, #F67208)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Icon name="phone" size={18} style={{ color: 'var(--orange, #F67208)', flex: 'none' }} />
+                    <span style={{ fontSize: 13.5 }}><b>Add your phone number</b> — needed for order updates, payout verification, and partner support.</span>
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => window.dispatchEvent(new Event('lim:open-store-phone-prompt'))}>Add phone number</button>
+                </div>
+              )}
               {children}
             </MsHeaderCtx.Provider>
           </div>
@@ -949,10 +959,11 @@ export function MSSettings() {
 
 export function StoreSettings({ api, dashboard, Header }) {
   const { store, updateStoreLocal } = dashboard;
-  const { toast } = useStore();
+  const { user, refreshUser, toast } = useStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [bio, setBio] = useState('');
+  const [phone, setPhone] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
   const [logoFile, setLogoFile] = useState(null);
@@ -964,14 +975,20 @@ export function StoreSettings({ api, dashboard, Header }) {
     setName(store?.name || ''); // eslint-disable-line react-hooks/set-state-in-effect
     setDescription(store?.tagline || '');
     setBio(store?.bio || '');
+    setPhone(store?.owner_phone || user?.phone || user?.profile?.phone || '');
     setLogoUrl(store?.logo_url || '');
     setBannerUrl(store?.banner_url || '');
     setThemeColor(store?.theme_color || '');
-  }, [store]);
+  }, [store, user?.phone, user?.profile?.phone]);
 
   const save = useCallback(async () => {
     if (!name.trim()) {
       toast('Enter a store name.');
+      return;
+    }
+    const normalizedPhone = normalizePhone(phone);
+    if (normalizedPhone && !isValidPhone(normalizedPhone)) {
+      toast('Enter a valid phone number (7 to 15 digits, e.g. +2348012345678).', 'error');
       return;
     }
     setSaving(true);
@@ -980,6 +997,7 @@ export function StoreSettings({ api, dashboard, Header }) {
         name: name.trim(),
         tagline: description.trim() || undefined,
         bio: bio.trim() || undefined,
+        ...(normalizedPhone ? { phone: normalizedPhone } : {}),
         logo_url: logoUrl.trim() || null,
         banner_url: bannerUrl.trim() || null,
         theme_color: themeColor || undefined,
@@ -998,13 +1016,14 @@ export function StoreSettings({ api, dashboard, Header }) {
       setLogoFile(null);
       setBannerFile(null);
       updateStoreLocal(updated);
+      if (normalizedPhone) await refreshUser();
       toast('Store settings saved.');
     } catch (error) {
       toast(messageFrom(error, 'Could not save store settings.'));
     } finally {
       setSaving(false);
     }
-  }, [name, description, bio, logoUrl, bannerUrl, logoFile, bannerFile, themeColor, api, updateStoreLocal, toast]);
+  }, [name, description, bio, phone, logoUrl, bannerUrl, logoFile, bannerFile, themeColor, api, updateStoreLocal, refreshUser, toast]);
 
   return (
     <>
@@ -1036,7 +1055,10 @@ export function StoreSettings({ api, dashboard, Header }) {
         </div>
         <div className="adm-field-row" style={{ marginTop: 10 }}>
           <LockedField label="Store location" placeholder="e.g. Lagos, Nigeria" />
-          <LockedField label="Phone number" placeholder="+234…" />
+          <label className="adm-field">
+            <span>Phone number</span>
+            <input type="tel" inputMode="tel" placeholder="+234 801 234 5678" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </label>
         </div>
       </div>
 

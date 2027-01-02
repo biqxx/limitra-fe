@@ -329,6 +329,15 @@ export function CelebrityStoreDashboardFrame({ children }) {
               </div>
             </div>
             <CsHeaderCtx.Provider value={setHeaderConfig}>
+              {!String(user?.phone || user?.profile?.phone || store?.owner_phone || '').trim() && (
+                <div className="panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16, borderColor: 'var(--orange, #F67208)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Icon name="phone" size={18} style={{ color: 'var(--orange, #F67208)', flex: 'none' }} />
+                    <span style={{ fontSize: 13.5 }}><b>Add your phone number</b> — needed for order updates, payout verification, and partner support.</span>
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => window.dispatchEvent(new Event('lim:open-store-phone-prompt'))}>Add phone number</button>
+                </div>
+              )}
               {children}
             </CsHeaderCtx.Provider>
           </div>

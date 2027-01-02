@@ -39,11 +39,30 @@ const toWaNumber = (raw) => {
 };
 
 export function CelebrityStorePage({ slug, initialStore }) {
-  const { go, toast, user, isAuthenticated } = useStore();
+  const { go, toast, user, isAuthenticated, hasCelebrityStore } = useStore();
   const [fallbackStore, setFallbackStore] = useState(null);
   const store = initialStore ?? fallbackStore;
   const [loading, setLoading] = useState(!initialStore);
   const [chatOpen, setChatOpen] = useState(false);
+
+  const shareStore = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
+    const title = store?.name || 'Limitra Celebrity Store';
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title, url: shareUrl });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast('Store link copied!');
+    } catch {
+      toast('Could not copy store link', 'error');
+    }
+  };
 
   const openChat = () => {
     if (!isAuthenticated) { toast('Sign in to chat with this store'); go('auth', 'signin'); return; }
@@ -189,7 +208,7 @@ export function CelebrityStorePage({ slug, initialStore }) {
                 {location && <span><Icon name="truck" size={14} /> Ships from {location}</span>}
               </div>
               <div className="ms-store-banner-cta">
-                <button className="btn btn-primary" onClick={() => toast('Following stores isn’t available yet')}><Icon name="heart" size={16} /> Follow Store</button>
+                <button className="btn btn-primary" onClick={shareStore}><Icon name="share" size={16} /> Share Store</button>
                 <button className="btn btn-ghost" onClick={openChat}><Icon name="chat" size={16} /> Chat with Store</button>
                 {chatHref && <a className="btn btn-ghost" href={chatHref} target="_blank" rel="noreferrer" title="Chat on WhatsApp/email instead"><Icon name="link" size={16} /></a>}
               </div>
@@ -248,9 +267,9 @@ export function CelebrityStorePage({ slug, initialStore }) {
               {shown.length === 0 ? (
                 <EmptyState icon="search" title={products.length === 0 ? 'No products curated yet' : 'No products match your filters'} body={products.length === 0 ? 'This Celebrity Store hasn’t added any products yet.' : 'Try a different search or widen your filters.'} action={(q || cat !== 'all' || activeCount > 0) ? 'Clear filters' : undefined} onAction={() => { setQ(''); setCat('all'); clearAll(); }} />
               ) : view === 'grid' ? (
-                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} onOpen={trackProduct} />)}</div>
+                <div className="shop-grid">{shown.map((p) => <ProductCard key={p.id} product={p} onOpen={trackProduct} onAdd={trackProduct} />)}</div>
               ) : (
-                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} onOpen={trackProduct} />)}</div>
+                <div className="list-grid">{shown.map((p) => <ListCard key={p.id} product={p} onOpen={trackProduct} onAdd={trackProduct} />)}</div>
               )}
 
               {pages > 1 && (
@@ -274,10 +293,42 @@ export function CelebrityStorePage({ slug, initialStore }) {
           <div className="ms-sell-banner">
             <span className="ms-sell-ic"><Icon name="store" size={22} /></span>
             <div><b>Want to sell on Limitra?</b><p>Start your own Celebrity Store, earn commissions and reach thousands of customers.</p></div>
-            <button className="btn btn-accent" onClick={() => go('becomeCelebrity')}>Create your own Celebrity Store</button>
+            <button className="btn btn-accent" onClick={() => go(hasCelebrityStore ? 'celebrityStoreDashboard' : 'becomeCelebrity')}>{hasCelebrityStore ? 'Open your Celebrity Store dashboard' : 'Create your own Celebrity Store'}</button>
           </div>
         </div>
       </section>
+
+      {drawer && (
+        <>
+          <div className="adm-drawer-scrim" style={{ zIndex: 800 }} onClick={() => setDrawer(false)} />
+          <div className="adm-drawer" role="dialog" aria-modal="true" aria-label="Filters" style={{ zIndex: 801 }}>
+            <div className="adm-drawer-h">
+              <h3>Filters</h3>
+              <button type="button" className="adm-icon-btn" onClick={() => setDrawer(false)} aria-label="Close"><Icon name="close" size={20} /></button>
+            </div>
+            <div className="adm-drawer-body" style={{ overflowY: 'auto' }}>
+              <div className="ms-search">
+                <Icon name="search" size={16} className="muted" />
+                <input className="input" placeholder={'Search ' + name + '…'} value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
+              <div className="filter-block">
+                <h5>Shop categories</h5>
+                {cats.map((c) => (
+                  <label key={c} className="check">
+                    <input type="radio" name="mobstorecat" checked={cat === c} onChange={() => setCat(c)} />
+                    <span className="cbox round"><Icon name="check" size={12} stroke={3} /></span>{c === 'all' ? 'All products' : <span style={{ textTransform: 'capitalize' }}>{c}</span>}
+                  </label>
+                ))}
+              </div>
+              <FilterPanel f={f} setF={setF} brands={brands} priceCap={priceCap} />
+            </div>
+            <div className="adm-drawer-f" style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="adm-btn ghost" onClick={() => { setQ(''); setCat('all'); clearAll(); }}>Clear all</button>
+              <button type="button" className="adm-btn primary" onClick={() => setDrawer(false)}>Show {filtered.length} products</button>
+            </div>
+          </div>
+        </>
+      )}
 
       {chatOpen && isAuthenticated && (
         <>

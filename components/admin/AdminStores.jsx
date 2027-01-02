@@ -29,6 +29,12 @@ function SocialReview({ store, canManage, busy, onClose, onDecision }) {
         <button type="button" className="adm-icon-btn" aria-label="Close review" disabled={busy} onClick={onClose}><Icon name="close" size={18} /></button>
       </div>
       <div className="adm-drawer-body" style={{ overflowY: 'auto' }}>
+        <p style={{ marginBottom: 8 }}>
+          <b>Owner phone:</b>{' '}
+          {(store.owner_phone || store.user?.profile?.phone)
+            ? <a href={`tel:${store.owner_phone || store.user?.profile?.phone}`} style={{ textDecoration: 'underline' }}>{store.owner_phone || store.user?.profile?.phone}</a>
+            : <span className="muted">Not provided yet</span>}
+        </p>
         <p><b>Estimated total followers</b> {store.estimated_followers == null ? 'Unavailable' : Number(store.estimated_followers).toLocaleString('en-NG')}</p>
         {handles.length > 0 ? (
           <ul style={{ marginBlock: 12, paddingLeft: 20 }}>
@@ -295,7 +301,10 @@ function StoreConsole({ celebrity = false }) {
                     </td>
                     <td>
                       <div>{s.user?.username || s.user?.email || `User #${s.user_id}`}</div>
-                      {s.user?.email && <small className="muted">{s.user.email}</small>}
+                      {s.user?.email && <small className="muted" style={{ display: 'block' }}>{s.user.email}</small>}
+                      {(s.owner_phone || s.user?.profile?.phone)
+                        ? <small className="muted" style={{ display: 'block' }}>{s.owner_phone || s.user?.profile?.phone}</small>
+                        : <small className="muted" style={{ display: 'block', fontStyle: 'italic' }}>No phone yet</small>}
                     </td>
                     <td>
                       <span className={'adm-pill ' + (mod === 'approved' || mod === 'active' ? 'ok' : mod === 'suspended' || mod === 'rejected' ? 'bad' : 'warn')} style={{ textTransform: 'capitalize' }}>
