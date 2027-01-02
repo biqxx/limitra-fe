@@ -84,6 +84,10 @@ export function MicroStoresPage() {
                 <span key={label}><Icon name={ic} size={16} />{label}</span>
               ))}
             </div>
+            <p style={{ marginTop: 14, fontSize: 13.5, color: 'rgba(255,255,255,.88)', display: 'flex', alignItems: 'center', gap: 8, maxWidth: 460 }}>
+              <Icon name="clock" size={15} style={{ color: 'var(--orange-soft)', flex: 'none' }} />
+              <span>Monthly payments are made on the <b>15th</b> of every month for qualifying delivered orders.</span>
+            </p>
           </div>
 
           <div className="ms-hero-visual">
@@ -227,7 +231,7 @@ export function MicroStoresPage() {
         desc={copy("desc.apply-to-join-start-at-the-current")}
         faqs={FAQS}
         apply={{
-          rateNote: 'Free to join · commissions on a rolling 90-day basis.',
+          rateNote: 'Free to join · monthly payments made on the 15th · commissions on a rolling 90-day basis.',
           termsLabel: 'MicroStores',
           program: 'microstore',
           signupRoute: 'startMicrostore',

@@ -1479,6 +1479,10 @@ export function MSEarnings() {
     </div>
   ) : (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="panel" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px' }}>
+        <Icon name="clock" size={16} style={{ color: 'var(--orange, #F67208)', flex: 'none' }} />
+        <span style={{ fontSize: 13.5 }}>Monthly payments are made on the <b>15th</b> of every month for settled (delivered) qualifying orders.</span>
+      </div>
       <div className="kpi-grid">
         {entries.map(([k, v]) => {
           const [ic, tint] = analyticsIcon(k);
@@ -1602,6 +1606,12 @@ export function StoreWithdrawals({ api, storeLabel }) {
       <button className="adm-btn primary" disabled={balance == null || balance < 100} onClick={() => { setRequestError(''); setRequest(true); }}>Request withdrawal</button>
     </div>
     <p>Available balance <strong>{balance == null ? 'Unavailable' : fn(balance)}</strong></p>
+    {storeLabel === 'Microstore' && (
+      <p className="muted" style={{ fontSize: 13, marginTop: 6, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Icon name="clock" size={14} style={{ color: 'var(--orange, #F67208)', flex: 'none' }} />
+        <span>Monthly payments are made on the <b>15th</b> of every month for settled (delivered) qualifying orders.</span>
+      </p>
+    )}
     {error && <p role="alert">{error} <button className="link-btn" onClick={load}>Retry</button></p>}
     {result && <div className="adm-table-wrap"><table className="adm-table">
       <thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
